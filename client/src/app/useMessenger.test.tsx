@@ -1076,6 +1076,96 @@ describe('messenger request coordination', () => {
     )
   })
 
+  const hint = (sequence: string, memberSeq: string) => ({
+    type: 'history_changed',
+    version: 1,
+    eventId: '01BX5ZZKBKACTAV9WEVGEMMVS6',
+    room: `user:${userId}`,
+    epoch: 'epoch',
+    streamId: `${memberSeq}-0`,
+    chatId,
+    sequence,
+    memberSeq,
+  })
+  const preview = (sequence: string, bodyPreview: string) => ({
+    id: `01BX5ZZKBKACTAV9WEVGEMMV${sequence.padStart(2, '0')}`,
+    sequence,
+    senderId: recipient.id,
+    senderUsername: 'katya',
+    createdAt: '2026-11-19T10:00:00Z',
+    bodyPreview,
+    deleted: false,
+  })
+  const shownPreview = () =>
+    messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview
+
+  it('keeps a fresh preview when a directory page requested before a fence arrives later', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => sockets[0].open())
+    holdChatRequests = true
+    await act(async () => {
+      sockets[0].event({
+        type: 'membership_changed',
+        version: 1,
+        eventId: '01BX5ZZKBKACTAV9WEVGEMMVS5',
+        room: `group:${chatId}`,
+        epoch: 'epoch',
+        streamId: '5-0',
+        chatId,
+        seq: '3',
+      })
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    lastSummary = preview('8', 'still visible')
+    await act(async () => {
+      sockets[0].event(hint('9', '3'))
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(shownPreview()).toBe('still visible')
+    holdSummaryRequests = true
+    await act(async () => {
+      for (const release of chatRequests.splice(0))
+        release(
+          Response.json({
+            chats: [{ ...group, lastSequence: '9', lastMessage: preview('9', 'cleared body') }],
+            nextCursor: null,
+          }),
+        )
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(shownPreview()).toBe('still visible')
+  })
+
+  it('does not let a deep-link lookup requested before a fence restore a deleted preview', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    lastSummary = preview('9', 'deleted body')
+    holdSummaryRequests = true
+    await act(async () => {
+      window.history.pushState(null, '', `/groups/${chatId}`)
+      window.dispatchEvent(new dom.window.PopStateEvent('popstate'))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(summaryRequests.length).toBeGreaterThanOrEqual(1)
+    const lookup = summaryRequests.shift()!
+    lastSummary = preview('8', 'still visible')
+    holdSummaryRequests = false
+    await act(async () => {
+      sockets[0].event(hint('9', '4'))
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    await act(async () => {
+      lookup()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(shownPreview()).not.toBe('deleted body')
+  })
+
   it('refreshes the directory when the gateway removes a latest subscription', async () => {
     vi.useFakeTimers()
     await renderMessenger()

@@ -131,3 +131,27 @@ test('a capped row still counts skipped values as an estimate', t => {
   assert.deepEqual([d.directory[0].unreadCount, d.directory[0].unreadEstimated], [3, true]);
   controller.abort();
 });
+
+test('a pending watch retry belongs to one watch set and one connection', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { device: d, sent, controller } = device();
+  d.phase = 'open';
+  d.sidebar();
+  d.onFrame({ type: 'error', version: 1, requestId: sent.at(-1).requestId, code: 'ROOM_LIMIT' });
+  d.directory = [...d.directory, { id: other, kind: 'GROUP', lastSequence: '1', members: [] }];
+  d.sidebar();
+  assert.equal(sent.length, 2);
+  assert.equal(sent.at(-1).channels.length, 2);
+  d.onFrame({ type: 'error', version: 1, requestId: sent.at(-1).requestId, code: 'ROOM_LIMIT' });
+  t.mock.timers.tick(5000);
+  assert.equal(sent.length, 3);
+  assert.equal(sent.at(-1).channels.length, 2);
+  d.onFrame({ type: 'error', version: 1, requestId: sent.at(-1).requestId, code: 'ROOM_LIMIT' });
+  d.connection++;
+  d.watchedChannels = null;
+  d.sidebar();
+  assert.equal(sent.length, 4);
+  t.mock.timers.tick(60_000);
+  assert.equal(sent.length, 4);
+  controller.abort();
+});

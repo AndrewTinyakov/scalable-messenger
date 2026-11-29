@@ -53,7 +53,7 @@ export class Device {
   watchedChannels = null;
   watchRequest = null;
   attemptedChannels = null;
-  watchRetryPending = false;
+  watchRetry = null;
   watchRetries = 0;
   connection = 0;
   selection = 0;
@@ -286,7 +286,8 @@ export class Device {
     const channels = this.directory.slice(0, 14).filter(chat => chat.kind === 'GROUP').map(chat => `group:${chat.id}:latest`).sort();
     const key = channels.join(',');
     if (key === this.watchedChannels) return;
-    if (this.watchRetryPending && key === this.attemptedChannels) return;
+    if (this.watchRetry?.key === key && this.watchRetry.connection === this.connection) return;
+    this.cancelWatchRetry();
     if (key !== this.attemptedChannels) this.watchRetries = 0;
     this.watchedChannels = key;
     this.attemptedChannels = key;
@@ -297,14 +298,21 @@ export class Device {
   watchRejected(code) {
     this.watchRequest = null;
     if (!['RATE_LIMITED', 'ROOM_LIMIT', 'DEPENDENCY_UNAVAILABLE'].includes(code)) return;
+    const key = this.watchedChannels;
     this.watchedChannels = null;
-    this.watchRetryPending = true;
-    const wait = Math.min(1000 * 2 ** this.watchRetries++, 30_000);
-    this.backgroundTask('watch.retry', async () => {
-      await delay(wait, undefined, { signal: this.state.signal });
-      this.watchRetryPending = false;
+    this.cancelWatchRetry();
+    const retry = { key, connection: this.connection, timer: null };
+    retry.timer = setTimeout(() => {
+      if (this.watchRetry !== retry) return;
+      this.watchRetry = null;
       if (this.phase === 'open') this.sidebar();
-    });
+    }, Math.min(1000 * 2 ** this.watchRetries++, 30_000));
+    this.watchRetry = retry;
+  }
+
+  cancelWatchRetry() {
+    if (this.watchRetry) clearTimeout(this.watchRetry.timer);
+    this.watchRetry = null;
   }
 
   fencePreviews(id, through) {
@@ -399,6 +407,7 @@ export class Device {
     this.subscribedTo = null;
     this.watch.clear();
     this.watchedChannels = null;
+    this.cancelWatchRetry();
     this.forgetStreams();
     return this.connectionChange(async () => {
       const socket = this.socket;
@@ -432,6 +441,7 @@ export class Device {
     this.phase = 'closed';
     for (const timer of this.estimates.values()) clearTimeout(timer);
     this.estimates.clear();
+    this.cancelWatchRetry();
     this.forgetStreams();
     this.selected = null;
     this.watch.clear();

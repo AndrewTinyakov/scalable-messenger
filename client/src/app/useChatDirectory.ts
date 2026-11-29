@@ -155,12 +155,13 @@ export function useChatDirectory({
           return chatsRef.current
         const currentById = new Map(chatsRef.current.map((chat) => [chat.id, chat]))
         const fresh = list
-          .map((chat) =>
-            (appliedSummaryGenerationsRef.current.get(chat.id) ?? 0) > requestGeneration
-              ? (currentById.get(chat.id) ?? chat)
-              : chat,
-          )
           .map((chat) => {
+            const current = currentById.get(chat.id)
+            if (
+              current &&
+              (appliedSummaryGenerationsRef.current.get(chat.id) ?? 0) > requestGeneration
+            )
+              return current
             const kept = withoutFencedPreview(chat, requestGeneration)
             if (kept !== chat) refetchFencedRef.current(chat.id)
             return kept
@@ -316,16 +317,30 @@ export function useChatDirectory({
   }, [refreshChats])
 
   const listChats = useCallback(() => chatsRef.current, [])
+  const rowRequestGeneration = useCallback(() => requestGenerationRef.current, [])
   const rememberChat = useCallback(
-    (chat: Chat) => {
+    (chat: Chat, requestGeneration = Number.MAX_SAFE_INTEGER) => {
+      const existing = chatsRef.current.find((item) => item.id === chat.id)
+      const remembered =
+        existing && (appliedSummaryGenerationsRef.current.get(chat.id) ?? 0) > requestGeneration
+          ? {
+              ...chat,
+              lastMessage: existing.lastMessage,
+              lastSequence: existing.lastSequence,
+              unreadCount: existing.unreadCount,
+              unreadCountCapped: existing.unreadCountCapped,
+              unreadEstimated: existing.unreadEstimated,
+              activityAt: existing.activityAt,
+            }
+          : withoutFencedPreview(chat, requestGeneration)
       appliedSummaryGenerationsRef.current.set(chat.id, ++requestGenerationRef.current)
       const next = [
-        applyOptimisticRead(withoutFencedPreview(chat, Number.MAX_SAFE_INTEGER)),
+        applyOptimisticRead(remembered),
         ...chatsRef.current.filter((item) => item.id !== chat.id),
       ].sort(compareChats)
       chatsRef.current = next
       setChats(next)
-      recordLatest(chat.id, chat.lastSequence)
+      recordLatest(chat.id, remembered.lastSequence)
     },
     [recordLatest, applyOptimisticRead, withoutFencedPreview],
   )
@@ -566,6 +581,7 @@ export function useChatDirectory({
     loadMoreChats,
     listChats,
     rememberChat,
+    rowRequestGeneration,
     refreshChatSummary,
     applyActivity,
     fencePreviews,

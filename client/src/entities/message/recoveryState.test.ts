@@ -96,6 +96,9 @@ it('an opening replay updates the pinned window, applies through the replay and 
   busy.latestPage('chat', opening, true, true, 'group:chat', true, snapshot('2', opening))
   expect(busy.window('chat').length).toBeLessThanOrEqual(200)
   expect(busy.window('chat').at(-1)?.sequence).toBe('302')
+  expect(busy.baseline('chat')).toBe('302')
+  expect(busy.pageCursor('chat', 'older')).toBe(busy.window('chat')[0].sequence)
+  expect(busy.availability('chat').hasOlderMessages).toBe(true)
 })
 
 it('a recovered gap drains messages kept buffered behind it', () => {
@@ -110,6 +113,17 @@ it('a recovered gap drains messages kept buffered behind it', () => {
     ...snapshot('5', recovered),
     coverageAfterSequence: '2',
   })
+  expect(state.baseline('chat')).toBe('5')
+  expect(state.hasHistoryGap('chat')).toBe(false)
+})
+
+it('a sparse certified catch-up drains messages buffered behind the gap', () => {
+  const state = openingState()
+  state.receive('chat', [row('1')], true, false)
+  state.receive('chat', [row('5')], true, false)
+  const page = ['1', '2'].map(row)
+  state.latestPage('chat', page, true, true, 'group:chat', true, snapshot('2', page))
+  state.certify('chat', { ...snapshot('5', [row('3'), row('5')]), coverageAfterSequence: '2' })
   expect(state.baseline('chat')).toBe('5')
   expect(state.hasHistoryGap('chat')).toBe(false)
 })

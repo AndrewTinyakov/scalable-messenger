@@ -14,7 +14,7 @@ Chat rows outside the open conversation use latest subscriptions ([ADR 0006](adr
 
 Authorization runs once when a channel joins a socket's set, after a feed loss or cursor gap, and every 10 minutes. It uses one batched `AuthorizeChannels` call per socket, bounded by the group-authorization slots. The per-socket and per-node limits are 100 and 100,000 subscriptions; compact values above 1 KiB are dropped.
 
-Watch `messenger_ws_latest_total` by outcome (frames, leading and trailing items, skipped values, deferred items, oversize drops, revocations, closures, gaps, feed losses, lease expiries and authorization retries) and `messenger_ws_latest_subscriptions` by state. A steady rise in `paused` subscriptions or `auth_retry` means authorization is failing; `deferred` items mean sockets fill their 32 KiB frames.
+Watch `messenger_ws_latest_total` by outcome (frames, leading and trailing items, skipped values, deferred items, oversize drops, revocations, closures, gaps, feed losses, lease expiries and authorization retries) and `messenger_ws_latest_subscriptions` by state. A steady rise in `paused` subscriptions or `auth_retry` means authorization is failing; `deferred` items moved to the next tick because their socket already received a frame in this tick or filled its 32 KiB frame.
 
 The realistic workload exercises latest subscriptions. They have not been measured under load in this change.
 

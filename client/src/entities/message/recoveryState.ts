@@ -217,8 +217,17 @@ export class RecoveryState {
     if (BigInt(page.coverageThroughSequence) <= BigInt(this.baseline(chatId))) return
     this.resolved = { ...this.resolved, [chatId]: page.coverageThroughSequence }
     this.batch.persist(`${this.prefix}.resolved-cursor.v2`, this.resolved)
+    this.pruneBuffer(chatId)
     if (BigInt(this.baseline(chatId)) >= BigInt(this.latestSequence(chatId)))
       this.deferredGaps.delete(chatId)
+  }
+
+  private pruneBuffer(chatId: string): void {
+    const pending = this.historyBuffered[chatId]?.filter(
+      (message) => BigInt(message.sequence) > BigInt(this.baseline(chatId)),
+    )
+    if (pending?.length) this.historyBuffered[chatId] = pending
+    else delete this.historyBuffered[chatId]
   }
 
   pageCursor(chatId: string, direction: 'older' | 'newer'): string | undefined {
@@ -420,11 +429,7 @@ export class RecoveryState {
     if (next === current) return
     this.resolved = { ...this.resolved, [chatId]: next }
     this.batch.persist(`${this.prefix}.resolved-cursor.v2`, this.resolved, batch)
-    const pending = this.historyBuffered[chatId]?.filter(
-      (message) => BigInt(message.sequence) > BigInt(next),
-    )
-    if (pending?.length) this.historyBuffered[chatId] = pending
-    else delete this.historyBuffered[chatId]
+    this.pruneBuffer(chatId)
     if (BigInt(next) >= BigInt(this.latestSequence(chatId))) this.deferredGaps.delete(chatId)
   }
 
@@ -542,7 +547,9 @@ export class RecoveryState {
           continuing,
         )
       : []
-    const replayed = newerLive.length ? pageWindow(visible, newerLive, 'newer', true) : null
+    const fullReplay = newerLive.length ? mergeMessages(visible, newerLive) : null
+    const replayed = fullReplay ? pageWindow(visible, newerLive, 'newer', true) : null
+    const trimmed = Boolean(fullReplay && replayed && fullReplay.length > replayed.length)
     if (replayed && selected)
       this.pinned[chatId] = mergeMessages(this.pinned[chatId] ?? [], newerLive).slice(-50)
     const keepNewerCurrent =
@@ -578,15 +585,15 @@ export class RecoveryState {
       this.certify(chatId, snapshot)
       if (replaced || this.visibility.bounds(chatId).older === undefined)
         this.visibility.setBounds(chatId, {
-          older: snapshot.nextSequence ?? shown[0]?.sequence,
+          older: trimmed ? shown[0]?.sequence : (snapshot.nextSequence ?? shown[0]?.sequence),
           newer: replayed
             ? shown.at(-1)?.sequence
             : (snapshot.coverageThroughSequence ?? shown.at(-1)?.sequence),
-          hasOlder: snapshot.hasMore,
+          hasOlder: trimmed || snapshot.hasMore,
           hasNewer: false,
         })
     }
-    if (replayed) this.apply(chatId, shown)
+    if (fullReplay) this.apply(chatId, fullReplay)
     if (latest && BigInt(latest) > BigInt(this.baseline(chatId))) this.deferGap(chatId)
     return { latest: shown.at(-1)?.sequence, messages: shown, replaced, latestChanged, dismissal }
   }
@@ -656,6 +663,7 @@ export class RecoveryState {
     this.resolved = { ...this.resolved, [chatId]: sequence }
     this.batch.persist(`${this.prefix}.dismissed-through.v2`, this.dismissedThrough)
     this.batch.persist(`${this.prefix}.resolved-cursor.v2`, this.resolved)
+    this.pruneBuffer(chatId)
     this.deferredGaps.delete(chatId)
     const { [room]: _discarded, ...remaining } = this.roomCursors
     this.roomCursors = remaining

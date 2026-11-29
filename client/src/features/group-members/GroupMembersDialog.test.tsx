@@ -1,5 +1,5 @@
 import { JSDOM } from 'jsdom'
-import { act, useState } from 'react'
+import { act, useCallback, useState } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Chat } from '../../entities/chat/model'
@@ -35,15 +35,31 @@ let requests: Request[]
 let members: User[]
 let serverChat: Chat
 let respond: (request: Request) => Response | undefined
+let updateOrder: string[]
+
+function beginUpdate() {
+  updateOrder.push(`begin:${requests.length}`)
+  return 41
+}
 
 function Harness({ user }: { user: User }) {
   const [chat, setChat] = useState(group)
+  const onUpdated = useCallback((updated: Chat, generation?: number) => {
+    updateOrder.push(`updated:${generation}`)
+    setChat(updated)
+  }, [])
   const session: Session = { user, deviceId: 'device' }
   return (
     <>
       <output aria-label="Chat member count">{chat.memberCount}</output>
       <button onClick={() => setChat(serverChat)}>Refresh chat metadata</button>
-      <GroupMembersDialog chat={chat} session={session} onClose={onClose} onUpdated={setChat} />
+      <GroupMembersDialog
+        chat={chat}
+        session={session}
+        onClose={onClose}
+        onUpdated={onUpdated}
+        beginUpdate={beginUpdate}
+      />
     </>
   )
 }
@@ -55,6 +71,7 @@ beforeEach(async () => {
   vi.stubGlobal('HTMLElement', dom.window.HTMLElement)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const { createRoot } = await import('react-dom/client')
+  updateOrder = []
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -123,6 +140,12 @@ async function search(query: string) {
 }
 
 describe('group membership management', () => {
+  it('reports the generation captured before its reload requests with the reloaded chat', async () => {
+    serverChat = { ...group, members: [alice, bob] }
+    await render()
+    expect(updateOrder.slice(0, 2)).toEqual([`begin:0`, 'updated:41'])
+  })
+
   it('updates an open list when another session replaces a member without changing the count', async () => {
     serverChat = { ...group, members: [alice, bob] }
     await render()

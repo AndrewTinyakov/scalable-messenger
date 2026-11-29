@@ -148,8 +148,7 @@ export function useChatDirectory({
           if (cursor) cursors.add(cursor)
         } while (cursor && list.length < target)
         const current = chatsRef.current.find((chat) => chat.id === selectedIdRef.current)
-        const cachedRows = new Set<string>()
-        const cachedMembership = new Set<string>()
+        let fallback: { chatId: string; cached: 'row' | 'members' } | null = null
         let removedSelected = false
         if (current && (current.kind === ChatKind.GROUP || !seen.has(current.id))) {
           const index = list.findIndex((chat) => chat.id === current.id)
@@ -165,11 +164,11 @@ export function useChatDirectory({
               seen.delete(current.id)
             } else if (index >= 0) {
               list[index] = { ...list[index], members: current.members }
-              cachedMembership.add(current.id)
+              fallback = { chatId: current.id, cached: 'members' }
             } else {
               list.push(current)
               seen.add(current.id)
-              cachedRows.add(current.id)
+              fallback = { chatId: current.id, cached: 'row' }
             }
           }
         }
@@ -211,9 +210,10 @@ export function useChatDirectory({
         merged.sort(compareChats)
         appliedDirectoryGenerationRef.current = requestGeneration
         for (const chat of fresh) {
-          if (!installedFromPage.has(chat.id) || cachedRows.has(chat.id)) continue
+          const cached = fallback?.chatId === chat.id ? fallback.cached : null
+          if (!installedFromPage.has(chat.id) || cached === 'row') continue
           raiseGeneration(appliedSummaryGenerationsRef.current, chat.id, requestGeneration)
-          if (!cachedMembership.has(chat.id))
+          if (cached !== 'members')
             raiseGeneration(membershipGenerationsRef.current, chat.id, requestGeneration)
         }
         chatsRef.current = merged
@@ -304,7 +304,7 @@ export function useChatDirectory({
         const updated = applyOptimisticRead(kept)
         byId.set(chat.id, updated)
         appliedSummaryGenerationsRef.current.set(chat.id, requestGeneration)
-        raiseGeneration(membershipGenerationsRef.current, chat.id, requestGeneration)
+        if (!existing) raiseGeneration(membershipGenerationsRef.current, chat.id, requestGeneration)
         applied.push(updated)
       }
       const merged = [...byId.values()].sort(compareChats)

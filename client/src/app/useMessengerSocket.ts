@@ -233,6 +233,7 @@ export function useMessengerSocket({
           return
         }
         if (onPresenceEvent(frame) || onFeatureEvent(frame)) return
+        if (frame.type === EventType.SUBSCRIBED) recovery.onSubscribed(frame.chatId)
         if (frame.type === EventType.SUBSCRIBED && frame.chatId === selectedRef.current) {
           window.clearTimeout(groupRetryRef.current)
           groupRetryRef.current = undefined

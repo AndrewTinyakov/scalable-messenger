@@ -23,8 +23,10 @@ let root: Root
 let sent: OutgoingSocketFrame[]
 let presence: PresenceStore
 
+let watch: ReturnType<typeof useSidebarWatch>
+
 function Harness({ selectedChat, loaded = [] }: { selectedChat?: Chat; loaded?: Chat[] }) {
-  useSidebarWatch({
+  watch = useSidebarWatch({
     connectionGeneration: 1,
     connected: true,
     userId: alice.id,
@@ -73,6 +75,7 @@ it('watches latest channels for loaded groups once, without renewal', async () =
     {
       type: 'watch',
       version: 1,
+      requestId: expect.any(String),
       mode: 'latest',
       window: 1000,
       channels: [`group:${group.id}:latest`],
@@ -87,6 +90,37 @@ it('follows presence for every loaded direct peer without watching direct chats'
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1300)
   })
-  expect(sent).toEqual([{ type: 'watch', version: 1, mode: 'latest', window: 1000, channels: [] }])
+  expect(sent).toEqual([
+    {
+      type: 'watch',
+      version: 1,
+      requestId: expect.any(String),
+      mode: 'latest',
+      window: 1000,
+      channels: [],
+    },
+  ])
   expect(watched.at(-1)).toEqual({ type: 'watch_presence', version: 1, add: [bob.id], remove: [] })
+})
+
+it('retries a rejected watch set with backoff and ignores other errors', async () => {
+  await act(async () => root.render(<Harness selectedChat={group} loaded={[group]} />))
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300)
+  })
+  const first = sent[0] as Extract<OutgoingSocketFrame, { type: 'watch' }>
+  expect(watch.onWatchError('01BX5ZZKBKACTAV9WEVGEMMVS9', 'RATE_LIMITED')).toBe(false)
+  await act(async () => {
+    expect(watch.onWatchError(first.requestId!, 'RATE_LIMITED')).toBe(true)
+    await vi.advanceTimersByTimeAsync(5_000)
+  })
+  const retry = sent[1] as Extract<OutgoingSocketFrame, { type: 'watch' }>
+  expect(sent).toHaveLength(2)
+  expect(retry.channels).toEqual(first.channels)
+  expect(retry.requestId).not.toBe(first.requestId)
+  await act(async () => {
+    expect(watch.onWatchError(retry.requestId!, 'INVALID_FRAME')).toBe(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+  })
+  expect(sent).toHaveLength(2)
 })

@@ -26,10 +26,6 @@ export class StreamLinger {
     return this.drop(chatId)
   }
 
-  has(chatId: string): boolean {
-    return this.lingering.has(chatId)
-  }
-
   observeMessage(chatId: string): void {
     const entry = this.lingering.get(chatId)
     if (!entry) return
@@ -47,10 +43,6 @@ export class StreamLinger {
   clear(): void {
     for (const entry of this.lingering.values()) clearTimeout(entry.timer)
     this.lingering.clear()
-  }
-
-  lingeringChats(): string[] {
-    return [...this.lingering.keys()]
   }
 
   private expire(chatId: string): void {

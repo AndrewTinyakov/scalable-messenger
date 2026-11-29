@@ -41,9 +41,14 @@ func (e *Engine) tickIndex(now time.Time) int64 {
 	return now.UnixNano() / int64(e.config.Tick)
 }
 
+func (e *Engine) advanceTickLocked(now time.Time) int64 {
+	e.tick = max(e.tick, e.tickIndex(now))
+	return e.tick
+}
+
 func (e *Engine) scheduleLocked(sub *subscription, now time.Time) {
 	tick := int64(e.config.Tick)
-	earliest := e.tickIndex(now) + 1
+	earliest := e.advanceTickLocked(now) + 1
 	if !sub.sentAt.IsZero() {
 		if next := (sub.sentAt.UnixNano() + int64(sub.window) + tick - 1) / tick; next > earliest {
 			earliest = next
@@ -55,8 +60,7 @@ func (e *Engine) scheduleLocked(sub *subscription, now time.Time) {
 }
 
 func (e *Engine) scheduleAtLocked(sub *subscription, tick int64) {
-	sub.due = tick
-	e.buckets[tick] = append(e.buckets[tick], sub)
+	e.setDueLocked(sub, tick)
 }
 
 func (e *Engine) Tick(now time.Time) {
@@ -65,18 +69,16 @@ func (e *Engine) Tick(now time.Time) {
 	if e.state == engineClosed {
 		return
 	}
-	current := e.tickIndex(now)
+	current := e.advanceTickLocked(now)
 	due := make(map[*subscriber][]*subscription)
 	for key, subs := range e.buckets {
 		if key > current {
 			continue
 		}
 		delete(e.buckets, key)
-		for _, sub := range subs {
-			if sub.due != key {
-				continue
-			}
+		for sub := range subs {
 			sub.due = 0
+			e.trackLocked(sub)
 			if sub.state == subscriptionActive && sub.sent < sub.channel.counter {
 				due[sub.subscriber] = append(due[sub.subscriber], sub)
 			}
@@ -92,10 +94,10 @@ func (e *Engine) Tick(now time.Time) {
 }
 
 func (e *Engine) flushLocked(s *subscriber, subs []*subscription, now time.Time, outcome Outcome) {
-	current := e.tickIndex(now)
-	if s.frameTick == current {
+	current := e.advanceTickLocked(now)
+	if s.frameTick >= current {
 		for _, sub := range subs {
-			e.scheduleAtLocked(sub, current+1)
+			e.scheduleAtLocked(sub, s.frameTick+1)
 		}
 		e.observer.ObserveLatest(OutcomeDeferred, len(subs))
 		return
@@ -169,8 +171,8 @@ func (e *Engine) sweepLocked(now time.Time) {
 		expired := 0
 		for _, sub := range s.subscriptions {
 			if sub.state == subscriptionActive && !now.Before(sub.authorizedAt.Add(e.config.Lease)) {
-				sub.state = subscriptionPaused
-				sub.due = 0
+				e.setDueLocked(sub, 0)
+				e.setStateLocked(sub, subscriptionPaused)
 				e.queueLocked(sub)
 				expired++
 			}

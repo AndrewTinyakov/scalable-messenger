@@ -10,7 +10,7 @@ import { useConversationFeatures } from '../features/conversation/useConversatio
 import { useMessagePins } from '../features/message-pins/useMessagePins'
 import { watchActivity, type Activity } from '../features/presence/activity'
 import { PresenceStore } from '../features/presence/presenceStore'
-import { ChatKind, FrameType } from '../shared/api/generated/socket-vocabulary'
+import { ChatKind, EventType, FrameType } from '../shared/api/generated/socket-vocabulary'
 import { api } from '../shared/api/http'
 import {
   groupRoom,
@@ -284,16 +284,34 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   pinsEventRef.current = pins.onEvent
   const featuresEventRef = useRef(features.onEvent)
   featuresEventRef.current = features.onEvent
+  const watchErrorRef = useRef(sidebar.onWatchError)
+  watchErrorRef.current = sidebar.onWatchError
   const onFeatureEvent = useCallback((event: Parameters<typeof features.onEvent>[0]) => {
+    if (
+      event.type === EventType.ERROR &&
+      event.requestId &&
+      watchErrorRef.current(event.requestId, event.code)
+    )
+      return true
     const handledByPins = pinsEventRef.current(event)
     return featuresEventRef.current(event) || handledByPins
   }, [])
+  const fenceKnownCutoffs = (
+    chatId: string,
+    cutoffs: { clearedThroughSequence?: string; globalClearedThroughSequence?: string },
+  ) => {
+    const through = [cutoffs.clearedThroughSequence, cutoffs.globalClearedThroughSequence]
+      .filter((value): value is string => value !== undefined)
+      .reduce((highest, value) => (BigInt(value) > BigInt(highest) ? value : highest), '0')
+    if (through !== '0') fencePreviews(chatId, { through })
+  }
   const withSnapshot = async (
     chatId: string,
     request: ReturnType<typeof sessionApi.latestMessages>,
   ) => {
     const result = await request
     features.snapshot(chatId, result.mutationSeq ?? '0')
+    fenceKnownCutoffs(chatId, result)
     return result
   }
 
@@ -310,6 +328,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
         const request = features.stateRequest(chatId)
         const state = await sessionApi.chatState(chatId, request.floors)
         features.observeState(chatId, state, request)
+        fenceKnownCutoffs(chatId, state)
         return {
           snapshotSequence: state.lastSeq,
           mutationSeq: state.mutationSeq,

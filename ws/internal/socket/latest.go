@@ -25,7 +25,7 @@ type ChannelAuthorizer interface {
 }
 
 type LatestSource interface {
-	RunLatest(context.Context, string, func(), func(latest.Update)) error
+	RunLatest(context.Context, string, func(latest.Cursor), func(latest.Update)) error
 }
 
 type latestFeedHandle struct {
@@ -113,7 +113,7 @@ func (p *latestCoordinator) runFeed(ctx context.Context, channel, room string, f
 	delay := time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
-		_ = p.source.RunLatest(ctx, room, func() { p.engine.FeedReady(channel, feed, time.Now()) }, func(update latest.Update) {
+		_ = p.source.RunLatest(ctx, room, func(tail latest.Cursor) { p.engine.FeedReady(channel, feed, tail, time.Now()) }, func(update latest.Update) {
 			p.engine.Publish(channel, feed, update, time.Now())
 		})
 		if ctx.Err() != nil {
@@ -140,15 +140,15 @@ func (p *latestCoordinator) Authorize(request latest.AuthRequest) {
 }
 
 func (p *latestCoordinator) authorize(request latest.AuthRequest) {
+	ctx, cancel := context.WithTimeout(request.Subscriber.Context(), p.server.config.APITimeout)
+	defer cancel()
 	select {
 	case p.server.groupAuthSlots <- struct{}{}:
-	case <-p.server.ctx.Done():
-		p.engine.CompleteAuthorization(request.ID, nil, p.server.ctx.Err(), time.Now())
+	case <-ctx.Done():
+		p.engine.CompleteAuthorization(request.ID, nil, ctx.Err(), time.Now())
 		return
 	}
-	ctx, cancel := context.WithTimeout(p.server.ctx, p.server.config.APITimeout)
 	authorized, err := p.authorizer.AuthorizeChannels(ctx, request.Subscriber.SessionID(), request.Channels)
-	cancel()
 	<-p.server.groupAuthSlots
 	if errors.Is(err, grpcauth.ErrUnauthorized) {
 		err = latest.ErrDenied
@@ -211,8 +211,9 @@ func (c *Connection) watchLatest(base context.Context, f protocol.Frame) error {
 	return err
 }
 
-func (c *Connection) UserID() string    { return c.session.UserID }
-func (c *Connection) SessionID() string { return c.session.SessionID }
+func (c *Connection) UserID() string           { return c.session.UserID }
+func (c *Connection) SessionID() string        { return c.session.SessionID }
+func (c *Connection) Context() context.Context { return c.ctx }
 
 func (c *Connection) DeliverLatest(frame *protocol.EventFrame) {
 	if c.offerFrame(frame) == frameOverflow {

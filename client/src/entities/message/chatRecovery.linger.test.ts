@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OutgoingSocketFrame } from '../../shared/api/socket'
 import { ChatRecovery, type RecoveryHistory } from './chatRecovery'
 import { memoryStorage } from './chatRecovery.fixtures'
+import type { HistorySnapshot } from './historySnapshot'
 import type { Message } from './model'
 import { LINGER_MS } from './streamLinger'
 
@@ -47,10 +48,12 @@ function selectableRecovery(
     failed: () => {},
     recovered: () => {},
   })
-  const select = (chatId: string | null) => {
+  const select = (chatId: string | null, confirmed = true) => {
     state.selected = chatId
     recovery.onSelected(chatId)
+    if (chatId && confirmed) recovery.onSubscribed(chatId)
   }
+  const unsubscribed = () => sent().filter(([type]) => type === 'unsubscribe')
   const sent = () =>
     frames
       .filter((frame) => frame.type !== 'dismissed')
@@ -60,7 +63,7 @@ function selectableRecovery(
           ? frame.chatId
           : (frame as { subscriptions?: { chatId: string }[] }).subscriptions?.[0].chatId,
       ])
-  return { recovery, frames, state, select, sent }
+  return { recovery, frames, state, select, sent, unsubscribed }
 }
 
 describe('ChatRecovery stream linger', () => {
@@ -78,13 +81,11 @@ describe('ChatRecovery stream linger', () => {
       ['subscribe_many', 'a'],
       ['subscribe_many', 'b'],
     ])
-    expect(recovery.lingeringChats()).toEqual(['a'])
     select('a')
     expect(sent()).toEqual([
       ['subscribe_many', 'a'],
       ['subscribe_many', 'b'],
     ])
-    expect(recovery.lingeringChats()).toEqual(['b'])
     vi.advanceTimersByTime(LINGER_MS - 1)
     expect(sent().at(-1)).toEqual(['subscribe_many', 'b'])
     vi.advanceTimersByTime(1)
@@ -94,17 +95,19 @@ describe('ChatRecovery stream linger', () => {
 
   it('keeps at most three lingering streams and drops the oldest first', () => {
     vi.useFakeTimers()
-    const { recovery, select, sent } = selectableRecovery()
+    const { recovery, select, sent, unsubscribed } = selectableRecovery()
     recovery.onSocketOpened(null)
     for (const chat of ['a', 'b', 'c', 'd', 'e']) select(chat)
-    expect(sent().filter(([type]) => type === 'unsubscribe')).toEqual([['unsubscribe', 'a']])
-    expect(recovery.lingeringChats()).toEqual(['b', 'c', 'd'])
+    expect(unsubscribed()).toEqual([['unsubscribe', 'a']])
+    const subscribes = sent().length
+    for (const chat of ['b', 'c', 'd']) select(chat)
+    expect(sent().length).toBe(subscribes)
     recovery.dispose()
   })
 
   it('drops a lingering stream early only when it averages more than three messages a second over ten seconds', async () => {
     vi.useFakeTimers()
-    const { recovery, select, sent } = selectableRecovery()
+    const { recovery, select, unsubscribed } = selectableRecovery()
     recovery.onSocketOpened(null)
     select('busy')
     select('other')
@@ -116,13 +119,27 @@ describe('ChatRecovery stream linger', () => {
       }
     }
     await burst(25, 40)
-    expect(recovery.lingeringChats()).toEqual(['busy'])
     vi.advanceTimersByTime(10_000)
     await burst(25, 40)
-    expect(recovery.lingeringChats()).toEqual(['busy'])
+    expect(unsubscribed()).toEqual([])
     await burst(6, 100)
-    expect(recovery.lingeringChats()).toEqual([])
-    expect(sent().filter(([type]) => type === 'unsubscribe')).toEqual([['unsubscribe', 'busy']])
+    expect(unsubscribed()).toEqual([['unsubscribe', 'busy']])
+    recovery.dispose()
+  })
+
+  it('unsubscribes a group stream the gateway never confirmed instead of lingering on it', () => {
+    vi.useFakeTimers()
+    const { recovery, select, sent } = selectableRecovery()
+    recovery.onSocketOpened(null)
+    select('pending', false)
+    select('other')
+    select('pending')
+    expect(sent()).toEqual([
+      ['subscribe_many', 'pending'],
+      ['unsubscribe', 'pending'],
+      ['subscribe_many', 'other'],
+      ['subscribe_many', 'pending'],
+    ])
     recovery.dispose()
   })
 
@@ -138,7 +155,7 @@ describe('ChatRecovery stream linger', () => {
       ['subscribe_many', 'group'],
     ])
     select('next')
-    expect(recovery.lingeringChats()).toEqual(['group'])
+    expect(sent().at(-1)).toEqual(['subscribe_many', 'next'])
     recovery.onSocketClosed()
     recovery.onSocketOpened('next')
     vi.advanceTimersByTime(LINGER_MS)
@@ -146,28 +163,44 @@ describe('ChatRecovery stream linger', () => {
     recovery.dispose()
   })
 
-  it('replays stream frames that arrive during the opening history fetch above the fetched page', async () => {
-    let resolveLatest: (page: { messages: Message[] }) => void = () => {}
-    const server = ['1', '2', '3', '4', '5'].map((sequence) => chatMessage('chat', sequence))
-    const requests: string[] = []
-    const { recovery, select } = selectableRecovery({
+  function openingRace() {
+    let resolveLatest: (page: HistorySnapshot) => void = () => {}
+    const harness = selectableRecovery({
       ...emptyHistory,
-      latest: () => {
-        requests.push('latest')
-        return new Promise((resolve) => (resolveLatest = resolve))
-      },
-      after: async (_chatId, sequence) => {
-        requests.push(`after:${sequence}`)
-        const messages = server.filter((row) => BigInt(row.sequence) > BigInt(sequence))
-        return { messages, hasMore: false, nextSequence: messages.at(-1)?.sequence ?? sequence }
-      },
+      latest: () => new Promise((resolve) => (resolveLatest = resolve)),
+      after: async (_chatId, sequence) => ({
+        messages: [],
+        hasMore: false,
+        nextSequence: sequence,
+      }),
     })
+    return { ...harness, resolve: (page: HistorySnapshot) => resolveLatest(page) }
+  }
+
+  function snapshotThrough(sequence: string, messages: Message[]): HistorySnapshot {
+    return {
+      messages,
+      coverageAfterSequence: '0',
+      coverageThroughSequence: sequence,
+      snapshotSequence: sequence,
+      mutationSeq: '0',
+      visibilitySeq: '0',
+      clearedThroughSequence: '0',
+      globalClearedThroughSequence: '0',
+    }
+  }
+
+  it('replays stream frames that arrive during the opening history fetch above the fetched page', async () => {
+    const { recovery, select, resolve } = openingRace()
     recovery.onSocketOpened(null)
     select('chat')
     const live = recovery.onLive(chatMessage('chat', '5'), 'group:chat', () => true)
-    resolveLatest({
-      messages: ['1', '2', '3', '4'].map((sequence) => chatMessage('chat', sequence)),
-    })
+    resolve(
+      snapshotThrough(
+        '4',
+        ['1', '2', '3', '4'].map((sequence) => chatMessage('chat', sequence)),
+      ),
+    )
     await vi.waitFor(() =>
       expect(recovery.visibleWindows().chat?.map((row) => row.sequence)).toEqual([
         '1',
@@ -178,7 +211,6 @@ describe('ChatRecovery stream linger', () => {
       ]),
     )
     await live
-    expect(requests[0]).toBe('latest')
     recovery.dispose()
   })
 })

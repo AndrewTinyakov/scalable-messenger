@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"messenger/ws/internal/latest"
 )
 
@@ -51,6 +53,9 @@ func TestLatestEnvelopeRejectsMalformedPublications(t *testing.T) {
 		"scalar data":          `{` + cursor + `,"data":"text"}`,
 		"unknown field":        `{` + cursor + `,"event":{}}`,
 		"null data":            `{` + cursor + `,"data":null}`,
+		"zero order":           `{` + cursor + `,"groupPublicationOrder":"0"}`,
+		"text order":           `{` + cursor + `,"groupPublicationOrder":"next"}`,
+		"repeated user":        `{` + cursor + `,"control":"REVOKE","userIds":["01BX5ZZKBKACTAV9WEVGEMMVS0","01BX5ZZKBKACTAV9WEVGEMMVS0"]}`,
 	} {
 		if _, err := decodeLatest(payload); err == nil {
 			t.Errorf("%s accepted", name)
@@ -69,14 +74,24 @@ func TestLatestFeedReceivesTheCompanionChannelAfterReadiness(t *testing.T) {
 	room := "group:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ready := make(chan struct{})
+	ready := make(chan latest.Cursor, 1)
 	updates := make(chan latest.Update, 1)
 	done := make(chan error, 1)
+	if err := client.redis.XAdd(ctx, &redis.XAddArgs{Stream: StreamKey(room), ID: "7-1", Values: []string{"event", "{}"}}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.redis.Set(ctx, EpochKey(room), "epoch-tail", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.redis.Del(context.Background(), StreamKey(room), EpochKey(room)) })
 	go func() {
-		done <- client.RunLatest(ctx, room, func() { close(ready) }, func(update latest.Update) { updates <- update })
+		done <- client.RunLatest(ctx, room, func(tail latest.Cursor) { ready <- tail }, func(update latest.Update) { updates <- update })
 	}()
 	select {
-	case <-ready:
+	case tail := <-ready:
+		if tail != (latest.Cursor{Epoch: "epoch-tail", StreamID: "7-1"}) {
+			t.Fatalf("ready cursor = %+v, want the room's stream tail", tail)
+		}
 	case <-ctx.Done():
 		t.Fatal("latest feed never became ready")
 	}
@@ -97,7 +112,7 @@ func TestLatestFeedReceivesTheCompanionChannelAfterReadiness(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("latest feed did not stop")
 	}
-	if err := client.RunLatest(context.Background(), "group:{01ARZ3NDEKTSV4RRFFQ69G5FAV}", func() {}, func(latest.Update) {}); err == nil {
+	if err := client.RunLatest(context.Background(), "group:{01ARZ3NDEKTSV4RRFFQ69G5FAV}", func(latest.Cursor) {}, func(latest.Update) {}); err == nil {
 		t.Fatal("accepted a room with a hash tag")
 	}
 }

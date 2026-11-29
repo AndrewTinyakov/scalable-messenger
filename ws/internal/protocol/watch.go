@@ -27,7 +27,7 @@ func LatestChannelRoom(channel string) (namespace, room string, valid bool) {
 }
 
 func validateWatchFrame(f Frame) error {
-	if f.Mode != WatchLatest || f.Channels == nil || len(f.Channels) > MaxLatestChannels {
+	if f.Mode != WatchLatest || f.Channels == nil || len(f.Channels) > MaxLatestChannels || (f.RequestID != "" && !ValidULID(f.RequestID)) {
 		return errors.New("invalid watch")
 	}
 	seen := make(map[string]bool, len(f.Channels))

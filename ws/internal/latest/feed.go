@@ -1,6 +1,11 @@
 package latest
 
-import "time"
+import (
+	"cmp"
+	"strconv"
+	"strings"
+	"time"
+)
 
 type Control uint8
 
@@ -9,6 +14,11 @@ const (
 	ControlRevoke
 	ControlClose
 )
+
+type Cursor struct {
+	Epoch    string
+	StreamID string
+}
 
 type Update struct {
 	Epoch            string
@@ -29,7 +39,7 @@ func (e *Engine) currentFeedLocked(name string, feed uint64) *channel {
 	return nil
 }
 
-func (e *Engine) FeedReady(name string, feed uint64, now time.Time) {
+func (e *Engine) FeedReady(name string, feed uint64, tail Cursor, now time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	ch := e.currentFeedLocked(name, feed)
@@ -37,6 +47,7 @@ func (e *Engine) FeedReady(name string, feed uint64, now time.Time) {
 		return
 	}
 	ch.feedState = feedReady
+	ch.cursor, ch.epoch, ch.streamID = cursorKnown, tail.Epoch, tail.StreamID
 	e.reauthorizeLocked(ch, now)
 }
 
@@ -48,7 +59,7 @@ func (e *Engine) FeedLost(name string, feed uint64) {
 		return
 	}
 	ch.feedState = feedConnecting
-	ch.epoch, ch.streamID = "", ""
+	ch.cursor, ch.epoch, ch.streamID = cursorUnknown, "", ""
 	e.pauseLocked(ch, OutcomeFeedLost)
 }
 
@@ -57,8 +68,8 @@ func (e *Engine) pauseLocked(ch *channel, cause Outcome) {
 	paused := 0
 	for sub := range ch.subscriptions {
 		if sub.state == subscriptionActive {
-			sub.state = subscriptionPaused
-			sub.due = 0
+			e.setDueLocked(sub, 0)
+			e.setStateLocked(sub, subscriptionPaused)
 			paused++
 		}
 		sub.gap = true
@@ -86,11 +97,14 @@ func (e *Engine) Publish(name string, feed uint64, update Update, now time.Time)
 	if ch == nil || ch.feedState != feedReady {
 		return
 	}
-	if ch.epoch != "" && (update.Epoch != ch.epoch || update.PreviousStreamID != ch.streamID) {
+	gap, advance := ch.follows(update)
+	if gap {
 		e.pauseLocked(ch, OutcomeGap)
 		e.reauthorizeLocked(ch, now)
 	}
-	ch.epoch, ch.streamID = update.Epoch, update.StreamID
+	if advance {
+		ch.cursor, ch.epoch, ch.streamID = cursorKnown, update.Epoch, update.StreamID
+	}
 	switch update.Control {
 	case ControlRevoke:
 		revoked := make(map[string]bool, len(update.UserIDs))
@@ -118,12 +132,14 @@ func (e *Engine) Publish(name string, feed uint64, update Update, now time.Time)
 	}
 	ch.counter++
 	ch.data = update.Data
+	previous := ch.publishedAt
+	ch.publishedAt = now
+	if len(ch.unscheduled) == 0 {
+		return
+	}
 	ready := make(map[*subscriber][]*subscription)
-	for sub := range ch.subscriptions {
-		if sub.state != subscriptionActive || sub.due != 0 {
-			continue
-		}
-		if now.Sub(sub.sentAt) >= sub.window {
+	for sub := range ch.unscheduled {
+		if sub.sentAt.IsZero() || previous.IsZero() || now.Sub(previous) >= sub.window {
 			ready[sub.subscriber] = append(ready[sub.subscriber], sub)
 		} else {
 			e.scheduleLocked(sub, now)
@@ -132,4 +148,33 @@ func (e *Engine) Publish(name string, feed uint64, update Update, now time.Time)
 	for s, subs := range ready {
 		e.flushLocked(s, subs, now, OutcomeLeading)
 	}
+}
+
+func (ch *channel) follows(update Update) (gap, advance bool) {
+	switch {
+	case ch.cursor == cursorUnknown:
+		return false, true
+	case ch.streamID == "":
+		return update.PreviousStreamID != "", true
+	case update.Epoch == ch.epoch && compareStreamIDs(update.StreamID, ch.streamID) <= 0:
+		return false, false
+	default:
+		return update.Epoch != ch.epoch || update.PreviousStreamID != ch.streamID, true
+	}
+}
+
+func compareStreamIDs(left, right string) int {
+	leftTime, leftSequence := splitStreamID(left)
+	rightTime, rightSequence := splitStreamID(right)
+	if order := cmp.Compare(leftTime, rightTime); order != 0 {
+		return order
+	}
+	return cmp.Compare(leftSequence, rightSequence)
+}
+
+func splitStreamID(id string) (uint64, uint64) {
+	milliseconds, sequence, _ := strings.Cut(id, "-")
+	first, _ := strconv.ParseUint(milliseconds, 10, 64)
+	second, _ := strconv.ParseUint(sequence, 10, 64)
+	return first, second
 }

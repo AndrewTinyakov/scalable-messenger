@@ -299,6 +299,7 @@ test('latest watch replaces a bounded set of namespaced channels', () => {
   assert.equal(watch({ ...fixture, window: 1001 }), false);
   assert.equal(watch({ ...fixture, window: 0 }), false);
   assert.equal(watch({ ...fixture, mode: 'stream' }), false);
+  assert.equal(watch({ ...fixture, requestId: 'request' }), false);
   assert.equal(watch({ ...fixture, channels: [fixture.channels[0], fixture.channels[0]] }), false);
   assert.equal(watch({ ...fixture, channels: ['group:01ARZ3NDEKTSV4RRFFQ69G5FAV:live'] }), false);
   assert.equal(watch({ ...fixture, channels: ['group:01ARZ3NDEKTSV4RRFFQ69G5FAV'] }), false);

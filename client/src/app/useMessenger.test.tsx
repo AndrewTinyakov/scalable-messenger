@@ -40,6 +40,8 @@ let messenger: ReturnType<typeof useMessenger>
 let sockets: TestSocket[]
 let paths: string[]
 let holdChatRequests: boolean
+let holdSummaryRequests: boolean
+let summaryRequests: (() => void)[]
 let chatRequests: ((value: Response) => void)[]
 let sessionRequests: ((value: Response) => void)[]
 let logoutRequests: ((value: Response) => void)[]
@@ -155,6 +157,8 @@ beforeEach(() => {
   sockets = []
   paths = []
   holdChatRequests = false
+  holdSummaryRequests = false
+  summaryRequests = []
   chatRequests = []
   sessionRequests = []
   logoutRequests = []
@@ -342,15 +346,21 @@ beforeEach(() => {
         hasMore,
       })
     }
-    if (path.endsWith(`/chats/${chatId}`))
-      return Response.json({
+    if (path.endsWith(`/chats/${chatId}`)) {
+      const summary = {
         ...group,
         lastMessage: lastSummary,
         markedUnread,
         unreadCount: fakeUnread,
         memberCount: groupMemberCount,
         members: groupMembers,
-      })
+      }
+      if (holdSummaryRequests)
+        return new Promise<Response>((resolve) => {
+          summaryRequests.push(() => resolve(Response.json(summary)))
+        })
+      return Response.json(summary)
+    }
     if (path.endsWith('/chats')) {
       if (failChatRequest) {
         failChatRequest = false
@@ -686,6 +696,7 @@ describe('messenger request coordination', () => {
       {
         type: 'watch',
         version: 1,
+        requestId: expect.any(String),
         mode: 'latest',
         window: 1000,
         channels: [`group:${chatId}:latest`],
@@ -787,7 +798,7 @@ describe('messenger request coordination', () => {
       messenger.closeChat()
     })
     const row = messenger.chats.find((chat) => chat.id === chatId)!
-    const next = String(BigInt(row.lastSequence) + 5n)
+    const next = String(BigInt(row.lastSequence) + 1n)
     paths = []
     await act(async () => {
       sockets[0].event(latestItem(next))
@@ -804,6 +815,27 @@ describe('messenger request coordination', () => {
       },
     })
     expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(0)
+  })
+
+  it('treats a latest item that jumps over unseen sequences as an estimate to reconcile', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    const row = messenger.chats.find((chat) => chat.id === chatId)!
+    paths = []
+    await act(async () => sockets[0].event(latestItem(String(BigInt(row.lastSequence) + 5n))))
+    expect(messenger.chats.find((chat) => chat.id === chatId)).toMatchObject({
+      unreadCount: (row.unreadCount ?? 0) + 1,
+      unreadEstimated: true,
+      lastMessage: { bodyPreview: 'Хорошо' },
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100)
+    })
+    expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(1)
   })
 
   it('adds skipped values to a capped unread estimate and fetches the exact row after five quiet seconds', async () => {
@@ -902,6 +934,66 @@ describe('messenger request coordination', () => {
       'Хорошо',
     )
     expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(0)
+  })
+
+  it('discards a row response requested before a personal cutoff that shows fenced content', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    const row = messenger.chats.find((chat) => chat.id === chatId)!
+    const deleted = String(BigInt(row.lastSequence) + 1n)
+    lastSummary = {
+      id: '01BX5ZZKBKACTAV9WEVGEMMVR1',
+      sequence: deleted,
+      senderId: recipient.id,
+      senderUsername: 'katya',
+      createdAt: '2026-11-19T10:00:00Z',
+      bodyPreview: 'Deleted for me',
+      deleted: false,
+    }
+    holdSummaryRequests = true
+    await act(async () => {
+      sockets[0].event({
+        type: 'latest',
+        version: 1,
+        items: [
+          { channel: `group:${chatId}:latest`, data: { chatId, sequence: deleted }, skipped: 0 },
+        ],
+      })
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    expect(summaryRequests).toHaveLength(1)
+    lastSummary = null
+    holdChatRequests = true
+    await act(async () =>
+      sockets[0].event({
+        type: 'history_changed',
+        version: 1,
+        eventId: '01BX5ZZKBKACTAV9WEVGEMMVS8',
+        room: `user:${userId}`,
+        epoch: 'epoch',
+        streamId: '8-0',
+        chatId,
+        sequence: deleted,
+        memberSeq: '5',
+      }),
+    )
+    const shown = () => messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview
+    await act(async () => {
+      summaryRequests.shift()!()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(shown()).not.toBe('Deleted for me')
+    await act(async () => {
+      for (const release of summaryRequests.splice(0)) release()
+      await vi.advanceTimersByTimeAsync(3000)
+      for (const release of summaryRequests.splice(0)) release()
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(shown()).not.toBe('Deleted for me')
   })
 
   it('refreshes the directory when the gateway removes a latest subscription', async () => {

@@ -1,6 +1,7 @@
 package latest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -27,6 +28,7 @@ const (
 type Subscriber interface {
 	UserID() string
 	SessionID() string
+	Context() context.Context
 	DeliverLatest(*protocol.EventFrame)
 }
 
@@ -116,12 +118,22 @@ type channel struct {
 	feed          uint64
 	feedState     feedState
 	generation    uint64
+	cursor        cursorState
 	epoch         string
 	streamID      string
 	data          []byte
 	counter       uint64
+	publishedAt   time.Time
 	subscriptions map[*subscription]struct{}
+	unscheduled   map[*subscription]struct{}
 }
+
+type cursorState uint8
+
+const (
+	cursorUnknown cursorState = iota
+	cursorKnown
+)
 
 type Engine struct {
 	mu          sync.Mutex
@@ -132,7 +144,8 @@ type Engine struct {
 	channels    map[string]*channel
 	subscribers map[Subscriber]*subscriber
 	total       int
-	buckets     map[int64][]*subscription
+	buckets     map[int64]map[*subscription]struct{}
+	tick        int64
 	auths       map[uint64]*pendingAuthorization
 	nextFeed    uint64
 	nextAuth    uint64
@@ -149,7 +162,7 @@ func New(config Config, runtime Runtime, observer Observer) (*Engine, error) {
 	return &Engine{
 		config: config, runtime: runtime, observer: observer,
 		channels: make(map[string]*channel), subscribers: make(map[Subscriber]*subscriber),
-		buckets: make(map[int64][]*subscription), auths: make(map[uint64]*pendingAuthorization),
+		buckets: make(map[int64]map[*subscription]struct{}), auths: make(map[uint64]*pendingAuthorization),
 	}, nil
 }
 
@@ -215,7 +228,6 @@ func (e *Engine) Watch(sink Subscriber, requested time.Duration, channels []stri
 			if sub.window != window {
 				sub.window = window
 				if sub.due != 0 {
-					sub.due = 0
 					e.scheduleLocked(sub, now)
 				}
 			}
@@ -224,7 +236,7 @@ func (e *Engine) Watch(sink Subscriber, requested time.Duration, channels []stri
 		e.addLocked(s, name, window)
 	}
 	if len(s.subscriptions) == 0 {
-		delete(e.subscribers, sink)
+		e.releaseIdleLocked(s)
 		return nil
 	}
 	e.subscribers[sink] = s
@@ -238,7 +250,10 @@ func (e *Engine) addLocked(s *subscriber, name string, window time.Duration) {
 		e.nextFeed++
 		hash := fnv.New32a()
 		_, _ = hash.Write([]byte(name))
-		ch = &channel{name: name, phase: hash.Sum32(), feed: e.nextFeed, subscriptions: make(map[*subscription]struct{})}
+		ch = &channel{
+			name: name, phase: hash.Sum32(), feed: e.nextFeed,
+			subscriptions: make(map[*subscription]struct{}), unscheduled: make(map[*subscription]struct{}),
+		}
 		e.channels[name] = ch
 		e.runtime.StartFeed(name, ch.feed)
 	}
@@ -268,8 +283,8 @@ func (e *Engine) removeLocked(sub *subscription, reason Reason) {
 	if sub.state == subscriptionRemoved {
 		return
 	}
-	sub.state = subscriptionRemoved
-	sub.due = 0
+	e.setDueLocked(sub, 0)
+	e.setStateLocked(sub, subscriptionRemoved)
 	s, ch := sub.subscriber, sub.channel
 	delete(ch.subscriptions, sub)
 	delete(s.subscriptions, ch.name)
@@ -285,8 +300,48 @@ func (e *Engine) removeLocked(sub *subscription, reason Reason) {
 		delete(e.channels, ch.name)
 		e.runtime.StopFeed(ch.name, ch.feed)
 	}
-	if len(s.subscriptions) == 0 && e.subscribers[s.sink] == s {
+	if len(s.subscriptions) == 0 {
+		e.releaseIdleLocked(s)
+	}
+}
+
+func (e *Engine) releaseIdleLocked(s *subscriber) {
+	if len(s.subscriptions) == 0 && s.inFlight == 0 && e.subscribers[s.sink] == s {
 		delete(e.subscribers, s.sink)
+	}
+}
+
+func (e *Engine) setStateLocked(sub *subscription, state subscriptionState) {
+	sub.state = state
+	e.trackLocked(sub)
+}
+
+func (e *Engine) setDueLocked(sub *subscription, tick int64) {
+	if sub.due != 0 {
+		if bucket := e.buckets[sub.due]; bucket != nil {
+			delete(bucket, sub)
+			if len(bucket) == 0 {
+				delete(e.buckets, sub.due)
+			}
+		}
+	}
+	sub.due = tick
+	if tick != 0 {
+		bucket := e.buckets[tick]
+		if bucket == nil {
+			bucket = make(map[*subscription]struct{})
+			e.buckets[tick] = bucket
+		}
+		bucket[sub] = struct{}{}
+	}
+	e.trackLocked(sub)
+}
+
+func (e *Engine) trackLocked(sub *subscription) {
+	if sub.state == subscriptionActive && sub.due == 0 {
+		sub.channel.unscheduled[sub] = struct{}{}
+	} else {
+		delete(sub.channel.unscheduled, sub)
 	}
 }
 
@@ -308,6 +363,29 @@ type Counts struct {
 	Pending int
 	Active  int
 	Paused  int
+}
+
+type State string
+
+const (
+	StatePending State = "pending"
+	StateActive  State = "active"
+	StatePaused  State = "paused"
+)
+
+var CountedStates = []State{StatePending, StateActive, StatePaused}
+
+func (c Counts) Of(state State) int {
+	switch state {
+	case StatePending:
+		return c.Pending
+	case StateActive:
+		return c.Active
+	case StatePaused:
+		return c.Paused
+	default:
+		return 0
+	}
 }
 
 func (e *Engine) Counts() Counts {

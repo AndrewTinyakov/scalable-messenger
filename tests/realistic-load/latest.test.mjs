@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Device } from './device.mjs';
+import { Measurements } from './transport.mjs';
+
+const group = '01ARZ3NDEKTSV4RRFFQ69G5FAW';
+const other = '01ARZ3NDEKTSV4RRFFQ69G5FAX';
+const sender = '01BX5ZZKBKACTAV9WEVGEMMVS0';
+
+function device() {
+  const metrics = new Measurements();
+  const controller = new AbortController();
+  const state = { http: { options: {}, controller, metrics, request: async () => ({}) }, metrics, signal: controller.signal, background: new Set() };
+  const result = new Device(state, { userId: '01BX5ZZKBKACTAV9WEVGEMMVS9' }, 0);
+  const sent = [];
+  Object.defineProperty(result, 'connected', { value: true });
+  result.send = frame => sent.push(frame);
+  result.offerWatch = frame => sent.push(frame);
+  result.summaryLater = id => sent.push({ type: 'summary', chatId: id });
+  result.directory = [{ id: group, kind: 'GROUP', lastSequence: '10', unreadCount: 0, members: [] }];
+  return { device: result, sent, controller };
+}
+
+function latest(sequence, skipped = 0) {
+  return { type: 'latest', version: 1, items: [{ channel: `group:${group}:latest`, skipped, data: {
+    chatId: group, sequence, messageId: '01BX5ZZKBKACTAV9WEVGEMMVR0', senderId: sender, senderUsername: 'katya',
+    createdAt: '2026-11-19T10:00:00Z', preview: 'Hello',
+  } }] };
+}
+
+test('latest previews apply exactly only when contiguous and unskipped', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { device: d, controller } = device();
+  d.phase = 'open';
+  d.onFrame(latest('11'));
+  assert.deepEqual([d.directory[0].lastSequence, d.directory[0].unreadCount, d.directory[0].unreadEstimated], ['11', 1, undefined]);
+  d.onFrame(latest('15'));
+  assert.deepEqual([d.directory[0].unreadCount, d.directory[0].unreadEstimated], [2, true]);
+  d.onFrame(latest('16', 3));
+  assert.deepEqual([d.directory[0].unreadCount, d.directory[0].unreadEstimated], [6, true]);
+  controller.abort();
+  d.close();
+});
+
+test('a personal history change fences previews at or below its sequence', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { device: d, sent, controller } = device();
+  d.onFrame({ type: 'history_changed', version: 1, chatId: group, sequence: '20', memberSeq: '3' });
+  sent.length = 0;
+  d.onFrame(latest('12'));
+  assert.equal(d.directory[0].lastSequence, '10');
+  assert.deepEqual(sent, [{ type: 'summary', chatId: group }]);
+  d.onFrame(latest('21'));
+  assert.equal(d.directory[0].lastSequence, '21');
+  controller.abort();
+});
+
+test('confirmed group streams linger, are reused and expire after two minutes', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { device: d, sent, controller } = device();
+  d.onFrame({ type: 'subscribed', version: 1, chatId: group, room: `group:${group}` });
+  d.leaveStream({ id: group, kind: 'GROUP' });
+  d.leaveStream({ id: other, kind: 'GROUP' });
+  assert.deepEqual(sent, [{ type: 'unsubscribe', chatId: other }]);
+  assert.equal(d.resumeStream(group), true);
+  d.leaveStream({ id: group, kind: 'GROUP' });
+  t.mock.timers.tick(120_000);
+  assert.deepEqual(sent.at(-1), { type: 'unsubscribe', chatId: group });
+  controller.abort();
+});
+
+test('the latest watch is resent only when the watched groups change', () => {
+  const { device: d, sent, controller } = device();
+  d.sidebar();
+  d.sidebar();
+  d.directory = [...d.directory, { id: other, kind: 'GROUP', lastSequence: '1', members: [] }];
+  d.sidebar();
+  assert.deepEqual(sent.map(frame => frame.channels), [[`group:${group}:latest`], [`group:${group}:latest`, `group:${other}:latest`].sort()]);
+  controller.abort();
+});

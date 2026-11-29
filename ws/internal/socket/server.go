@@ -165,21 +165,17 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 		cancel:           cancel,
 		connections:      make(map[*Connection]struct{}),
 	}
-	s.metrics.SetCapacity(monitoring.CapacityResource("pending_upgrades"), cfg.MaxPendingUpgrades)
-	registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "messenger_ws_oldest_pending_ack_seconds", Help: "Age of the oldest still-pending live acknowledgement on this node."}, s.oldestPendingACK))
 	latestSubscriptions, err := newLatestCoordinator(s, dependencies.ChannelAuthorizer, dependencies.LatestSource)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 	s.latest = latestSubscriptions
-	for state, count := range map[string]func(latest.Counts) int{
-		"pending": func(c latest.Counts) int { return c.Pending },
-		"active":  func(c latest.Counts) int { return c.Active },
-		"paused":  func(c latest.Counts) int { return c.Paused },
-	} {
-		registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "messenger_ws_latest_subscriptions", Help: "Latest subscriptions on this node by state.", ConstLabels: prometheus.Labels{"state": state}}, func() float64 {
-			return float64(count(s.latest.engine.Counts()))
+	s.metrics.SetCapacity(monitoring.CapacityResource("pending_upgrades"), cfg.MaxPendingUpgrades)
+	registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "messenger_ws_oldest_pending_ack_seconds", Help: "Age of the oldest still-pending live acknowledgement on this node."}, s.oldestPendingACK))
+	for _, state := range latest.CountedStates {
+		registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "messenger_ws_latest_subscriptions", Help: "Latest subscriptions on this node by state.", ConstLabels: prometheus.Labels{"state": string(state)}}, func() float64 {
+			return float64(s.latest.engine.Counts().Of(state))
 		}))
 	}
 	s.startRuntime()

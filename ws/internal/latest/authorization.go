@@ -71,6 +71,7 @@ func (e *Engine) CompleteAuthorization(id uint64, authorized map[string]bool, er
 	if s.inFlight == id {
 		s.inFlight = 0
 	}
+	defer e.releaseIdleLocked(s)
 	if err != nil && !errors.Is(err, ErrDenied) {
 		for _, entry := range request.entries {
 			if entry.sub.authRequest == id && entry.sub.state != subscriptionRemoved {
@@ -100,10 +101,10 @@ func (e *Engine) CompleteAuthorization(id uint64, authorized map[string]bool, er
 			e.removeLocked(sub, ReasonRevoked)
 			continue
 		}
-		sub.state = subscriptionActive
+		e.setStateLocked(sub, subscriptionActive)
 		sub.authorizedAt = now
 		if sub.sent < sub.channel.counter {
-			if now.Sub(sub.sentAt) >= sub.window {
+			if sub.sentAt.IsZero() || now.Sub(sub.sentAt) >= sub.window {
 				ready = append(ready, sub)
 			} else {
 				e.scheduleLocked(sub, now)

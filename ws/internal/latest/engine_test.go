@@ -1,6 +1,7 @@
 package latest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,7 @@ type fakeSink struct {
 
 func (s *fakeSink) UserID() string                           { return s.user }
 func (s *fakeSink) SessionID() string                        { return "session-" + s.user }
+func (s *fakeSink) Context() context.Context                 { return context.Background() }
 func (s *fakeSink) DeliverLatest(frame *protocol.EventFrame) { s.frames = append(s.frames, frame) }
 
 type item struct {
@@ -131,7 +133,14 @@ func (h *harness) watch(sink *fakeSink, channels ...string) {
 }
 
 func (h *harness) ready(channel string) {
-	h.engine.FeedReady(channel, h.runtime.feeds[channel], h.now)
+	tail := Cursor{}
+	if h.epochs[channel] == "" {
+		h.epochs[channel] = "epoch-1"
+	}
+	if h.streams[channel] > 0 {
+		tail = Cursor{Epoch: h.epochs[channel], StreamID: fmt.Sprintf("%d-0", h.streams[channel])}
+	}
+	h.engine.FeedReady(channel, h.runtime.feeds[channel], tail, h.now)
 }
 
 func (h *harness) authorizeAll(denied ...string) {
@@ -391,7 +400,7 @@ func TestAuthorizationWaitsForFeedReadiness(t *testing.T) {
 		t.Fatalf("authorized before the feed was ready: %+v", requests)
 	}
 	h.ready(channelName(1))
-	if requests := h.runtime.takeRequests(); len(requests) != 1 || requests[0].Subscriber != sink || len(requests[0].Channels) != 1 {
+	if requests := h.runtime.takeRequests(); len(requests) != 1 || requests[0].Subscriber != Subscriber(sink) || len(requests[0].Channels) != 1 {
 		t.Fatalf("requests after readiness = %+v", requests)
 	}
 }
@@ -417,7 +426,7 @@ func TestFeedReconnectPausesThenReauthorizes(t *testing.T) {
 		t.Fatalf("reauthorization requests = %+v", requests)
 	}
 	for _, request := range requests {
-		allowed := map[string]bool{channelName(1): request.Subscriber == kept}
+		allowed := map[string]bool{channelName(1): request.Subscriber == Subscriber(kept)}
 		h.engine.CompleteAuthorization(request.ID, allowed, nil, h.now)
 	}
 	resumed := kept.take(t)
@@ -558,5 +567,123 @@ func TestInvalidConfigurationIsRejected(t *testing.T) {
 	config.MaxWindow = 1010 * time.Millisecond
 	if _, err := New(config, &fakeRuntime{}, countingObserver{}); err == nil {
 		t.Fatal("accepted a window limit that is not a tick multiple")
+	}
+}
+
+func TestFirstEnvelopeAfterALiveOnlyPublicationPauses(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.streams[channelName(1)] = 3
+	h.active(sink, channelName(1))
+	h.streams[channelName(1)]++
+	h.publish(channelName(1), 9)
+	h.advance(2 * time.Second)
+	if frames := sink.take(t); len(frames) != 0 {
+		t.Fatalf("delivered a value that follows an unseen publication: %+v", frames)
+	}
+	if requests := h.runtime.takeRequests(); len(requests) != 1 {
+		t.Fatalf("reauthorization requests = %+v", requests)
+	}
+}
+
+func TestEnvelopesAlreadyCoveredByTheTailKeepTheCursor(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.streams[channelName(1)] = 3
+	h.active(sink, channelName(1))
+	epoch := h.epochs[channelName(1)]
+	h.engine.Publish(channelName(1), h.runtime.feeds[channelName(1)], Update{Epoch: epoch, StreamID: "3-0", PreviousStreamID: "2-0", Data: []byte(`{"sequence":"3"}`)}, h.now)
+	h.advance(2 * time.Second)
+	h.publish(channelName(1), 4)
+	frames := sink.take(t)
+	if len(frames) != 2 || sequenceOf(t, frames[1].Items[0]) != 4 || len(h.runtime.requests) != 0 {
+		t.Fatalf("frames = %+v requests = %+v", frames, h.runtime.requests)
+	}
+}
+
+func TestOverdueTickCannotSendASecondFrameInTheCurrentTick(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1), channelName(2), channelName(3))
+	h.publish(channelName(1), 1)
+	h.publish(channelName(2), 1)
+	current := h.engine.tickIndex(h.now)
+	h.engine.mu.Lock()
+	h.engine.setDueLocked(h.engine.subscribers[sink].subscriptions[channelName(2)], current-1)
+	h.engine.mu.Unlock()
+	h.engine.Tick(h.now.Add(-h.engine.config.Tick))
+	h.publish(channelName(3), 1)
+	if frames := sink.take(t); len(frames) != 1 {
+		t.Fatalf("frames in one tick = %d, want 1", len(frames))
+	}
+	h.advance(h.engine.config.Tick)
+	if frames := sink.take(t); len(frames) != 1 || len(frames[0].Items) != 2 {
+		t.Fatalf("next tick frames = %+v, want both deferred items together", frames)
+	}
+}
+
+func TestAQuietChannelDeliversAtOnceEvenAfterALateTrailingFlush(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1))
+	h.publish(channelName(1), 1)
+	h.advance(10 * time.Millisecond)
+	h.publish(channelName(1), 2)
+	if pending := len(h.engine.channels[channelName(1)].unscheduled); pending != 0 {
+		t.Fatalf("a scheduled watcher stayed in the publication fan-out set: %d", pending)
+	}
+	for len(sink.frames) < 2 {
+		h.advance(h.engine.config.Tick)
+	}
+	sink.take(t)
+	h.advance(100 * time.Millisecond)
+	h.publish(channelName(1), 3)
+	if frames := sink.take(t); len(frames) != 1 || sequenceOf(t, frames[0].Items[0]) != 3 {
+		t.Fatalf("publication after a quiet window = %+v, want immediate delivery", frames)
+	}
+}
+
+func TestReschedulingKeepsOneBucketEntryPerSubscription(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1))
+	h.publish(channelName(1), 1)
+	h.publish(channelName(1), 2)
+	for i := range 50 {
+		window := []time.Duration{250 * time.Millisecond, time.Second}[i%2]
+		if err := h.engine.Watch(sink, window, []string{channelName(1)}, h.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries := 0
+	for _, bucket := range h.engine.buckets {
+		entries += len(bucket)
+	}
+	if entries != 1 {
+		t.Fatalf("bucket entries = %d, want 1", entries)
+	}
+	h.engine.RemoveSubscriber(sink)
+	if len(h.engine.buckets) != 0 {
+		t.Fatalf("removal left %d buckets", len(h.engine.buckets))
+	}
+}
+
+func TestEmptyReplacementKeepsTheInFlightAuthorization(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.watch(sink, channelName(1))
+	h.ready(channelName(1))
+	first := h.runtime.takeRequests()
+	if err := h.engine.Watch(sink, 0, nil, h.now); err != nil {
+		t.Fatal(err)
+	}
+	h.watch(sink, channelName(1))
+	h.ready(channelName(1))
+	if requests := h.runtime.takeRequests(); len(first) != 1 || len(requests) != 0 {
+		t.Fatalf("requests = %d then %d, want one in flight per socket", len(first), len(requests))
+	}
+	h.engine.CompleteAuthorization(first[0].ID, map[string]bool{channelName(1): true}, nil, h.now)
+	if requests := h.runtime.takeRequests(); len(requests) != 1 {
+		t.Fatalf("follow-up requests = %+v", requests)
 	}
 }

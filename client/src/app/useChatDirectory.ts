@@ -364,17 +364,33 @@ export function useChatDirectory({
         through: 0n,
         messageIds: new Set<string>(),
       }
-      if (cutoff.through !== undefined && BigInt(cutoff.through) > fence.through)
+      let advanced = false
+      if (cutoff.through !== undefined && BigInt(cutoff.through) > fence.through) {
         fence.through = BigInt(cutoff.through)
-      for (const id of cutoff.messageIds ?? []) fence.messageIds.add(id)
+        advanced = true
+      }
+      for (const id of cutoff.messageIds ?? []) {
+        if (fence.messageIds.has(id)) continue
+        fence.messageIds.add(id)
+        advanced = true
+      }
       while (fence.messageIds.size > 500)
         fence.messageIds.delete(fence.messageIds.values().next().value!)
       previewFences.current.delete(chatId)
       previewFences.current.set(chatId, fence)
       if (previewFences.current.size > 1000)
         previewFences.current.delete(previewFences.current.keys().next().value!)
+      if (!advanced) return
+      appliedSummaryGenerationsRef.current.set(chatId, ++requestGenerationRef.current)
       const shown = chatsRef.current.find((chat) => chat.id === chatId)?.lastMessage
-      if (shown && fenced(chatId, shown.sequence, shown.id))
+      if (shown && fenced(chatId, shown.sequence, shown.id)) {
+        const next = chatsRef.current.map((chat) =>
+          chat.id === chatId ? { ...chat, lastMessage: null } : chat,
+        )
+        chatsRef.current = next
+        setChats(next)
+      }
+      if (chatsRef.current.some((chat) => chat.id === chatId))
         void refreshChatSummary(chatId).catch(() => {})
     },
     [fenced, refreshChatSummary],
@@ -402,7 +418,11 @@ export function useChatDirectory({
         return false
       const unread = existing.unreadCount ?? 0
       const fromOther = message.senderId !== userId
-      const estimated = Boolean(existing.unreadEstimated) || (skipped ?? 0) > 0
+      const continuous = BigInt(existing.lastSequence) + 1n === BigInt(sequence)
+      const estimated =
+        Boolean(existing.unreadEstimated) ||
+        (skipped ?? 0) > 0 ||
+        (skipped !== undefined && !continuous)
       const counted = existing.unreadCountCapped
         ? unread
         : unread + (fromOther ? 1 : 0) + (skipped ?? 0)

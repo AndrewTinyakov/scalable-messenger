@@ -43,11 +43,11 @@ func (d *latestTestDependencies) feed(room string) *latestTestFeed {
 	return d.feeds[room]
 }
 
-func (d *latestTestDependencies) RunLatest(ctx context.Context, room string, ready func(), consume func(latest.Update)) error {
+func (d *latestTestDependencies) RunLatest(ctx context.Context, room string, ready func(latest.Cursor), consume func(latest.Update)) error {
 	feed := d.feed(room)
 	d.started <- room
 	defer func() { d.stopped <- room }()
-	ready()
+	ready(latest.Cursor{})
 	feed.ready <- struct{}{}
 	for {
 		select {

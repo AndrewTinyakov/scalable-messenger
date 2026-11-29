@@ -10,6 +10,10 @@ properties:
   version:
     type: integer
     const: 1
+  requestId:
+    type: string
+    pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+    description: Echoed by an error frame that rejects this replacement set.
   mode:
     const: latest
   window:

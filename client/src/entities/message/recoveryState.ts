@@ -510,17 +510,15 @@ export class RecoveryState {
     const current = this.window(chatId)
     const fetchedLatest = incoming.at(-1)?.sequence
     const currentLatest = current.at(-1)?.sequence
-    const keepNewerCurrent = Boolean(
-      currentLatest && fetchedLatest && BigInt(currentLatest) > BigInt(fetchedLatest),
-    )
-    const pageThrough = snapshot?.snapshotSequence ?? fetchedLatest ?? '0'
-    const replayed =
-      keepNewerCurrent && (moveViewport || initialize)
-        ? mergeMessages(
-            visible,
-            current.filter((message) => BigInt(message.sequence) > BigInt(pageThrough)),
-          )
-        : null
+    const pageThrough = snapshot?.snapshotSequence ?? fetchedLatest
+    const newerLive =
+      pageThrough !== undefined && (moveViewport || initialize)
+        ? current.filter((message) => BigInt(message.sequence) > BigInt(pageThrough))
+        : []
+    const replayed = newerLive.length ? mergeMessages(visible, newerLive) : null
+    const keepNewerCurrent =
+      replayed === null &&
+      Boolean(currentLatest && fetchedLatest && BigInt(currentLatest) > BigInt(fetchedLatest))
     const shown = replayed ?? (keepNewerCurrent ? current : visible)
     const replaced =
       replayed !== null || ((moveViewport || current.length === 0) && !keepNewerCurrent)
@@ -528,7 +526,11 @@ export class RecoveryState {
       this.windows = { ...this.windows, [chatId]: shown }
       this.detachedWindows.delete(chatId)
     }
-    const latest = keepNewerCurrent ? currentLatest : fetchedLatest
+    const latest = replayed
+      ? shown.at(-1)?.sequence
+      : keepNewerCurrent
+        ? currentLatest
+        : fetchedLatest
     const latestChanged = latest ? this.recordLatest(chatId, latest) : false
     let dismissal: RecoveryFrame | null = null
     if (initialize && !this.hasBaseline(chatId) && shown.length) {

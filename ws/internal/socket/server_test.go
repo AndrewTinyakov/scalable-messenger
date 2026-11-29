@@ -51,7 +51,7 @@ func (serverTestDependencies) Remove(presence.Watcher)           {}
 func (serverTestDependencies) AllowPresenceWatch(context.Context, string) (bool, error) {
 	return true, nil
 }
-func (serverTestDependencies) RunLatest(ctx context.Context, _ string, _ func(), _ func(latest.Update)) error {
+func (serverTestDependencies) RunLatest(ctx context.Context, _ string, _ func(latest.Cursor), _ func(latest.Update)) error {
 	<-ctx.Done()
 	return ctx.Err()
 }

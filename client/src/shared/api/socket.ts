@@ -74,7 +74,14 @@ export type PresenceConfig = {
   releaseAfterHiddenMs: number
 }
 export type OutgoingSocketFrame =
-  | { type: typeof FrameType.WATCH; version: 1; mode: 'latest'; window: number; channels: string[] }
+  | {
+      type: typeof FrameType.WATCH
+      version: 1
+      requestId?: string
+      mode: 'latest'
+      window: number
+      channels: string[]
+    }
   | { type: 'watch_presence'; version: 1; reset?: boolean; add?: string[]; remove?: string[] }
   | { type: 'watch_online_count'; version: 1; chatId?: string }
   | { type: 'activity'; version: 1; active: boolean; visible: boolean }

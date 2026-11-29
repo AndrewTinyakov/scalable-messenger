@@ -17,7 +17,10 @@ import (
 
 const maxLatestRevokedUsers = 500
 
-var streamIDPattern = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
+var (
+	streamIDPattern         = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
+	publicationOrderPattern = regexp.MustCompile(`^[1-9][0-9]*$`)
+)
 
 func LatestChannel(room string) string { return "messenger:{" + room + "}:latest" }
 
@@ -44,7 +47,8 @@ func decodeLatest(payload string) (Live, error) {
 		return Live{}, fmt.Errorf("decode latest envelope: %w", err)
 	}
 	if envelope.Epoch == "" || !streamIDPattern.MatchString(envelope.StreamID) || envelope.PreviousStreamID == nil ||
-		(*envelope.PreviousStreamID != "" && !streamIDPattern.MatchString(*envelope.PreviousStreamID)) {
+		(*envelope.PreviousStreamID != "" && !streamIDPattern.MatchString(*envelope.PreviousStreamID)) ||
+		(envelope.GroupPublicationOrder != "" && !publicationOrderPattern.MatchString(envelope.GroupPublicationOrder)) {
 		return Live{}, errors.New("incomplete latest envelope")
 	}
 	update := latest.Update{Epoch: envelope.Epoch, StreamID: envelope.StreamID, PreviousStreamID: *envelope.PreviousStreamID}
@@ -55,10 +59,12 @@ func decodeLatest(payload string) (Live, error) {
 		if len(envelope.UserIDs) == 0 || len(envelope.UserIDs) > maxLatestRevokedUsers {
 			return Live{}, errors.New("invalid latest revocation")
 		}
+		seen := make(map[string]bool, len(envelope.UserIDs))
 		for _, id := range envelope.UserIDs {
-			if !protocol.ValidULID(id) {
+			if !protocol.ValidULID(id) || seen[id] {
 				return Live{}, errors.New("invalid latest revocation user")
 			}
+			seen[id] = true
 		}
 		update.Control, update.UserIDs = latest.ControlRevoke, envelope.UserIDs
 	case envelope.UserIDs != nil:
@@ -78,7 +84,7 @@ func decodeLatest(payload string) (Live, error) {
 	return Live{Latest: update}, nil
 }
 
-func (c *Client) RunLatest(ctx context.Context, room string, ready func(), consume func(latest.Update)) error {
+func (c *Client) RunLatest(ctx context.Context, room string, ready func(latest.Cursor), consume func(latest.Update)) error {
 	if !validLatestRoom(room) {
 		return errors.New("invalid latest room")
 	}
@@ -87,7 +93,14 @@ func (c *Client) RunLatest(ctx context.Context, room string, ready func(), consu
 		return err
 	}
 	defer listener.Close()
-	ready()
+	tail, err := c.redis.Eval(ctx, tailScript, []string{EpochKey(room), StreamKey(room)}).StringSlice()
+	if err != nil {
+		return fmt.Errorf("read latest room cursor: %w", err)
+	}
+	if len(tail) != 2 {
+		return errors.New("invalid latest room cursor")
+	}
+	ready(latest.Cursor{Epoch: tail[0], StreamID: tail[1]})
 	for {
 		live, err := listener.Receive(ctx)
 		if err != nil {

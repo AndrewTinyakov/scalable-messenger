@@ -282,11 +282,11 @@ describe('ChatRecovery lifecycle', () => {
     })
 
     recovery.onSocketOpened('chat')
+    recovery.onSubscribed('chat')
     selected = 'next-chat'
     recovery.onSelected(selected)
 
     expect(frames.map((frame) => frame.type)).toEqual(['subscribe_many', 'subscribe_many'])
-    expect(recovery.lingeringChats()).toEqual(['chat'])
     expect(frames[1]).toEqual({
       type: 'subscribe_many',
       version: 1,

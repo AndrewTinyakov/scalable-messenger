@@ -2,6 +2,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_PRESENCE_TARGETS } from '../features-load/presence.mjs';
 import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
 
+const LINGER_MS = 120_000;
+const LINGER_MAX = 3;
+const LINGER_RATE_WINDOW_MS = 10_000;
+const LINGER_MAX_RATE = 3;
 const STATE_CHECK_MS = 60_000;
 const LIVE_ONLINE_COUNT_MAX_MEMBERS = 200;
 const statusCodes = new Set(['INVALID_FRAME', 'RATE_LIMITED', 'ROOM_LIMIT', 'UNAUTHORIZED', 'DEPENDENCY_UNAVAILABLE', 'PUBLISH_UNKNOWN', 'PUBLISH_FAILED']);
@@ -42,6 +46,10 @@ export class Device {
   roomCursors = new Map();
   summaries = new Map();
   estimates = new Map();
+  fences = new Map();
+  lingering = new Map();
+  confirmedStreams = new Set();
+  watchedChannels = null;
   connection = 0;
   selection = 0;
   selectionEndedAt = new Map();
@@ -129,7 +137,10 @@ export class Device {
     const result = await this.get('/chats', { limit: 100 });
     check(Array.isArray(result?.chats) && result.chats.length <= 100 && result.chats.every(chat => isId(chat.id)));
     this.directory = result.chats;
-    if (this.phase === 'open') this.refreshPresence();
+    if (this.phase === 'open') {
+      this.refreshPresence();
+      this.sidebar();
+    }
     return result.chats;
   }
 
@@ -149,7 +160,7 @@ export class Device {
           if (wanted !== null && row && !greater(wanted, row.lastSequence)) return;
           try {
             this.state.metrics.count('sidebar.summaryFetched');
-            this.replaceRow(await this.get(chatPath(chat)));
+            this.replaceRow({ ...await this.get(chatPath(chat)), unreadEstimated: undefined });
           } catch (error) {
             this.state.metrics.failure('sidebar.summary', error);
           }
@@ -174,10 +185,13 @@ export class Device {
   applyActivity(id, sequence, message, skipped) {
     const row = this.directory.find(item => item.id === id);
     if (!row || !greater(sequence, row.lastSequence)) return true;
-    if (skipped === undefined && BigInt(row.lastSequence) + 1n !== BigInt(sequence)) return false;
+    const fence = this.fences.get(id);
+    if (fence !== undefined && !greater(sequence, fence)) return false;
+    const continuous = BigInt(row.lastSequence) + 1n === BigInt(sequence);
+    if (skipped === undefined && !continuous) return false;
     const fromOther = message.senderId !== this.credentials.userId;
     const unread = row.unreadCount ?? 0;
-    const estimated = Boolean(row.unreadEstimated) || (skipped ?? 0) > 0;
+    const estimated = Boolean(row.unreadEstimated) || (skipped ?? 0) > 0 || (skipped !== undefined && !continuous);
     const counted = row.unreadCountCapped ? unread : unread + (fromOther ? 1 : 0) + (skipped ?? 0);
     if (!estimated && fromOther && !row.unreadCountCapped && counted >= 256) return false;
     this.state.metrics.count(estimated ? 'sidebar.estimatedLocally' : 'sidebar.appliedLocally');
@@ -264,7 +278,57 @@ export class Device {
 
   sidebar() {
     const channels = this.directory.slice(0, 14).filter(chat => chat.kind === 'GROUP').map(chat => `group:${chat.id}:latest`).sort();
+    const key = channels.join(',');
+    if (key === this.watchedChannels) return;
+    this.watchedChannels = key;
     this.offerWatch({ type: 'watch', mode: 'latest', window: 1000, channels });
+  }
+
+  fencePreviews(id, through) {
+    const current = this.fences.get(id);
+    if (current === undefined || greater(through, current)) this.fences.set(id, through);
+  }
+
+  leaveStream(chat) {
+    if (chat.kind !== 'GROUP' || !this.confirmedStreams.has(chat.id)) {
+      this.unsubscribeStream(chat.id);
+      return;
+    }
+    this.lingering.delete(chat.id);
+    while (this.lingering.size >= LINGER_MAX) this.expireLingering(this.lingering.keys().next().value);
+    this.lingering.set(chat.id, { timer: setTimeout(() => this.expireLingering(chat.id), LINGER_MS), arrivals: [] });
+  }
+
+  resumeStream(id) {
+    const entry = this.lingering.get(id);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    this.lingering.delete(id);
+    return true;
+  }
+
+  observeLingering(id) {
+    const entry = this.lingering.get(id);
+    if (!entry) return;
+    const now = performance.now();
+    entry.arrivals.push(now);
+    while (entry.arrivals.length && entry.arrivals[0] <= now - LINGER_RATE_WINDOW_MS) entry.arrivals.shift();
+    if (entry.arrivals.length > LINGER_MAX_RATE * LINGER_RATE_WINDOW_MS / 1000) this.expireLingering(id);
+  }
+
+  expireLingering(id) {
+    if (this.resumeStream(id)) this.unsubscribeStream(id);
+  }
+
+  unsubscribeStream(id) {
+    this.confirmedStreams.delete(id);
+    if (this.connected) this.send({ type: 'unsubscribe', chatId: id });
+  }
+
+  forgetStreams() {
+    for (const entry of this.lingering.values()) clearTimeout(entry.timer);
+    this.lingering.clear();
+    this.confirmedStreams.clear();
   }
 
   session(work) {
@@ -311,6 +375,8 @@ export class Device {
     this.endSelection();
     this.subscribedTo = null;
     this.watch.clear();
+    this.watchedChannels = null;
+    this.forgetStreams();
     return this.connectionChange(async () => {
       const socket = this.socket;
       await socket?.close();
@@ -343,6 +409,7 @@ export class Device {
     this.phase = 'closed';
     for (const timer of this.estimates.values()) clearTimeout(timer);
     this.estimates.clear();
+    this.forgetStreams();
     this.selected = null;
     this.watch.clear();
     this.summaries.clear();
@@ -606,11 +673,10 @@ export class Device {
     }
     this.endSelection();
     this.subscribedTo = null;
-    if (this.selected && this.connected) {
-      this.send({ type: 'unsubscribe', chatId: this.selected.id });
-    }
+    const resumed = this.selected?.id !== chat.id && this.resumeStream(chat.id);
+    if (this.selected && this.selected.id !== chat.id && this.connected) this.leaveStream(this.selected);
     this.selected = chat;
-    this.subscribe(chat);
+    if (!resumed) this.subscribe(chat);
     const view = this.view(chat.id);
     view.changesAfter = null;
     const selection = this.selection;
@@ -684,7 +750,10 @@ export class Device {
       this.backgroundTask('sidebar.directory', () => this.refreshDirectory());
       return;
     }
+    if (type === 'subscribed') this.confirmedStreams.add(chatId);
+    if (type === 'history_changed' && frame.memberSeq !== undefined) this.fencePreviews(chatId, frame.sequence);
     if (type === 'message_saved') {
+      this.observeLingering(chatId);
       const message = this.activityMessage(frame);
       if (!message || !this.applyActivity(chatId, frame.sequence, message)) this.summaryLater(chatId, false, frame.sequence);
     } else if (type === 'message_changed' || type === 'history_changed' ||

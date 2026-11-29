@@ -55,7 +55,8 @@ export function withPinnedOrder(chats: Chat[], order: string[]): Chat[] {
     .sort(compareChats)
 }
 
-export function formatUnread(count: number, capped = false): string {
+export function formatUnread(count: number, capped = false, estimated = false): string {
+  if (estimated) return `~${Math.min(count, 99)}`
   if (count > 99) return '99+'
   return capped ? `${count}+` : String(count)
 }

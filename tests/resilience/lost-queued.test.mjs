@@ -28,6 +28,8 @@ async function directConversation(prefix, t) {
   const recipientSocket = await connect(recipient.cookie);
   t.after(() => { senderSocket.socket.close(); recipientSocket.socket.close(); });
   const chat = await establishDirect(sender, recipient, senderSocket, recipientSocket);
+  recipientSocket.send({ type: 'applied', chatId: chat.id, sequence: '1' });
+  senderSocket.send({ type: 'applied', chatId: chat.id, sequence: '1' });
   return { sender, recipient, recipientSocket, chat };
 }
 

@@ -13,7 +13,9 @@ type SessionApi = ReturnType<typeof api.forSession>
 const UNREAD_WINDOW = 256
 export const ESTIMATE_QUIET_MS = 5000
 
-export type PreviewFence = { through?: string; messageIds?: string[] }
+export type PreviewFence = { through?: string; cleared?: string; messageIds?: string[] }
+
+type Fence = { through: bigint; cleared: bigint; messageIds: Set<string>; generation: number }
 
 interface ChatDirectoryOptions {
   sessionApi: SessionApi
@@ -65,7 +67,7 @@ export function useChatDirectory({
     [selectedIdRef],
   )
 
-  const previewFences = useRef(new Map<string, { through: bigint; messageIds: Set<string> }>())
+  const previewFences = useRef(new Map<string, Fence>())
   const estimateTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   useEffect(() => {
     const timers = estimateTimers.current
@@ -74,18 +76,22 @@ export function useChatDirectory({
       timers.clear()
     }
   }, [sessionApi])
-  const fenced = useCallback((chatId: string, sequence: string, messageId?: string) => {
-    const fence = previewFences.current.get(chatId)
-    return Boolean(
-      fence &&
-      (BigInt(sequence) <= fence.through ||
-        (messageId !== undefined && fence.messageIds.has(messageId))),
-    )
-  }, [])
+  const fenced = useCallback(
+    (chatId: string, sequence: string, messageId?: string, requestGeneration = 0) => {
+      const fence = previewFences.current.get(chatId)
+      if (!fence) return false
+      const through = requestGeneration < fence.generation ? fence.through : fence.cleared
+      return (
+        BigInt(sequence) <= through || (messageId !== undefined && fence.messageIds.has(messageId))
+      )
+    },
+    [],
+  )
   const refetchFencedRef = useRef<(chatId: string) => void>(() => {})
   const withoutFencedPreview = useCallback(
-    (chat: Chat): Chat =>
-      chat.lastMessage && fenced(chat.id, chat.lastMessage.sequence, chat.lastMessage.id)
+    (chat: Chat, requestGeneration: number): Chat =>
+      chat.lastMessage &&
+      fenced(chat.id, chat.lastMessage.sequence, chat.lastMessage.id, requestGeneration)
         ? { ...chat, lastMessage: null }
         : chat,
     [fenced],
@@ -155,7 +161,7 @@ export function useChatDirectory({
               : chat,
           )
           .map((chat) => {
-            const kept = withoutFencedPreview(chat)
+            const kept = withoutFencedPreview(chat, requestGeneration)
             if (kept !== chat) refetchFencedRef.current(chat.id)
             return kept
           })
@@ -258,7 +264,7 @@ export function useChatDirectory({
           continue
         const existing = byId.get(chat.id)
         const merged = { ...chat, members: existing?.members ?? chat.members }
-        const kept = withoutFencedPreview(merged)
+        const kept = withoutFencedPreview(merged, requestGeneration)
         if (kept !== merged) refetchFencedRef.current(chat.id)
         const updated = applyOptimisticRead(kept)
         byId.set(chat.id, updated)
@@ -314,7 +320,7 @@ export function useChatDirectory({
     (chat: Chat) => {
       appliedSummaryGenerationsRef.current.set(chat.id, ++requestGenerationRef.current)
       const next = [
-        applyOptimisticRead(withoutFencedPreview(chat)),
+        applyOptimisticRead(withoutFencedPreview(chat, Number.MAX_SAFE_INTEGER)),
         ...chatsRef.current.filter((item) => item.id !== chat.id),
       ].sort(compareChats)
       chatsRef.current = next
@@ -327,7 +333,9 @@ export function useChatDirectory({
     async (chatId: string) => {
       const generation = removalGenerationRef.current
       const requestGeneration = ++requestGenerationRef.current
-      const chat = applyOptimisticRead(withoutFencedPreview(await sessionApi.chat(chatId)))
+      const chat = applyOptimisticRead(
+        withoutFencedPreview(await sessionApi.chat(chatId), requestGeneration),
+      )
       if (
         !activeRef.current ||
         generation !== removalGenerationRef.current ||
@@ -395,11 +403,23 @@ export function useChatDirectory({
     (chatId: string, cutoff: PreviewFence) => {
       const fence = previewFences.current.get(chatId) ?? {
         through: 0n,
+        cleared: 0n,
         messageIds: new Set<string>(),
+        generation: 0,
       }
       let advanced = false
-      if (cutoff.through !== undefined && BigInt(cutoff.through) > fence.through) {
-        fence.through = BigInt(cutoff.through)
+      if (cutoff.cleared !== undefined && BigInt(cutoff.cleared) > fence.cleared) {
+        fence.cleared = BigInt(cutoff.cleared)
+        advanced = true
+      }
+      const through = [cutoff.through, cutoff.cleared]
+        .filter((value): value is string => value !== undefined)
+        .reduce(
+          (highest, value) => (BigInt(value) > highest ? BigInt(value) : highest),
+          fence.through,
+        )
+      if (through > fence.through) {
+        fence.through = through
         advanced = true
       }
       for (const id of cutoff.messageIds ?? []) {
@@ -414,7 +434,8 @@ export function useChatDirectory({
       if (previewFences.current.size > 1000)
         previewFences.current.delete(previewFences.current.keys().next().value!)
       if (!advanced) return
-      appliedSummaryGenerationsRef.current.set(chatId, ++requestGenerationRef.current)
+      fence.generation = ++requestGenerationRef.current
+      appliedSummaryGenerationsRef.current.set(chatId, fence.generation)
       const shown = chatsRef.current.find((chat) => chat.id === chatId)?.lastMessage
       if (shown && fenced(chatId, shown.sequence, shown.id)) {
         const next = chatsRef.current.map((chat) =>

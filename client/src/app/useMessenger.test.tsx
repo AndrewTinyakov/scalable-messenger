@@ -1057,6 +1057,23 @@ describe('messenger request coordination', () => {
     expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview).not.toBe(
       'cleared body',
     )
+    lastSummary = {
+      id: '01BX5ZZKBKACTAV9WEVGEMMVR3',
+      sequence: '8',
+      senderId: recipient.id,
+      senderUsername: 'katya',
+      createdAt: '2026-11-19T09:59:00Z',
+      bodyPreview: 'still visible',
+      deleted: false,
+    }
+    await act(async () => {
+      for (const release of chatRequests.splice(0))
+        release(Response.json({ chats: [], nextCursor: null }))
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview).toBe(
+      'still visible',
+    )
   })
 
   it('refreshes the directory when the gateway removes a latest subscription', async () => {

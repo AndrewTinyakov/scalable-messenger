@@ -76,3 +76,40 @@ it('an opening page keeps buffered messages that still follow a gap', () => {
   expect(state.window('chat').map((message) => message.sequence)).toEqual(['1', '2'])
   expect(state.hasHistoryGap('chat')).toBe(true)
 })
+
+it('an opening replay updates the pinned window, applies through the replay and keeps the window bound', () => {
+  const state = openingState()
+  state.receive('chat', [row('1')], true, false)
+  state.receive('chat', [row('4')], true, false)
+  const page = ['1', '3'].map(row)
+  state.latestPage('chat', page, true, true, 'group:chat', true, snapshot('3', page))
+  expect(state.window('chat').map((message) => message.sequence)).toEqual(['1', '3', '4'])
+  expect(state.baseline('chat')).toBe('4')
+  expect(state.returnToPinned('chat')).toBe(true)
+  expect(state.window('chat').map((message) => message.sequence)).toEqual(['1', '3', '4'])
+
+  const busy = openingState()
+  busy.receive('chat', [row('1')], true, false)
+  const buffered = Array.from({ length: 300 }, (_, index) => row(String(index + 3)))
+  busy.receive('chat', buffered, true, false)
+  const opening = ['1', '2'].map(row)
+  busy.latestPage('chat', opening, true, true, 'group:chat', true, snapshot('2', opening))
+  expect(busy.window('chat').length).toBeLessThanOrEqual(200)
+  expect(busy.window('chat').at(-1)?.sequence).toBe('302')
+})
+
+it('a recovered gap drains messages kept buffered behind it', () => {
+  const state = openingState()
+  state.receive('chat', [row('1')], true, false)
+  state.receive('chat', [row('5')], true, false)
+  const page = ['1', '2'].map(row)
+  state.latestPage('chat', page, true, true, 'group:chat', true, snapshot('2', page))
+  expect(state.hasHistoryGap('chat')).toBe(true)
+  const recovered = ['3', '4', '5'].map(row)
+  state.page('chat', recovered, 'newer', false, {
+    ...snapshot('5', recovered),
+    coverageAfterSequence: '2',
+  })
+  expect(state.baseline('chat')).toBe('5')
+  expect(state.hasHistoryGap('chat')).toBe(false)
+})

@@ -107,3 +107,27 @@ test('an expired lingering stream is forgotten instead of reused', t => {
   assert.deepEqual(sent.at(-1), { type: 'unsubscribe', chatId: group });
   controller.abort();
 });
+
+test('a pending watch retry owns resends and a permanent rejection is not resent by refreshes', async () => {
+  const { device: d, sent, controller } = device();
+  d.phase = 'open';
+  d.sidebar();
+  d.onFrame({ type: 'error', version: 1, requestId: sent.at(-1).requestId, code: 'ROOM_LIMIT' });
+  d.sidebar();
+  assert.equal(sent.length, 1);
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal(sent.length, 2);
+  d.onFrame({ type: 'error', version: 1, requestId: sent.at(-1).requestId, code: 'INVALID_FRAME' });
+  d.sidebar();
+  assert.equal(sent.length, 2);
+  controller.abort();
+});
+
+test('a capped row still counts skipped values as an estimate', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { device: d, controller } = device();
+  d.directory[0] = { ...d.directory[0], unreadCount: 0, unreadCountCapped: true };
+  d.onFrame(latest('13', 2));
+  assert.deepEqual([d.directory[0].unreadCount, d.directory[0].unreadEstimated], [3, true]);
+  controller.abort();
+});

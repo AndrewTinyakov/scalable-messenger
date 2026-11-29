@@ -53,6 +53,7 @@ export class Device {
   watchedChannels = null;
   watchRequest = null;
   attemptedChannels = null;
+  watchRetryPending = false;
   watchRetries = 0;
   connection = 0;
   selection = 0;
@@ -196,7 +197,7 @@ export class Device {
     const fromOther = message.senderId !== this.credentials.userId;
     const unread = row.unreadCount ?? 0;
     const estimated = Boolean(row.unreadEstimated) || (skipped ?? 0) > 0 || (skipped !== undefined && !continuous);
-    const counted = row.unreadCountCapped ? unread : unread + (fromOther ? 1 : 0) + (skipped ?? 0);
+    const counted = row.unreadCountCapped && !estimated ? unread : unread + (fromOther ? 1 : 0) + (skipped ?? 0);
     if (!estimated && fromOther && !row.unreadCountCapped && counted >= 256) return false;
     this.state.metrics.count(estimated ? 'sidebar.estimatedLocally' : 'sidebar.appliedLocally');
     if (estimated) this.estimateLater(id);
@@ -281,9 +282,11 @@ export class Device {
   }
 
   sidebar() {
+    if (!this.connected) return;
     const channels = this.directory.slice(0, 14).filter(chat => chat.kind === 'GROUP').map(chat => `group:${chat.id}:latest`).sort();
     const key = channels.join(',');
     if (key === this.watchedChannels) return;
+    if (this.watchRetryPending && key === this.attemptedChannels) return;
     if (key !== this.attemptedChannels) this.watchRetries = 0;
     this.watchedChannels = key;
     this.attemptedChannels = key;
@@ -293,11 +296,13 @@ export class Device {
 
   watchRejected(code) {
     this.watchRequest = null;
-    this.watchedChannels = null;
     if (!['RATE_LIMITED', 'ROOM_LIMIT', 'DEPENDENCY_UNAVAILABLE'].includes(code)) return;
+    this.watchedChannels = null;
+    this.watchRetryPending = true;
     const wait = Math.min(1000 * 2 ** this.watchRetries++, 30_000);
     this.backgroundTask('watch.retry', async () => {
       await delay(wait, undefined, { signal: this.state.signal });
+      this.watchRetryPending = false;
       if (this.phase === 'open') this.sidebar();
     });
   }

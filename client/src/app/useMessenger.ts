@@ -303,7 +303,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     const through = [cutoffs.clearedThroughSequence, cutoffs.globalClearedThroughSequence]
       .filter((value): value is string => value !== undefined)
       .reduce((highest, value) => (BigInt(value) > BigInt(highest) ? value : highest), '0')
-    if (through !== '0') fencePreviews(chatId, { through })
+    if (through !== '0') fencePreviews(chatId, { cleared: through })
   }
   const withSnapshot = async (
     chatId: string,

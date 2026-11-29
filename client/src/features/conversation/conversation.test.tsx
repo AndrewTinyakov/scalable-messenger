@@ -232,6 +232,7 @@ describe('selected conversation features', () => {
       })),
     }
     const send = vi.fn<(frame: OutgoingSocketFrame) => void>()
+    const previewCutoff = vi.fn()
     let features!: ReturnType<typeof useConversationFeatures>
     function Harness({
       connected = true,
@@ -247,11 +248,12 @@ describe('selected conversation features', () => {
         recovery,
         send,
         remove: vi.fn(),
+        onPreviewCutoff: previewCutoff,
         fail,
       })
       return null
     }
-    return { Harness, get: () => features, service, send, recovery, fail }
+    return { Harness, get: () => features, service, send, recovery, fail, previewCutoff }
   }
   it('retains the deletion request identity after an uncertain response and bounds selected messages', async () => {
     const fixture = setup()
@@ -299,6 +301,28 @@ describe('selected conversation features', () => {
       await fixture.get().jumpToMessage('message-1', false)
     })
     expect(fixture.service.aroundMessage).toHaveBeenCalledTimes(1)
+    fixture.recovery.dispose()
+  })
+  it('reports the clear cutoff a jump response reveals so previews stay fenced', async () => {
+    const fixture = setup()
+    fixture.service.aroundMessage.mockResolvedValueOnce({
+      messages: [message('6')],
+      anchorMessageId: 'message-6',
+      seq: '0',
+      hasOlder: false,
+      hasNewer: true,
+      snapshotSequence: '6',
+      mutationSeq: '0',
+      visibilitySeq: '2',
+      clearedThroughSequence: '5',
+      globalClearedThroughSequence: '3',
+    } as unknown as Awaited<ReturnType<typeof fixture.service.aroundMessage>>)
+    await fixture.recovery.catchUp('chat', true)
+    await act(async () => root.render(<fixture.Harness />))
+    await act(async () => {
+      await fixture.get().jumpToMessage('message-6', true)
+    })
+    expect(fixture.previewCutoff).toHaveBeenCalledWith('chat', { cleared: '5' })
     fixture.recovery.dispose()
   })
   it('shows a quote as unavailable when its message is gone instead of reporting an error', async () => {

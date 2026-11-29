@@ -420,6 +420,11 @@ export class RecoveryState {
     if (next === current) return
     this.resolved = { ...this.resolved, [chatId]: next }
     this.batch.persist(`${this.prefix}.resolved-cursor.v2`, this.resolved, batch)
+    const pending = this.historyBuffered[chatId]?.filter(
+      (message) => BigInt(message.sequence) > BigInt(next),
+    )
+    if (pending?.length) this.historyBuffered[chatId] = pending
+    else delete this.historyBuffered[chatId]
     if (BigInt(next) >= BigInt(this.latestSequence(chatId))) this.deferredGaps.delete(chatId)
   }
 
@@ -537,7 +542,9 @@ export class RecoveryState {
           continuing,
         )
       : []
-    const replayed = newerLive.length ? mergeMessages(visible, newerLive) : null
+    const replayed = newerLive.length ? pageWindow(visible, newerLive, 'newer', true) : null
+    if (replayed && selected)
+      this.pinned[chatId] = mergeMessages(this.pinned[chatId] ?? [], newerLive).slice(-50)
     const keepNewerCurrent =
       replayed === null &&
       Boolean(currentLatest && fetchedLatest && BigInt(currentLatest) > BigInt(fetchedLatest))
@@ -572,11 +579,14 @@ export class RecoveryState {
       if (replaced || this.visibility.bounds(chatId).older === undefined)
         this.visibility.setBounds(chatId, {
           older: snapshot.nextSequence ?? shown[0]?.sequence,
-          newer: snapshot.coverageThroughSequence ?? shown.at(-1)?.sequence,
+          newer: replayed
+            ? shown.at(-1)?.sequence
+            : (snapshot.coverageThroughSequence ?? shown.at(-1)?.sequence),
           hasOlder: snapshot.hasMore,
           hasNewer: false,
         })
     }
+    if (replayed) this.apply(chatId, shown)
     if (latest && BigInt(latest) > BigInt(this.baseline(chatId))) this.deferGap(chatId)
     return { latest: shown.at(-1)?.sequence, messages: shown, replaced, latestChanged, dismissal }
   }

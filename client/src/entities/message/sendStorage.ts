@@ -81,6 +81,20 @@ export function readStoredSends(storage: Pick<Storage, 'getItem'>, key: string):
   }
 }
 
+export function storedWithPeerLanes(storage: Pick<Storage, 'getItem'>, key: string): boolean {
+  try {
+    return storage.getItem(`${key}.lanes`) === 'peer'
+  } catch {
+    return false
+  }
+}
+
+export function markPeerLanes(storage: Pick<Storage, 'setItem'>, key: string): void {
+  try {
+    storage.setItem(`${key}.lanes`, 'peer')
+  } catch {}
+}
+
 export function writeStoredSends(
   storage: Pick<Storage, 'setItem'>,
   key: string,

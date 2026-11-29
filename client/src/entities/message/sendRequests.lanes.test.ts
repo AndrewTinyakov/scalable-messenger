@@ -290,6 +290,33 @@ describe('per-conversation send lanes', () => {
     expect(bodies(fixture)).toEqual(['Hello', 'c2'])
   })
 
+  it('holds drafts behind stored sends whose conversation is unknown after an upgrade', async () => {
+    const fixture = laneFixture([pending(id(100), 'queued', resolvedChatId)])
+    await fixture.requests.reconcile(true)
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(otherChatId, 'g1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['Hello', 'g1'])
+    fixture.requests.saved(id(100), resolvedChatId, messageId)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['Hello', 'g1', 'd1'])
+    expect(fixture.values.get('relay.user.device.pending.lanes')).toBe('peer')
+  })
+
+  it('does not hold drafts behind stored group sends written with peer lanes', async () => {
+    const fixture = laneFixture()
+    fixture.values.set('relay.user.device.pending.lanes', 'peer')
+    fixture.values.set(
+      'relay.user.device.pending',
+      JSON.stringify([pending(id(100), 'queued', otherChatId)]),
+    )
+    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    await reloaded.reconcile(true)
+    reloaded.start(draftChatId, 'd1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['Hello', 'd1'])
+  })
+
   it('spaces dispatches across chats by the pacing gap', async () => {
     const fixture = laneFixture()
     fixture.requests.start(chatId, 'a1')

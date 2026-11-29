@@ -11,9 +11,11 @@ import {
 } from './sendLanes'
 import {
   isUnresolved,
+  markPeerLanes,
   MAX_UNRESOLVED_SENDS,
   readStoredSends,
   retainSends,
+  storedWithPeerLanes,
   writeStoredSends,
 } from './sendStorage'
 
@@ -71,6 +73,7 @@ export class SendRequests {
   private readonly cycles = new Map<string, ConfirmationCycle>()
   private readonly lanes = new Map<string, LaneState>()
   private readonly unverified = new Set<string>()
+  private readonly unknownConversations = new Set<string>()
   private readonly backoffs = new Map<string, SendBackoff>()
   private pacer: Timer = { phase: 'idle' }
   private checker: Timer = { phase: 'idle' }
@@ -88,8 +91,15 @@ export class SendRequests {
   ) {
     this.key = `${prefix}.pending`
     this.sends = readStoredSends(adapters.storage, this.key)
-    for (const send of this.sends) if (isUnresolved(send)) this.unverified.add(send.requestId)
+    const peerLanes = storedWithPeerLanes(adapters.storage, this.key)
+    for (const send of this.sends) {
+      if (!isUnresolved(send)) continue
+      this.unverified.add(send.requestId)
+      if (!peerLanes && !send.recipientId && !send.peerId)
+        this.unknownConversations.add(send.requestId)
+    }
     writeStoredSends(adapters.storage, this.key, this.sends)
+    markPeerLanes(adapters.storage, this.key)
   }
 
   list(): PendingSend[] {
@@ -125,6 +135,9 @@ export class SendRequests {
       createdAt: new Date(this.adapters.now()).toISOString(),
       status: 'sending',
     }
+    if (!recipientId && peerId)
+      for (const item of this.sends)
+        if (item.chatId === chatId) this.unknownConversations.delete(item.requestId)
     const known =
       !recipientId && peerId
         ? this.sends.map((item) =>
@@ -254,6 +267,7 @@ export class SendRequests {
       this.cycles.delete(send.requestId)
       this.unverified.delete(send.requestId)
       this.backoffs.delete(send.requestId)
+      this.unknownConversations.delete(send.requestId)
     }
     this.pump()
   }
@@ -307,6 +321,7 @@ export class SendRequests {
         continue
       }
       if (head.status !== 'sending') continue
+      if (head.recipientId && this.unknownConversations.size) continue
       const cycle = this.cycles.get(head.requestId)
       if (cycle?.uncertain && now >= cycle.deadline) {
         this.expire(head.requestId)
@@ -477,6 +492,7 @@ export class SendRequests {
     this.flights.delete(send.requestId)
     this.cycles.delete(send.requestId)
     this.unverified.delete(send.requestId)
+    this.unknownConversations.delete(send.requestId)
     this.backoffs.delete(send.requestId)
     this.pump()
   }

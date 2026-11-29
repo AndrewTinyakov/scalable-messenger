@@ -176,6 +176,119 @@ class RoomEventPublisherIntegrationTests {
     }
 
     @Test
+    fun `group publications mirror onto the latest channel in room order with controls and one cursor`() {
+        withRedis { factory ->
+            val mapper = JsonMapper.builder().build()
+            val chatId = newId()
+            val removed = newId()
+            val room = "group:$chatId"
+            val activity = mapper.readTree(Path.of("../../contracts/fixtures/valid/latest-envelope.json").readText()).path("data")
+            val latestValue = mapper.writeValueAsString(mapOf("data" to activity))
+
+            fun saved(order: Long, sequence: String, latest: String? = null): OutboxMessage {
+                val eventId = newId()
+                val event = mapper.readTree(Path.of("../../contracts/fixtures/valid/message-saved.json").readText()) as ObjectNode
+                event.put("room", room).put("eventId", eventId).put("chatId", chatId).put("sequence", sequence)
+                val hint = mapper.writeValueAsString(
+                    mapOf(
+                        "type" to "history_changed",
+                        "version" to 1,
+                        "eventId" to eventId,
+                        "room" to room,
+                        "chatId" to chatId,
+                        "sequence" to sequence,
+                    ),
+                )
+                return OutboxMessage(
+                    EventId(eventId),
+                    room,
+                    mapper.writeValueAsString(event),
+                    groupPublicationOrder = order,
+                    replayPayload = hint,
+                    latestPayload = latest,
+                )
+            }
+            val removalId = newId()
+            val removal = OutboxMessage(
+                EventId(removalId),
+                room,
+                mapper.writeValueAsString(
+                    MemberRemovedEventV1.create(eventId = removalId, room = room, chatId = chatId, memberId = removed, seq = "3"),
+                ),
+                groupPublicationOrder = 2,
+            )
+            val deletionId = newId()
+            val deletion = OutboxMessage(
+                EventId(deletionId),
+                room,
+                mapper.writeValueAsString(ChatDeletedEventV1.create(eventId = deletionId, room = room, chatId = chatId, seq = "5")),
+                groupPublicationOrder = 4,
+            )
+            val later = saved(3, "4")
+            withShardMessages(factory, "messenger:{$room}:live", "messenger:{$room}:latest") { received ->
+                val publisher = roomPublisher(ReactiveStringRedisTemplate(factory))
+                publisher.publish(saved(1, "2", latestValue))
+                publisher.publish(removal)
+                publisher.publish(later)
+                publisher.publish(later)
+                publisher.publish(deletion)
+                val messages = generateSequence { received.poll(500, TimeUnit.MILLISECONDS) }.toList()
+                assertEquals(
+                    List(4) { listOf("messenger:{$room}:live", "messenger:{$room}:latest") }.flatten(),
+                    messages.map { it.first },
+                )
+                val pairs = messages.chunked(2).map { (live, latest) ->
+                    mapper.readValue(live.second, Map::class.java) to mapper.readValue(latest.second, Map::class.java)
+                }
+                pairs.forEachIndexed { index, (live, latest) ->
+                    for (field in listOf(
+                        "epoch",
+                        "streamId",
+                        "previousStreamId",
+                    )) {
+                        assertEquals(live[field], latest[field], "$field of $index")
+                    }
+                    assertEquals((listOf(1, 2, 3, 4)[index]).toString(), latest["groupPublicationOrder"])
+                    assertTrue(
+                        latest.keys.all {
+                            it in
+                                setOf("epoch", "streamId", "previousStreamId", "groupPublicationOrder", "data", "control", "userIds")
+                        },
+                    )
+                }
+                assertEquals("", pairs[0].second["previousStreamId"])
+                assertEquals(pairs[0].second["streamId"], pairs[1].second["previousStreamId"])
+                assertEquals(mapper.convertValue(activity, Map::class.java), pairs[0].second["data"])
+                assertEquals("REVOKE", pairs[1].second["control"])
+                assertEquals(listOf(removed), pairs[1].second["userIds"])
+                assertEquals(mapOf("chatId" to chatId, "sequence" to "4"), pairs[2].second["data"])
+                assertEquals("CLOSE", pairs[3].second["control"])
+                assertTrue(pairs[3].second["data"] == null && pairs[3].second["userIds"] == null)
+            }
+        }
+    }
+
+    @Test
+    fun `direct rooms publish no latest companion and null latest fields are rejected`() {
+        withRedis { factory ->
+            val user = "user:${newId()}"
+            withShardMessages(factory, "messenger:{$user}:latest") { received ->
+                roomPublisher(ReactiveStringRedisTemplate(factory)).publish(outboxEvent(user))
+                assertEquals(null, received.poll(300, TimeUnit.MILLISECONDS))
+            }
+            val group = outboxEvent("group:${newId()}").copy(latestPayload = """{"data":null}""")
+            val failure = assertThrows(RuntimeException::class.java) { roomPublisher(ReactiveStringRedisTemplate(factory)).publish(group) }
+            assertTrue(
+                generateSequence<Throwable>(failure) { it.cause }.any {
+                    it.message?.contains("latest publication contains null") ==
+                        true
+                },
+            )
+            assertEquals(false, StringRedisTemplate(factory).hasKey("messenger:{${group.room}}:stream"))
+        }
+    }
+
+    @Test
     fun `body-bearing replay is rejected before retained history changes`() {
         withRedis { factory ->
             val row = outboxEvent().let { it.copy(payload = it.payload.dropLast(1) + ",\"body\":\"content\"}") }
@@ -602,6 +715,25 @@ class RoomEventPublisherIntegrationTests {
                 },
             )
             rooms.forEach { connection.sync().ssubscribe("messenger:{$it}:live") }
+            action(messages)
+        }
+    }
+
+    private fun withShardMessages(
+        factory: LettuceConnectionFactory,
+        vararg channels: String,
+        action: (LinkedBlockingQueue<Pair<String, String>>) -> Unit,
+    ) {
+        (factory.nativeClient as RedisClient).connectPubSub().use { connection ->
+            val messages = LinkedBlockingQueue<Pair<String, String>>()
+            connection.addListener(
+                object : RedisPubSubAdapter<String, String>() {
+                    override fun smessage(shardChannel: String, message: String) {
+                        messages.add(shardChannel to message)
+                    }
+                },
+            )
+            connection.sync().ssubscribe(*channels)
             action(messages)
         }
     }

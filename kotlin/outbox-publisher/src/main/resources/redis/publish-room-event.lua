@@ -1,4 +1,4 @@
-assert(#KEYS == 4 and #ARGV == 3, 'invalid publication argument count')
+assert((#KEYS == 4 and #ARGV == 3) or (#KEYS == 5 and #ARGV == 4), 'invalid publication argument count')
 
 local options = cjson.decode(ARGV[2])
 local event = cjson.decode(ARGV[1])
@@ -24,6 +24,18 @@ assert(not order or (type(order) == 'string' and string.match(order, '^[1-9]%d*$
 local prefix = 'messenger:{' .. options.room .. '}'
 assert(KEYS[1] == prefix .. ':stream' and KEYS[2] == prefix .. ':epoch'
     and KEYS[3] == prefix .. ':live' and KEYS[4] == prefix .. ':history-bytes', 'publication key mismatch')
+local latest = ARGV[4]
+if latest then
+    assert(KEYS[5] == prefix .. ':latest', 'latest key mismatch')
+    local publication = cjson.decode(latest)
+    assert(type(publication) == 'table' and string.sub(latest, 1, 1) == '{' and publication.epoch == nil
+        and publication.streamId == nil and publication.previousStreamId == nil
+        and publication.groupPublicationOrder == nil, 'invalid latest publication')
+    for _, value in pairs(publication) do assert(value ~= cjson.null, 'latest publication contains null') end
+    if type(publication.data) == 'table' then
+        for _, value in pairs(publication.data) do assert(value ~= cjson.null, 'latest data contains null') end
+    end
+end
 
 local epoch = redis.call('GET', KEYS[2])
 local previousStreamId = ''
@@ -89,4 +101,12 @@ redis.call('EXPIRE', KEYS[1], options.idleTtlSeconds)
 redis.call('EXPIRE', KEYS[2], options.idleTtlSeconds)
 local envelope = cjson.encode({epoch=epoch, streamId=streamId, previousStreamId=previousStreamId, event=event})
 redis.call('SPUBLISH', KEYS[3], envelope)
+if latest then
+    local cursor = '{"epoch":' .. cjson.encode(epoch) .. ',"streamId":' .. cjson.encode(streamId)
+        .. ',"previousStreamId":' .. cjson.encode(previousStreamId)
+    if order then cursor = cursor .. ',"groupPublicationOrder":' .. cjson.encode(order) end
+    local fields = string.sub(latest, 2)
+    if fields ~= '}' then cursor = cursor .. ',' end
+    redis.call('SPUBLISH', KEYS[5], cursor .. fields)
+end
 return streamId

@@ -10,4 +10,5 @@ data class OutboxMessage(
     val createdAt: OffsetDateTime? = null,
     val replayPayload: String? = null,
     val activityPayload: String? = null,
+    val latestPayload: String? = null,
 )

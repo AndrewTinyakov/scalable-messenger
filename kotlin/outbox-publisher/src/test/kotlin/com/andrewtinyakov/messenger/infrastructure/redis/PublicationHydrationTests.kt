@@ -83,13 +83,34 @@ class PublicationHydrationTests {
         assertEquals(createdAt, OffsetDateTime.parse(activity["createdAt"] as String))
         assertNull(direct.activityPayload)
         assertFalse(group.replayPayload!!.contains("😀"))
+        val latest = mapper.readValue(group.latestPayload, Map::class.java)
+        assertEquals(setOf("data"), latest.keys)
+        val compact = latest["data"] as Map<*, *>
+        assertEquals(
+            mapOf(
+                "chatId" to chat.value,
+                "sequence" to "8",
+                "messageId" to id.value,
+                "senderId" to sender.value,
+                "senderUsername" to "ada_lovelace",
+                "preview" to "😀".repeat(160),
+            ),
+            compact - "createdAt",
+        )
+        assertEquals(createdAt, OffsetDateTime.parse(compact["createdAt"] as String))
+        assertNull(direct.latestPayload)
     }
 
     @Test
-    fun `a deleted group message gets no chat-list preview`() {
+    fun `a deleted group message gets no chat-list preview and a bodyless latest value`() {
         `when`(repository.findMessagesForPublication(listOf(id))).thenReturn(emptyList())
         `when`(users.findSummaries(emptySet())).thenReturn(emptyList())
-        assertNull(hydration.prepare(listOf(reference("group:${chat.value}"))).single().activityPayload)
+        val row = hydration.prepare(listOf(reference("group:${chat.value}"))).single()
+        assertNull(row.activityPayload)
+        assertEquals(
+            mapOf("data" to mapOf("chatId" to chat.value, "sequence" to "8")),
+            mapper.readValue(row.latestPayload, Map::class.java),
+        )
     }
 
     private fun reference(room: String): OutboxMessage {

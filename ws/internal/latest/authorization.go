@@ -102,7 +102,7 @@ func (e *Engine) CompleteAuthorization(id uint64, authorized map[string]bool, er
 		}
 		e.setStateLocked(sub, subscriptionActive)
 		sub.authorizedAt = now
-		if sub.sent < sub.channel.counter {
+		if sub.behind() {
 			if sub.sentAt.IsZero() || now.Sub(sub.sentAt) >= sub.window {
 				ready = append(ready, sub)
 			} else {

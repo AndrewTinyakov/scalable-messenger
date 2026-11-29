@@ -6,6 +6,7 @@ import { decodeActiveSessions, decodeRevokedSessions } from './accountDecode'
 import {
   decodeChat,
   decodeChatPreferences,
+  decodeChatSummaries,
   decodeChats,
   decodeDirectChat,
   decodeGroupMembers,
@@ -48,6 +49,7 @@ const routes = {
   users: '/v1/users',
   user: '/v1/users/{userId}',
   chats: '/v1/chats',
+  chatSummaries: '/v1/chats/summaries',
   chat: '/v1/chats/{id}',
   directChat: '/v1/chats/direct/{userId}',
   groups: '/v1/chats/groups',
@@ -356,6 +358,14 @@ export const api = {
       },
       chat(chatId: string) {
         return authenticated(endpoint(routes.chat, { id: chatId }), decodeChat)
+      },
+      chatSummaries(chatIds: string[]) {
+        const body: components['schemas']['ChatSummariesRequest'] = { chatIds }
+        return authenticated(
+          endpoint(routes.chatSummaries),
+          (value) => decodeChatSummaries(value, chatIds),
+          { method: 'POST', body: JSON.stringify(body) },
+        )
       },
       directChat(userId: string) {
         return authenticated(endpoint(routes.directChat, { userId }), (value) =>

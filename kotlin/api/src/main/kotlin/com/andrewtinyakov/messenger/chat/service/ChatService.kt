@@ -13,7 +13,9 @@ import com.andrewtinyakov.messenger.chat.repository.directory.ChatDirectoryRepos
 import com.andrewtinyakov.messenger.chat.repository.membership.GroupMembershipRepository
 import com.andrewtinyakov.messenger.chat.web.payload.ChatPageResponse
 import com.andrewtinyakov.messenger.chat.web.payload.ChatResponse
+import com.andrewtinyakov.messenger.chat.web.payload.ChatSummariesResponse
 import com.andrewtinyakov.messenger.chat.web.payload.toResponse
+import com.andrewtinyakov.messenger.chat.web.payload.toSummaryResponse
 import com.andrewtinyakov.messenger.shared.id.newId
 import com.andrewtinyakov.messenger.shared.web.forbidden
 import com.andrewtinyakov.messenger.shared.web.invalidInput
@@ -122,6 +124,15 @@ class ChatService(
             userId = userId,
         ) ?: notFound()
         return details.chat.toResponse(members = details.members)
+    }
+
+    fun summaries(userId: UserId, chatIds: List<ChatId>): ChatSummariesResponse {
+        if (chatIds.size !in 1..Chat.MAX_SUMMARY_LOOKUP_IDS || chatIds.size != chatIds.toSet().size) {
+            invalidInput("chatIds", "Provide 1 to ${Chat.MAX_SUMMARY_LOOKUP_IDS} distinct chat IDs")
+        }
+        return ChatSummariesResponse(
+            chatDirectoryRepository.findSummaries(userId = userId, chatIds = chatIds).map { it.chat.toSummaryResponse() },
+        )
     }
 
     fun addMembers(

@@ -14,7 +14,7 @@ import {
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
 import { reconnectDelay } from '../shared/lib/reconnect'
-import type { PreviewFence } from './useChatDirectory'
+import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 
 interface MessengerSocketOptions {
   onFeatureEvent(event: SocketEvent): boolean
@@ -36,7 +36,7 @@ interface MessengerSocketOptions {
   reconcilePending(retryUnknown?: boolean): Promise<void>
   refreshChats(full?: boolean, invalidated?: boolean): Promise<Chat[]>
   listChats(): Chat[]
-  refreshChatSummary(chatId: string): Promise<void>
+  refreshChatSummaries(chatIds: string[]): Promise<SupersededSummary[]>
   applyActivity(
     chatId: string,
     sequence: string,
@@ -54,6 +54,7 @@ interface MessengerSocketOptions {
 }
 
 const PREVIEW_LENGTH = 160
+const SUMMARY_BATCH = 100
 
 function activityMessage(
   frame: Extract<SocketEvent, { type: typeof EventType.MESSAGE_SAVED }>,
@@ -111,7 +112,7 @@ export function useMessengerSocket({
   reconcilePending,
   refreshChats,
   listChats,
-  refreshChatSummary,
+  refreshChatSummaries,
   applyActivity,
   fencePreviews,
   catchUp,
@@ -139,19 +140,19 @@ export function useMessengerSocket({
     const refreshSummaries = async () => {
       if (disposed() || summary.phase === 'refreshing') return
       summary = { phase: 'refreshing' }
-      const batch = [...summaryChats].slice(0, 10)
+      const batch = [...summaryChats].slice(0, SUMMARY_BATCH)
       for (const [id] of batch) summaryChats.delete(id)
       const rows = listChats()
-      await Promise.all(
-        batch.map(async ([id, sequence]) => {
+      const ids = batch
+        .filter(([id, sequence]) => {
           const row = rows.find((chat) => chat.id === id)
-          if (sequence !== null && row && BigInt(row.lastSequence) >= BigInt(sequence)) return
-          try {
-            if (!disposed()) await refreshChatSummary(id)
-          } catch {}
-        }),
-      )
+          return row && (sequence === null || BigInt(row.lastSequence) < BigInt(sequence))
+        })
+        .map(([id]) => id)
+      const superseded = await refreshChatSummaries(ids).catch(() => [])
       if (disposed()) return
+      for (const { chatId, lastSequence } of superseded)
+        invalidateSummary(chatId, false, lastSequence)
       summary = summaryChats.size
         ? {
             phase: 'scheduled',
@@ -198,7 +199,11 @@ export function useMessengerSocket({
         if (frame.type === EventType.LATEST) {
           for (const item of frame.items) {
             const chatId = latestChannelChat(item.channel)
-            const activity = chatId ? decodeChatActivity(chatId, item.data) : null
+            if (chatId && item.stale) {
+              invalidateSummary(chatId, true)
+              continue
+            }
+            const activity = chatId && item.data ? decodeChatActivity(chatId, item.data) : null
             if (!chatId || !activity) continue
             if (
               !activity.message ||
@@ -386,7 +391,7 @@ export function useMessengerSocket({
     sessionApi,
     userId,
     listChats,
-    refreshChatSummary,
+    refreshChatSummaries,
     applyActivity,
     fencePreviews,
     removeChat,

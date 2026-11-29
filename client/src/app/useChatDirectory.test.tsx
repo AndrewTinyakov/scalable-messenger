@@ -2,7 +2,7 @@ import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Chat } from '../entities/chat/model'
+import type { Chat, ChatSummary } from '../entities/chat/model'
 import type { api } from '../shared/api/http'
 import { useChatDirectory } from './useChatDirectory'
 
@@ -47,8 +47,9 @@ let dom: JSDOM
 let directory: ReturnType<typeof useChatDirectory>
 const chats = vi.fn()
 const chat = vi.fn()
+const chatSummaries = vi.fn()
 const options = {
-  sessionApi: { chats, chat } as unknown as ReturnType<typeof api.forSession>,
+  sessionApi: { chats, chat, chatSummaries } as unknown as ReturnType<typeof api.forSession>,
   userId: '01ARZ3NDEKTSV4RRFFQ69G5FZZ',
   selectedId: null,
   selectedIdRef: { current: null },
@@ -67,6 +68,7 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   chats.mockReset().mockResolvedValue({ chats: [older], nextCursor: null })
   chat.mockReset()
+  chatSummaries.mockReset()
   root = createRoot(document.getElementById('root')!)
   await act(async () => {
     root.render(<Harness />)
@@ -301,5 +303,88 @@ describe('applying a new message to its chat-list row', () => {
       applied = directory.applyActivity('chat', '3', message('peer'))
     })
     expect(applied).toBe(false)
+  })
+})
+
+describe('repairing rows in one batch', () => {
+  const other: Chat = { ...older, id: 'other', activityAt: '2026-01-15T00:00:00Z' }
+  const summaryOf = (row: Chat): ChatSummary => ({
+    id: row.id,
+    lastSequence: row.lastSequence,
+    lastMessage: row.lastMessage ?? null,
+    unreadCount: row.unreadCount ?? 0,
+    unreadCountCapped: false,
+    activityAt: row.activityAt,
+    mutedForever: false,
+    markedUnread: false,
+  })
+  beforeEach(async () => {
+    chats.mockResolvedValueOnce({ chats: [older, other], nextCursor: null })
+    await act(async () => {
+      await directory.refreshChats()
+    })
+  })
+  it('installs every returned row from one request and skips unreadable ones', async () => {
+    chatSummaries.mockResolvedValueOnce([summaryOf(newer)])
+    let superseded: unknown
+    await act(async () => {
+      superseded = await directory.refreshChatSummaries(['chat', 'other'])
+    })
+    expect(chatSummaries).toHaveBeenCalledTimes(1)
+    expect(chatSummaries).toHaveBeenCalledWith(['chat', 'other'])
+    expect(chat).not.toHaveBeenCalled()
+    expect(superseded).toEqual([])
+    expect(directory.chats.find((row) => row.id === 'chat')).toMatchObject({
+      lastSequence: '3',
+      lastMessage: { bodyPreview: 'new' },
+      unreadCount: 0,
+    })
+    expect(directory.chats.find((row) => row.id === 'other')).toEqual(other)
+  })
+  it('does not restore a row removed while the batch was in flight', async () => {
+    const response = deferred<ChatSummary[]>()
+    chatSummaries.mockReturnValueOnce(response.promise)
+    let pending!: Promise<unknown>
+    await act(async () => {
+      pending = directory.refreshChatSummaries(['chat', 'other'])
+      directory.removeChat('chat')
+    })
+    await act(async () => {
+      response.resolve([summaryOf(newer), summaryOf({ ...other, lastSequence: '9' })])
+      await pending
+    })
+    expect(directory.chats.map((row) => row.id)).toEqual(['other'])
+    expect(directory.chats[0].lastSequence).toBe('9')
+  })
+  it('reports rows a newer local value superseded so the caller can check them again', async () => {
+    const response = deferred<ChatSummary[]>()
+    chatSummaries.mockReturnValueOnce(response.promise)
+    let pending!: Promise<unknown>
+    await act(async () => {
+      pending = directory.refreshChatSummaries(['chat'])
+      directory.applyActivity('chat', '3', {
+        messageId: 'live',
+        senderId: 'peer',
+        senderUsername: 'peer',
+        createdAt: '2026-03-01T00:00:00Z',
+        preview: 'live',
+      })
+    })
+    let superseded: unknown
+    await act(async () => {
+      response.resolve([summaryOf({ ...older, lastSequence: '4' })])
+      superseded = await pending
+    })
+    expect(superseded).toEqual([{ chatId: 'chat', lastSequence: '4' }])
+    expect(directory.chats.find((row) => row.id === 'chat')?.lastMessage?.bodyPreview).toBe('live')
+  })
+  it('strips a preview at or below a personal fence from a batch row', async () => {
+    chat.mockResolvedValue(older)
+    await act(async () => directory.fencePreviews('chat', { cleared: '3' }))
+    chatSummaries.mockResolvedValueOnce([summaryOf(newer)])
+    await act(async () => {
+      await directory.refreshChatSummaries(['chat'])
+    })
+    expect(directory.chats.find((row) => row.id === 'chat')?.lastMessage).toBeNull()
   })
 })

@@ -42,6 +42,7 @@ let paths: string[]
 let holdChatRequests: boolean
 let holdSummaryRequests: boolean
 let summaryRequests: (() => void)[]
+let summaryBatches: string[][]
 let chatRequests: ((value: Response) => void)[]
 let sessionRequests: ((value: Response) => void)[]
 let logoutRequests: ((value: Response) => void)[]
@@ -160,6 +161,7 @@ beforeEach(() => {
   holdChatRequests = false
   holdSummaryRequests = false
   summaryRequests = []
+  summaryBatches = []
   chatRequests = []
   sessionRequests = []
   logoutRequests = []
@@ -347,6 +349,26 @@ beforeEach(() => {
               : metadata.snapshotSequence,
         hasMore,
       })
+    }
+    if (path.endsWith('/chats/summaries')) {
+      const { chatIds } = JSON.parse(String(options?.body)) as { chatIds: string[] }
+      summaryBatches.push(chatIds)
+      const summaries = chatIds
+        .filter((id) => id === chatId)
+        .map((id) => ({
+          id,
+          lastSequence: group.lastSequence,
+          lastMessage: lastSummary,
+          unreadCount: fakeUnread,
+          unreadCountCapped: false,
+          mutedForever: false,
+          markedUnread,
+        }))
+      if (holdSummaryRequests)
+        return new Promise<Response>((resolve) => {
+          summaryRequests.push(() => resolve(Response.json({ summaries })))
+        })
+      return Response.json({ summaries })
     }
     if (path.endsWith(`/chats/${chatId}`)) {
       const summary = {
@@ -762,7 +784,8 @@ describe('messenger request coordination', () => {
       await vi.advanceTimersByTimeAsync(2000)
     })
     expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage).toEqual(lastSummary)
-    expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(1)
+    expect(summaryBatches).toEqual([[chatId]])
+    expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(0)
     expect(messenger.selectedId).toBeNull()
   })
 
@@ -944,7 +967,7 @@ describe('messenger request coordination', () => {
     expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview).not.toBe(
       'Хорошо',
     )
-    expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(1)
+    expect(paths.filter((path) => path.endsWith('/chats/summaries'))).toHaveLength(1)
     paths = []
     await act(async () => {
       sockets[0].event(latestItem(String(BigInt(cleared) + 1n)))
@@ -953,7 +976,148 @@ describe('messenger request coordination', () => {
     expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview).toBe(
       'Хорошо',
     )
+    expect(paths.filter((path) => path.endsWith('/chats/summaries'))).toHaveLength(0)
+  })
+
+  function staleItem(skipped = 0) {
+    return {
+      type: 'latest',
+      version: 1,
+      items: [{ channel: `group:${chatId}:latest`, stale: true, skipped }],
+    }
+  }
+
+  const edited = {
+    id: '01BX5ZZKBKACTAV9WEVGEMMVRZ',
+    sequence: '7',
+    senderId: recipient.id,
+    senderUsername: 'katya',
+    createdAt: '2026-11-19T10:00:00Z',
+    bodyPreview: 'Edited quietly',
+    deleted: false,
+  }
+
+  it('repairs a row after a quiet stale item without adding skipped values to unread', async () => {
+    vi.useFakeTimers()
+    fakeUnread = 2
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    await act(async () => sockets[0].event(latestItem('1')))
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview).toBe(
+      'Хорошо',
+    )
+    lastSummary = edited
+    paths = []
+    await act(async () => {
+      sockets[0].event(staleItem(4))
+      sockets[0].event(staleItem())
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)).toMatchObject({
+      unreadCount: 3,
+      lastMessage: { bodyPreview: 'Хорошо' },
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.unreadEstimated).toBeFalsy()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)).toMatchObject({
+      lastMessage: edited,
+      unreadCount: 2,
+    })
+    expect(summaryBatches).toEqual([[chatId]])
     expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(0)
+  })
+
+  it('repairs a deleted latest preview after reauthorization without a later message', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    await act(async () => sockets[0].event(latestItem('1')))
+    lastSummary = null
+    await act(async () => {
+      sockets[0].event(staleItem(0))
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage).toBeNull()
+    expect(summaryBatches).toEqual([[chatId]])
+  })
+
+  it('fetches again when a stale item arrives while a repair is in flight', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    holdSummaryRequests = true
+    lastSummary = { ...edited, bodyPreview: 'First edit' }
+    await act(async () => {
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(summaryRequests).toHaveLength(1)
+    lastSummary = edited
+    await act(async () => {
+      sockets[0].event(staleItem())
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(summaryRequests).toHaveLength(1)
+    await act(async () => {
+      summaryRequests[0]()
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(summaryRequests).toHaveLength(2)
+    await act(async () => {
+      summaryRequests[1]()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage).toEqual(edited)
+    expect(summaryBatches).toEqual([[chatId], [chatId]])
+  })
+
+  it('does not let a repair requested before removal restore the row or its preview', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    holdSummaryRequests = true
+    lastSummary = edited
+    await act(async () => {
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(summaryRequests).toHaveLength(1)
+    hidden = true
+    await act(async () => {
+      sockets[0].event({
+        type: 'member_removed',
+        version: 1,
+        eventId: '01ARZ3NDEKTSV4RRFFQ69G5FAZ',
+        room: `user:${userId}`,
+        epoch: 'epoch',
+        streamId: '3-0',
+        chatId,
+        memberId: userId,
+        userSeq: String(++userSeq),
+      })
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(false)
+    await act(async () => {
+      summaryRequests[0]()
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(false)
   })
 
   it('discards a row response requested before a personal cutoff that shows fenced content', async () => {

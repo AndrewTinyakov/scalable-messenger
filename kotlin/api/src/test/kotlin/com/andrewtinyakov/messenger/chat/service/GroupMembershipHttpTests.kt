@@ -145,6 +145,40 @@ class GroupMembershipHttpTests
             assertTrue(opened.path("ownerId").isNull || opened.path("ownerId").isMissingNode)
         }
 
+        @Test
+        fun `batch summaries return readable rows without member payloads`() {
+            val owner = account()
+            val member = account()
+            val chat = chatService.createGroup(UserId(owner.first), "Summaries", listOf(member.first).map(::UserId))
+            messageSendService.process(command(member.first, newId(), "Quiet edit target", chat = chat.id))
+            val body = mapper.writeValueAsString(mapOf("chatIds" to listOf(chat.id, newId())))
+            assertEquals(401, request("/summaries", null, "POST", body).statusCode())
+            val response = request("/summaries", owner.second, "POST", body)
+            assertEquals(200, response.statusCode(), response.body())
+            val summaries = mapper.readTree(response.body()).path("summaries").toList()
+            assertEquals(listOf(chat.id), summaries.map { it.path("id").stringValue() })
+            val summary = summaries.single()
+            assertTrue(summary.propertyNames().none { it in setOf("members", "memberCount", "name", "kind") })
+            val opened = mapper.readTree(request("/${chat.id}", owner.second).body())
+            for (field in listOf("lastSequence", "lastMessage", "unreadCount", "unreadCountCapped", "activityAt")) {
+                assertEquals(opened.path(field), summary.path(field), field)
+            }
+            assertEquals("Quiet edit target", summary.path("lastMessage").path("bodyPreview").stringValue())
+            for (invalid in listOf(
+                emptyList(),
+                listOf(chat.id, chat.id),
+                List(101) { newId() },
+                listOf("invalid"),
+            )) {
+                val rejected = request("/summaries", owner.second, "POST", mapper.writeValueAsString(mapOf("chatIds" to invalid)))
+                assertEquals(400, rejected.statusCode(), invalid.toString())
+            }
+            assertEquals(204, request("/${chat.id}/members/${member.first}", owner.second, "DELETE").statusCode())
+            val revoked = request("/summaries", member.second, "POST", body)
+            assertEquals(200, revoked.statusCode())
+            assertEquals(0, mapper.readTree(revoked.body()).path("summaries").size())
+        }
+
         private fun ids(page: JsonNode): List<String> = page.path("members").toList().map { it.path("id").stringValue() }
 
         private fun page(chatId: String, cookie: String, query: String = ""): JsonNode {

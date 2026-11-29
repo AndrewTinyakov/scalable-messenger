@@ -51,6 +51,7 @@ type item struct {
 	Channel string          `json:"channel"`
 	Data    json.RawMessage `json:"data"`
 	Skipped int             `json:"skipped"`
+	Stale   bool            `json:"stale"`
 }
 
 type wireFrame struct {
@@ -185,6 +186,15 @@ func (h *harness) publish(channel string, sequence int) {
 	epoch, stream, previous := h.cursor(channel)
 	data := fmt.Sprintf(`{"chatId":"01ARZ3NDEKTSV4RRFFQ69G5FAV","sequence":"%d"}`, sequence)
 	h.engine.Publish(channel, h.runtime.feeds[channel], Update{Epoch: epoch, StreamID: stream, PreviousStreamID: previous, Data: []byte(data)}, h.now)
+}
+
+func (h *harness) markStale(channel string) {
+	epoch, stream, previous := h.cursor(channel)
+	h.engine.Publish(channel, h.runtime.feeds[channel], Update{Epoch: epoch, StreamID: stream, PreviousStreamID: previous, Stale: true}, h.now)
+}
+
+func staleItem(value item, skipped int) bool {
+	return value.Stale && value.Data == nil && value.Skipped == skipped
 }
 
 func (h *harness) control(channel string, control Control, users ...string) {
@@ -430,8 +440,8 @@ func TestFeedReconnectPausesThenReauthorizes(t *testing.T) {
 		h.engine.CompleteAuthorization(request.ID, allowed, nil, h.now)
 	}
 	resumed := kept.take(t)
-	if len(resumed) != 1 || sequenceOf(t, resumed[0].Items[0]) != 2 || resumed[0].Items[0].Skipped < 1 {
-		t.Fatalf("resumed frames = %+v, want m2 marked as following a gap", resumed)
+	if len(resumed) != 1 || len(resumed[0].Items) != 1 || !staleItem(resumed[0].Items[0], 1) {
+		t.Fatalf("resumed frames = %+v, want a stale item counting m2", resumed)
 	}
 	if frames := removed.take(t); len(frames) != 1 || frames[0].Type != "unsubscribed" || frames[0].Reason != "revoked" {
 		t.Fatalf("denied frames = %+v", frames)
@@ -452,7 +462,7 @@ func TestCursorGapPausesActiveSubscriptions(t *testing.T) {
 		t.Fatalf("delivered across a cursor gap: %+v", frames)
 	}
 	h.authorizeAll()
-	if frames := sink.take(t); len(frames) != 1 || frames[0].Items[0].Skipped < 1 {
+	if frames := sink.take(t); len(frames) != 1 || !staleItem(frames[0].Items[0], 1) {
 		t.Fatalf("frames after reauthorization = %+v", frames)
 	}
 	h.epochs[channelName(1)] = "epoch-2"
@@ -735,5 +745,156 @@ func TestEmptyReplacementKeepsTheSocketFrameLimit(t *testing.T) {
 	h.advance(h.engine.config.Tick)
 	if frames := sink.take(t); len(frames) != 1 || frames[0].Items[0].Channel != channelName(2) {
 		t.Fatalf("deferred frame = %+v", frames)
+	}
+}
+
+func TestStaleMarkerReachesQuietSubscribersWithoutAValue(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1))
+	h.publish(channelName(1), 1)
+	sink.take(t)
+	h.advance(2 * time.Second)
+	h.markStale(channelName(1))
+	frames := sink.take(t)
+	if len(frames) != 1 || len(frames[0].Items) != 1 || !staleItem(frames[0].Items[0], 0) {
+		t.Fatalf("stale frames = %+v", frames)
+	}
+	if h.observer[OutcomeStale] != 1 || h.observer[OutcomeSkipped] != 0 {
+		t.Fatalf("observed %+v", h.observer)
+	}
+	h.advance(2 * time.Second)
+	if frames := sink.take(t); len(frames) != 0 {
+		t.Fatalf("a delivered stale marker was repeated: %+v", frames)
+	}
+}
+
+func TestStaleMarkersCoalesceWithValuesWithoutCountingAsSkipped(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1))
+	h.publish(channelName(1), 1)
+	for range 3 {
+		h.advance(50 * time.Millisecond)
+		h.markStale(channelName(1))
+	}
+	h.publish(channelName(1), 5)
+	h.markStale(channelName(1))
+	h.advance(2 * time.Second)
+	frames := sink.take(t)
+	if len(frames) != 2 || sequenceOf(t, frames[0].Items[0]) != 1 || len(frames[1].Items) != 1 || !staleItem(frames[1].Items[0], 1) {
+		t.Fatalf("frames = %+v, want the leading value and one stale item counting m5", frames)
+	}
+	h.advance(2 * time.Second)
+	h.publish(channelName(1), 6)
+	frames = sink.take(t)
+	if len(frames) != 1 || frames[0].Items[0].Stale || frames[0].Items[0].Skipped != 0 || sequenceOf(t, frames[0].Items[0]) != 6 {
+		t.Fatalf("value after the stale item = %+v", frames)
+	}
+}
+
+func TestValueAfterAStaleMarkerStillReportsStaleness(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1))
+	h.publish(channelName(1), 1)
+	h.advance(50 * time.Millisecond)
+	h.markStale(channelName(1))
+	h.publish(channelName(1), 3)
+	h.advance(2 * time.Second)
+	frames := sink.take(t)
+	if len(frames) != 2 || !staleItem(frames[1].Items[0], 1) {
+		t.Fatalf("frames = %+v, want the stale marker to survive the later value", frames)
+	}
+}
+
+func TestRevocationAfterAPendingStaleMarkerWithholdsIt(t *testing.T) {
+	h := newHarness(t, testConfig())
+	revoked, kept := &fakeSink{user: "01BX5ZZKBKACTAV9WEVGEMMVS0"}, &fakeSink{user: "u"}
+	h.active(revoked, channelName(1))
+	h.active(kept, channelName(1))
+	h.publish(channelName(1), 1)
+	revoked.take(t)
+	kept.take(t)
+	h.advance(50 * time.Millisecond)
+	h.markStale(channelName(1))
+	h.control(channelName(1), ControlRevoke, revoked.user)
+	h.advance(2 * time.Second)
+	if frames := revoked.take(t); len(frames) != 1 || frames[0].Type != "unsubscribed" || frames[0].Reason != "revoked" {
+		t.Fatalf("revoked frames = %+v, want only the removal", frames)
+	}
+	if frames := kept.take(t); len(frames) != 1 || !staleItem(frames[0].Items[0], 0) {
+		t.Fatalf("kept frames = %+v", frames)
+	}
+	h.markStale(channelName(1))
+	h.advance(50 * time.Millisecond)
+	h.markStale(channelName(1))
+	h.control(channelName(1), ControlClose)
+	h.advance(2 * time.Second)
+	frames := kept.take(t)
+	if len(frames) != 2 || !staleItem(frames[0].Items[0], 0) || frames[1].Type != "unsubscribed" || frames[1].Reason != "closed" {
+		t.Fatalf("frames around closure = %+v, want the earlier stale item and then only the closure", frames)
+	}
+}
+
+func TestFeedLossWithoutALaterValueSendsAStaleItemAfterReauthorization(t *testing.T) {
+	h := newHarness(t, testConfig())
+	kept, denied := &fakeSink{user: "u"}, &fakeSink{user: "w"}
+	h.active(kept, channelName(1))
+	h.active(denied, channelName(1))
+	h.publish(channelName(1), 1)
+	kept.take(t)
+	denied.take(t)
+	h.engine.FeedLost(channelName(1), h.runtime.feeds[channelName(1)])
+	h.ready(channelName(1))
+	h.advance(2 * time.Second)
+	if frames := kept.take(t); len(frames) != 0 {
+		t.Fatalf("paused subscription received %+v before reauthorization", frames)
+	}
+	for _, request := range h.runtime.takeRequests() {
+		allowed := map[string]bool{channelName(1): request.Subscriber == Subscriber(kept)}
+		h.engine.CompleteAuthorization(request.ID, allowed, nil, h.now)
+	}
+	if frames := kept.take(t); len(frames) != 1 || len(frames[0].Items) != 1 || !staleItem(frames[0].Items[0], 0) {
+		t.Fatalf("reauthorized frames = %+v, want one stale item", frames)
+	}
+	if frames := denied.take(t); len(frames) != 1 || frames[0].Type != "unsubscribed" {
+		t.Fatalf("denied frames = %+v, want only the removal", frames)
+	}
+	h.advance(2 * time.Second)
+	if frames := kept.take(t); len(frames) != 0 {
+		t.Fatalf("stale item repeated: %+v", frames)
+	}
+}
+
+func TestStaleMarkerWhilePausedWaitsForReauthorization(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1))
+	h.advance(10*time.Minute + 2*time.Second)
+	h.markStale(channelName(1))
+	if frames := sink.take(t); len(frames) != 0 {
+		t.Fatalf("paused subscription received %+v", frames)
+	}
+	requests := h.runtime.takeRequests()
+	if len(requests) != 1 {
+		t.Fatalf("lease requests = %+v", requests)
+	}
+	h.engine.CompleteAuthorization(requests[0].ID, map[string]bool{channelName(1): true}, nil, h.now)
+	if frames := sink.take(t); len(frames) != 1 || !staleItem(frames[0].Items[0], 0) {
+		t.Fatalf("frames after renewal = %+v", frames)
+	}
+}
+
+func TestStaleMarkerBeforeASubscriptionIsNotReplayedToIt(t *testing.T) {
+	h := newHarness(t, testConfig())
+	first, later := &fakeSink{user: "u"}, &fakeSink{user: "v"}
+	h.active(first, channelName(1))
+	h.markStale(channelName(1))
+	first.take(t)
+	h.active(later, channelName(1))
+	h.advance(2 * time.Second)
+	if frames := later.take(t); len(frames) != 0 {
+		t.Fatalf("new subscription received an earlier stale marker: %+v", frames)
 	}
 }

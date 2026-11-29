@@ -4,6 +4,7 @@ import {
   withPinnedOrder,
   type Chat,
   type ChatPreferences,
+  type ChatSummary,
 } from '../entities/chat/model'
 import { ChatKind } from '../shared/api/generated/socket-vocabulary'
 import { ApiError, type api } from '../shared/api/http'
@@ -14,6 +15,8 @@ const UNREAD_WINDOW = 256
 export const ESTIMATE_QUIET_MS = 5000
 
 export type PreviewFence = { through?: string; cleared?: string; messageIds?: string[] }
+export type SupersededSummary = { chatId: string; lastSequence: string }
+type RowSummary = ChatSummary | Chat
 
 function raiseGeneration(generations: Map<string, number>, chatId: string, generation: number) {
   generations.set(chatId, Math.max(generations.get(chatId) ?? 0, generation))
@@ -412,45 +415,75 @@ export function useChatDirectory({
     },
     [rememberChat],
   )
+  const installSummaries = useCallback(
+    (summaries: RowSummary[], requestGeneration: number): SupersededSummary[] => {
+      const superseded: SupersededSummary[] = []
+      let next = chatsRef.current
+      const installed: Chat[] = []
+      for (const summary of summaries) {
+        const existing = next.find((item) => item.id === summary.id)
+        if (!existing || removedChatRef.current.has(summary.id)) continue
+        if (requestGeneration < (appliedSummaryGenerationsRef.current.get(summary.id) ?? 0)) {
+          superseded.push({ chatId: summary.id, lastSequence: summary.lastSequence })
+          continue
+        }
+        appliedSummaryGenerationsRef.current.set(summary.id, requestGeneration)
+        const updated = applyOptimisticRead(
+          withoutFencedPreview(
+            {
+              ...existing,
+              lastMessage: summary.lastMessage,
+              lastSequence: summary.lastSequence,
+              unreadCount: summary.unreadCount,
+              unreadCountCapped: summary.unreadCountCapped,
+              unreadEstimated: undefined,
+              activityAt: summary.activityAt,
+              pinnedRank: summary.pinnedRank,
+              mutedUntil: summary.mutedUntil,
+              mutedForever: summary.mutedForever,
+              markedUnread: summary.markedUnread,
+            },
+            requestGeneration,
+          ),
+        )
+        next = next.filter((item) => item.id !== summary.id)
+        const index = next.findIndex((item) => compareChats(updated, item) < 0)
+        next.splice(index < 0 ? next.length : index, 0, updated)
+        installed.push(updated)
+      }
+      if (installed.length > 0) {
+        chatsRef.current = next
+        setChats(next)
+        for (const chat of installed) recordLatest(chat.id, chat.lastSequence)
+      }
+      return superseded
+    },
+    [recordLatest, applyOptimisticRead, withoutFencedPreview],
+  )
   const refreshChatSummary = useCallback(
     async (chatId: string) => {
       const generation = removalGenerationRef.current
       const requestGeneration = ++requestGenerationRef.current
-      const chat = applyOptimisticRead(
-        withoutFencedPreview(await sessionApi.chat(chatId), requestGeneration),
-      )
+      const chat = await sessionApi.chat(chatId)
       if (
         !activeRef.current ||
         generation !== removalGenerationRef.current ||
-        requestGeneration < appliedDirectoryGenerationRef.current ||
-        requestGeneration < (appliedSummaryGenerationsRef.current.get(chatId) ?? 0) ||
-        removedChatRef.current.has(chatId)
+        requestGeneration < appliedDirectoryGenerationRef.current
       )
         return
-      const existing = chatsRef.current.find((item) => item.id === chatId)
-      if (!existing) return
-      appliedSummaryGenerationsRef.current.set(chatId, requestGeneration)
-      const updated = {
-        ...existing,
-        lastMessage: chat.lastMessage,
-        lastSequence: chat.lastSequence,
-        unreadCount: chat.unreadCount,
-        unreadCountCapped: chat.unreadCountCapped,
-        unreadEstimated: undefined,
-        activityAt: chat.activityAt,
-        pinnedRank: chat.pinnedRank,
-        mutedUntil: chat.mutedUntil,
-        mutedForever: chat.mutedForever,
-        markedUnread: chat.markedUnread,
-      }
-      const next = chatsRef.current.filter((item) => item.id !== chatId)
-      const index = next.findIndex((item) => compareChats(updated, item) < 0)
-      next.splice(index < 0 ? next.length : index, 0, updated)
-      chatsRef.current = next
-      setChats(next)
-      recordLatest(chatId, chat.lastSequence)
+      installSummaries([{ ...chat, id: chatId }], requestGeneration)
     },
-    [sessionApi, recordLatest, applyOptimisticRead, withoutFencedPreview],
+    [sessionApi, installSummaries],
+  )
+  const refreshChatSummaries = useCallback(
+    async (chatIds: string[]): Promise<SupersededSummary[]> => {
+      if (chatIds.length === 0) return []
+      const requestGeneration = ++requestGenerationRef.current
+      const summaries = await sessionApi.chatSummaries(chatIds)
+      if (!activeRef.current) return []
+      return installSummaries(summaries, requestGeneration)
+    },
+    [sessionApi, installSummaries],
   )
   refetchFencedRef.current = (chatId) => void refreshChatSummary(chatId).catch(() => {})
   const markRead = useCallback(
@@ -652,6 +685,7 @@ export function useChatDirectory({
     beginRowRequest,
     applyMembership,
     refreshChatSummary,
+    refreshChatSummaries,
     applyActivity,
     fencePreviews,
     applyPreferences,

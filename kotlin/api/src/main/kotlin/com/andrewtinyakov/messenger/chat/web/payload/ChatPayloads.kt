@@ -5,6 +5,7 @@ import com.andrewtinyakov.messenger.auth.web.payload.UserResponse
 import com.andrewtinyakov.messenger.auth.web.payload.toResponse
 import com.andrewtinyakov.messenger.chat.model.Chat
 import com.andrewtinyakov.messenger.chat.model.ChatKind
+import com.andrewtinyakov.messenger.chat.model.ChatLastMessage
 import com.andrewtinyakov.messenger.chat.model.ChatState
 import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.media.Schema
@@ -101,6 +102,61 @@ data class AddGroupMembersRequest(
     val memberIds: List<String>,
 )
 
+data class ChatSummariesRequest(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    @field:Size(min = 1, max = Chat.MAX_SUMMARY_LOOKUP_IDS)
+    val chatIds: List<String>,
+)
+
+data class ChatSummaryResponse(
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val id: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val lastSequence: String,
+    @field:Schema(
+        requiredMode = Schema.RequiredMode.REQUIRED,
+        nullable = true,
+        description = "Latest visible message in the newest ${Chat.SUMMARY_WINDOW} rows; null can leave older visible history",
+    )
+    @field:JsonInclude(JsonInclude.Include.ALWAYS)
+    val lastMessage: ChatLastMessageResponse?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED, minimum = "0", maximum = "${Chat.SUMMARY_WINDOW}")
+    val unreadCount: Int,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val unreadCountCapped: Boolean,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true)
+    val activityAt: OffsetDateTime? = null,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true, minimum = "1", maximum = "10")
+    val pinnedRank: Int? = null,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED, nullable = true)
+    val mutedUntil: OffsetDateTime? = null,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val mutedForever: Boolean,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val markedUnread: Boolean,
+)
+
+data class ChatSummariesResponse(
+    @field:Schema(
+        requiredMode = Schema.RequiredMode.REQUIRED,
+        description = "Rows the viewer can currently read; requested chats that are missing are not readable",
+    )
+    val summaries: List<ChatSummaryResponse>,
+)
+
+fun Chat.toSummaryResponse(): ChatSummaryResponse = ChatSummaryResponse(
+    id = id.value,
+    lastSequence = lastSequence.toString(),
+    lastMessage = lastMessage?.toResponse(),
+    unreadCount = unreadCount,
+    unreadCountCapped = unreadCountCapped,
+    activityAt = activityAt,
+    pinnedRank = preferences.pinnedRank,
+    mutedUntil = preferences.mutedUntil,
+    mutedForever = preferences.mutedForever,
+    markedUnread = preferences.markedUnread,
+)
+
 fun Chat.toResponse(members: List<UserSummary>): ChatResponse = ChatResponse(
     id = id.value,
     kind = kind,
@@ -116,17 +172,17 @@ fun Chat.toResponse(members: List<UserSummary>): ChatResponse = ChatResponse(
     mutedUntil = preferences.mutedUntil,
     mutedForever = preferences.mutedForever,
     markedUnread = preferences.markedUnread,
-    lastMessage = lastMessage?.let {
-        ChatLastMessageResponse(
-            it.id.value,
-            it.sequence.toString(),
-            it.senderId.value,
-            it.senderUsername,
-            it.createdAt,
-            it.bodyPreview,
-            it.deleted,
-        )
-    },
+    lastMessage = lastMessage?.toResponse(),
+)
+
+private fun ChatLastMessage.toResponse(): ChatLastMessageResponse = ChatLastMessageResponse(
+    id.value,
+    sequence.toString(),
+    senderId.value,
+    senderUsername,
+    createdAt,
+    bodyPreview,
+    deleted,
 )
 
 data class ChatLastMessageResponse(

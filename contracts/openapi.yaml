@@ -979,6 +979,66 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+  /v1/chats/summaries:
+    post:
+      tags:
+      - chat-controller
+      operationId: summaries
+      parameters:
+      - name: X-Messenger-CSRF
+        in: header
+        required: true
+        schema:
+          type: string
+          enum:
+          - "1"
+      - name: X-Messenger-User
+        in: header
+        required: false
+        schema:
+          type: string
+      - name: X-Messenger-Device
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatSummariesRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ChatSummariesResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "401":
+          description: Unauthorized
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "400":
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "500":
+          description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/groups:
     post:
       tags:
@@ -2972,22 +3032,17 @@ components:
       - state
       - target
       - visibilitySeq
-    CreateGroupChatRequest:
+    ChatSummariesRequest:
       type: object
       properties:
-        name:
-          type: string
-          maxLength: 80
-          minLength: 0
-        memberIds:
+        chatIds:
           type: array
           items:
             type: string
-          maxItems: 999
+          maxItems: 100
           minItems: 1
       required:
-      - memberIds
-      - name
+      - chatIds
     ChatLastMessageResponse:
       type: object
       properties:
@@ -3014,6 +3069,82 @@ components:
       - senderId
       - senderUsername
       - sequence
+    ChatSummariesResponse:
+      type: object
+      properties:
+        summaries:
+          type: array
+          description: Rows the viewer can currently read; requested chats that are
+            missing are not readable
+          items:
+            $ref: "#/components/schemas/ChatSummaryResponse"
+      required:
+      - summaries
+    ChatSummaryResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        lastSequence:
+          type: string
+        lastMessage:
+          description: Latest visible message in the newest 256 rows; null can leave
+            older visible history
+          oneOf:
+          - $ref: "#/components/schemas/ChatLastMessageResponse"
+          - type: "null"
+        unreadCount:
+          type: integer
+          format: int32
+          maximum: 256
+          minimum: 0
+        unreadCountCapped:
+          type: boolean
+        activityAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        pinnedRank:
+          type:
+          - integer
+          - "null"
+          format: int32
+          maximum: 10
+          minimum: 1
+        mutedUntil:
+          type:
+          - string
+          - "null"
+          format: date-time
+        mutedForever:
+          type: boolean
+        markedUnread:
+          type: boolean
+      required:
+      - id
+      - lastMessage
+      - lastSequence
+      - markedUnread
+      - mutedForever
+      - unreadCount
+      - unreadCountCapped
+    CreateGroupChatRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 80
+          minLength: 0
+        memberIds:
+          type: array
+          items:
+            type: string
+          maxItems: 999
+          minItems: 1
+      required:
+      - memberIds
+      - name
     ChatResponse:
       type: object
       properties:

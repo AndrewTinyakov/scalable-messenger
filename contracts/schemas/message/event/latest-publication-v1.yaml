@@ -17,12 +17,25 @@ properties:
     items:
       type: string
       pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+  stale:
+    type: boolean
+    description: The channel's earlier values may no longer describe the current state, as after an edit or deletion.
 description: >-
   The publisher's part of a latest envelope. data carries the compact value; control REVOKE names the
-  removed accounts and control CLOSE ends the channel; an empty object only advances the cursor.
+  removed accounts and control CLOSE ends the channel; stale marks earlier values out of date without
+  carrying a new one; an empty object only advances the cursor.
 allOf:
   - not:
       required: [data, control]
+  - not:
+      required: [data, stale]
+  - not:
+      required: [control, stale]
+  - not:
+      properties:
+        stale:
+          const: false
+      required: [stale]
   - if:
       properties:
         control:

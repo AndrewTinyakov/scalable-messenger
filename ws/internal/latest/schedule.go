@@ -26,6 +26,7 @@ const (
 	OutcomeFeedLost     Outcome = "feed_lost"
 	OutcomeLeaseExpired Outcome = "lease_expired"
 	OutcomeAuthRetry    Outcome = "auth_retry"
+	OutcomeStale        Outcome = "stale"
 )
 
 func outcomeForReason(reason Reason) Outcome {
@@ -79,7 +80,7 @@ func (e *Engine) Tick(now time.Time) {
 		for sub := range subs {
 			sub.due = 0
 			e.trackLocked(sub)
-			if sub.state == subscriptionActive && sub.sent < sub.channel.counter {
+			if sub.state == subscriptionActive && sub.behind() {
 				due[sub.subscriber] = append(due[sub.subscriber], sub)
 			}
 		}
@@ -105,7 +106,7 @@ func (e *Engine) flushLocked(s *subscriber, subs []*subscription, now time.Time,
 	slices.SortFunc(subs, func(a, b *subscription) int { return strings.Compare(a.channel.name, b.channel.name) })
 	var payload bytes.Buffer
 	payload.WriteString(framePrefix)
-	included, skipped := 0, 0
+	included, skipped, stale := 0, 0, 0
 	for index, sub := range subs {
 		item := e.itemLocked(sub)
 		if included > 0 && payload.Len()+1+len(item)+2 > e.config.MaxFrameBytes {
@@ -120,7 +121,11 @@ func (e *Engine) flushLocked(s *subscriber, subs []*subscription, now time.Time,
 		}
 		payload.Write(item)
 		skipped += e.skippedLocked(sub)
+		if sub.stale() {
+			stale++
+		}
 		sub.sent = sub.channel.counter
+		sub.staleSeen = sub.channel.stale
 		sub.sentAt = now
 		sub.gap = false
 		included++
@@ -131,14 +136,15 @@ func (e *Engine) flushLocked(s *subscriber, subs []*subscription, now time.Time,
 	e.observer.ObserveLatest(OutcomeFrame, 1)
 	e.observer.ObserveLatest(outcome, included)
 	e.observer.ObserveLatest(OutcomeSkipped, skipped)
+	e.observer.ObserveLatest(OutcomeStale, stale)
 }
 
 func (e *Engine) skippedLocked(sub *subscription) int {
-	skipped := int(sub.channel.counter - sub.sent - 1)
-	if sub.gap && skipped < 1 {
-		return 1
+	skipped := int(sub.channel.counter - sub.sent)
+	if sub.stale() {
+		return skipped
 	}
-	return skipped
+	return skipped - 1
 }
 
 func (e *Engine) itemLocked(sub *subscription) []byte {
@@ -146,8 +152,12 @@ func (e *Engine) itemLocked(sub *subscription) []byte {
 	item := make([]byte, 0, len(channel)+len(sub.channel.data)+48)
 	item = append(item, `{"channel":`...)
 	item = append(item, channel...)
-	item = append(item, `,"data":`...)
-	item = append(item, sub.channel.data...)
+	if sub.stale() {
+		item = append(item, `,"stale":true`...)
+	} else {
+		item = append(item, `,"data":`...)
+		item = append(item, sub.channel.data...)
+	}
 	item = append(item, `,"skipped":`...)
 	item = strconv.AppendInt(item, int64(e.skippedLocked(sub)), 10)
 	return append(item, '}')

@@ -1,0 +1,11 @@
+{
+  "type": "latest",
+  "version": 1,
+  "items": [
+    {
+      "channel": "group:01ARZ3NDEKTSV4RRFFQ69G5FAV:latest",
+      "skipped": 1,
+      "stale": true
+    }
+  ]
+}

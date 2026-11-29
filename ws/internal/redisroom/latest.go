@@ -42,6 +42,7 @@ func decodeLatest(payload string) (Live, error) {
 		Data                  json.RawMessage          `json:"data"`
 		Control               *messaging.LatestControl `json:"control"`
 		UserIDs               []string                 `json:"userIds"`
+		Stale                 json.RawMessage          `json:"stale"`
 	}]([]byte(payload))
 	if err != nil {
 		return Live{}, fmt.Errorf("decode latest envelope: %w", err)
@@ -55,6 +56,10 @@ func decodeLatest(payload string) (Live, error) {
 	switch {
 	case envelope.Control != nil && envelope.Data != nil:
 		return Live{}, errors.New("latest envelope carries data and a control")
+	case envelope.Stale != nil && (string(envelope.Stale) != "true" || envelope.Data != nil || envelope.Control != nil || envelope.UserIDs != nil):
+		return Live{}, errors.New("invalid latest stale marker")
+	case envelope.Stale != nil:
+		update.Stale = true
 	case envelope.Control != nil && *envelope.Control == messaging.LatestControlRevoke:
 		if len(envelope.UserIDs) == 0 || len(envelope.UserIDs) > maxLatestRevokedUsers {
 			return Live{}, errors.New("invalid latest revocation")

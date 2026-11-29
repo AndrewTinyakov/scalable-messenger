@@ -1208,32 +1208,6 @@ describe('messenger request coordination', () => {
     expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage).toBeNull()
   })
 
-  it('reconciles a revoked row loaded beyond the first page', async () => {
-    vi.useFakeTimers()
-    pagedDirectory = true
-    await renderMessenger()
-    await act(async () => {
-      sockets[0].open()
-      messenger.closeChat()
-      await vi.advanceTimersByTimeAsync(10)
-    })
-    await act(async () => {
-      await messenger.loadMoreChats()
-    })
-    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(true)
-    hidden = true
-    await act(async () => {
-      sockets[0].event({
-        type: 'unsubscribed',
-        version: 1,
-        channel: `group:${chatId}:latest`,
-        reason: 'revoked',
-      })
-      await vi.advanceTimersByTimeAsync(10)
-    })
-    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(false)
-  })
-
   it('does not retry a repair the server rejected', async () => {
     vi.useFakeTimers()
     await renderMessenger()

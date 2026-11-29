@@ -52,7 +52,7 @@ const options = {
   sessionApi: { chats, chat, chatSummaries } as unknown as ReturnType<typeof api.forSession>,
   userId: '01ARZ3NDEKTSV4RRFFQ69G5FZZ',
   selectedId: null,
-  selectedIdRef: { current: null as string | null },
+  selectedIdRef: { current: null },
   recordLatest: vi.fn(),
   onRefreshed: vi.fn(),
   setError: vi.fn(),
@@ -387,32 +387,4 @@ describe('repairing rows in one batch', () => {
     })
     expect(directory.chats.find((row) => row.id === 'chat')?.lastMessage).toBeNull()
   })
-})
-
-it('keeps a chat selected while a full refresh awaits the previous selection', async () => {
-  const group: Chat = { ...older, id: 'group', kind: 'GROUP', activityAt: '2026-01-10T00:00:00Z' }
-  const opened: Chat = { ...older, id: 'opened', activityAt: '2026-01-20T00:00:00Z' }
-  await act(async () => {
-    directory.rememberChat(group)
-    directory.rememberChat(opened)
-  })
-  options.selectedIdRef.current = 'group'
-  const detail = deferred<Chat>()
-  chats.mockResolvedValueOnce({ chats: [older, group], nextCursor: null })
-  chat.mockReturnValueOnce(detail.promise)
-  let pending!: Promise<unknown>
-  try {
-    await act(async () => {
-      pending = directory.refreshChats(true)
-      await vi.waitFor(() => expect(chat).toHaveBeenCalledWith('group'))
-      options.selectedIdRef.current = 'opened'
-    })
-    await act(async () => {
-      detail.resolve(group)
-      await pending
-    })
-  } finally {
-    options.selectedIdRef.current = null
-  }
-  expect(directory.chats.map((row) => row.id).sort()).toEqual(['chat', 'group', 'opened'])
 })

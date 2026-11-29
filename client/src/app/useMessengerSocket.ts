@@ -245,7 +245,7 @@ export function useMessengerSocket({
             requestedSummaries.delete(chatId)
             discardSummaryResponses(chatId)
           }
-          void refreshChats(true, true)
+          void refreshChats(false, true)
           return
         }
         if (frame.type === 'history_changed' || frame.type === 'message_changed')

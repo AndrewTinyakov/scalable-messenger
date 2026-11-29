@@ -405,12 +405,13 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     (chatId: string) => {
       const chat =
         listChats().find((item) => item.id === chatId) ??
+        chats.find((item) => item.id === chatId) ??
         (draftChat?.id === chatId ? draftChat : undefined)
       return chat?.kind === ChatKind.DIRECT
         ? chat.members.find((member) => member.id !== session.user.id)?.id
         : undefined
     },
-    [listChats, draftChat, session.user.id],
+    [listChats, chats, draftChat, session.user.id],
   )
 
   const {

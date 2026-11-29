@@ -332,6 +332,21 @@ describe('per-conversation send lanes', () => {
     expect(fixture.requests.list()[1].lane).toBe(`direct:${recipientId}`)
   })
 
+  it('moves earlier chat sends into the peer lane once a send names the peer', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(resolvedChatId, 'f1')
+    fixture.requests.start(resolvedChatId, 'c2', undefined, undefined, recipientId)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['f1'])
+    expect(fixture.requests.list().map((send) => send.lane)).toEqual([
+      `direct:${recipientId}`,
+      `direct:${recipientId}`,
+    ])
+    saveSent(fixture, 'f1', resolvedChatId)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['f1', 'c2'])
+  })
+
   it('spaces dispatches across chats by the pacing gap', async () => {
     const fixture = laneFixture()
     fixture.requests.start(chatId, 'a1')

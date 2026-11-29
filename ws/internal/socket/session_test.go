@@ -127,8 +127,13 @@ func dialSessionSocket(t *testing.T, handler http.Handler, token string) *websoc
 	t.Helper()
 	httpServer := httptest.NewServer(handler)
 	t.Cleanup(httpServer.Close)
+	return dialSocketURL(t, httpServer.URL, token)
+}
+
+func dialSocketURL(t *testing.T, serverURL, token string) *websocket.Conn {
+	t.Helper()
 	dialer := websocket.Dialer{Subprotocols: []string{"messenger", "messenger-ticket." + token}}
-	socket, response, err := dialer.Dial("ws"+strings.TrimPrefix(httpServer.URL, "http")+"/ws", nil)
+	socket, response, err := dialer.Dial("ws"+strings.TrimPrefix(serverURL, "http")+"/ws", nil)
 	if err != nil {
 		t.Fatalf("dial WS: %v (response: %v)", err, response)
 	}

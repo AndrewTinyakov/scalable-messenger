@@ -51,10 +51,6 @@ func (serverTestDependencies) Remove(presence.Watcher)           {}
 func (serverTestDependencies) AllowPresenceWatch(context.Context, string) (bool, error) {
 	return true, nil
 }
-func (serverTestDependencies) RunActivity(ctx context.Context, _ string, _ func(protocol.Event)) error {
-	<-ctx.Done()
-	return ctx.Err()
-}
 func (serverTestDependencies) RunLatest(ctx context.Context, _ string, _ func(), _ func(latest.Update)) error {
 	<-ctx.Done()
 	return ctx.Err()
@@ -77,7 +73,7 @@ func (serverTestDependencies) ValidateSessions(context.Context, []string) (map[s
 
 func testDependencies(rooms RoomCoordinator) Dependencies {
 	adapter := serverTestDependencies{}
-	return Dependencies{GroupAuthorizer: adapter, SessionAuthorizer: adapter, Publisher: adapter, SendLimiter: adapter, HandshakeLimiter: adapter, Admission: adapter, Presence: adapter, Watchers: adapter, WatchLimiter: adapter, SidebarActivity: adapter, ChannelAuthorizer: adapter, LatestSource: adapter, SubscriptionLimiter: adapter, Rooms: rooms}
+	return Dependencies{GroupAuthorizer: adapter, SessionAuthorizer: adapter, Publisher: adapter, SendLimiter: adapter, HandshakeLimiter: adapter, Admission: adapter, Presence: adapter, Watchers: adapter, WatchLimiter: adapter, ChannelAuthorizer: adapter, LatestSource: adapter, SubscriptionLimiter: adapter, Rooms: rooms}
 }
 
 func newTestServer(t *testing.T, cfg config.Config, dependencies Dependencies) *Server {

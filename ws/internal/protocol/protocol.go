@@ -24,7 +24,6 @@ const (
 	FrameApplied         = messaging.FrameApplied
 	FrameDismissed       = messaging.FrameDismissed
 	FrameReceivedMessage = messaging.FrameReceivedMessage
-	FrameWatchSidebar    = messaging.FrameWatchSidebar
 	FrameWatch           = messaging.FrameWatch
 	FrameWatchPresence   = messaging.FrameWatchPresence
 	FrameWatchOnline     = messaging.FrameWatchOnlineCount
@@ -41,7 +40,6 @@ const (
 	EventChatPreferences     = messaging.EventChatPreferencesChanged
 	EventPinsChanged         = messaging.EventPinsChanged
 	EventHistoryChanged      = messaging.EventHistoryChanged
-	EventSidebarActivity     = messaging.EventSidebarActivity
 	EventPresence            = messaging.EventPresence
 	EventPresenceConfig      = messaging.EventPresenceConfig
 	EventOnlineCount         = messaging.EventOnlineCount
@@ -67,7 +65,6 @@ const (
 )
 
 type Frame struct {
-	ChatIDs             []string       `json:"chatIds,omitempty"`
 	Type                FrameType      `json:"type"`
 	Version             int            `json:"version"`
 	ChatID              string         `json:"chatId,omitempty"`
@@ -138,8 +135,6 @@ func DecodeFrame(data []byte) (Frame, error) {
 	switch f.Type {
 	case FrameSend:
 		err = validateSendFrame(f)
-	case FrameWatchSidebar:
-		err = validateWatchSidebarFrame(f)
 	case FrameWatch:
 		err = validateWatchFrame(f)
 	case FrameWatchPresence, FrameWatchOnline, FrameActivity:

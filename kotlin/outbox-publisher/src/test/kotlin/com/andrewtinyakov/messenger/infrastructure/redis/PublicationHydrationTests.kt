@@ -66,22 +66,13 @@ class PublicationHydrationTests {
     }
 
     @Test
-    fun `group publications carry a chat-list preview only for live activity`() {
+    fun `group publications carry a compact chat-list preview only on the latest channel`() {
         val sender = UserId(newId())
         val body = "😀".repeat(170)
         val createdAt = OffsetDateTime.parse("2026-11-19T10:15:30.123Z")
         `when`(repository.findMessagesForPublication(listOf(id))).thenReturn(listOf(Message(id, chat, 8, sender, body, createdAt)))
         `when`(users.findSummaries(setOf(sender))).thenReturn(listOf(UserSummary(sender, "ada_lovelace")))
         val (group, direct) = hydration.prepare(listOf(reference("group:${chat.value}"), reference("user:${newId()}")))
-        val activity = mapper.readValue(group.activityPayload, Map::class.java)
-        assertEquals("sidebar_activity", activity["type"])
-        assertEquals("8", activity["sequence"])
-        assertEquals(id.value, activity["messageId"])
-        assertEquals(sender.value, activity["senderId"])
-        assertEquals("ada_lovelace", activity["senderUsername"])
-        assertEquals("😀".repeat(160), activity["preview"])
-        assertEquals(createdAt, OffsetDateTime.parse(activity["createdAt"] as String))
-        assertNull(direct.activityPayload)
         assertFalse(group.replayPayload!!.contains("😀"))
         val latest = mapper.readValue(group.latestPayload, Map::class.java)
         assertEquals(setOf("data"), latest.keys)
@@ -102,11 +93,10 @@ class PublicationHydrationTests {
     }
 
     @Test
-    fun `a deleted group message gets no chat-list preview and a bodyless latest value`() {
+    fun `a deleted group message gets a bodyless latest value`() {
         `when`(repository.findMessagesForPublication(listOf(id))).thenReturn(emptyList())
         `when`(users.findSummaries(emptySet())).thenReturn(emptyList())
         val row = hydration.prepare(listOf(reference("group:${chat.value}"))).single()
-        assertNull(row.activityPayload)
         assertEquals(
             mapOf("data" to mapOf("chatId" to chat.value, "sequence" to "8")),
             mapper.readValue(row.latestPayload, Map::class.java),

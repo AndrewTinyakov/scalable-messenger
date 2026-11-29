@@ -104,78 +104,6 @@ class RoomEventPublisherIntegrationTests {
     }
 
     @Test
-    fun `group publication emits the shared bodyless sidebar activity fixture without retained content`() {
-        withRedis { factory ->
-            val mapper = JsonMapper.builder().build()
-            val expected = mapper.readTree(Path.of("../../contracts/fixtures/valid/sidebar-activity.json").readText())
-            val event = mapper.readTree(Path.of("../../contracts/fixtures/valid/message-saved.json").readText()) as ObjectNode
-            val chatId = expected.path("chatId").asText()
-            val room = "group:$chatId"
-            val eventId = newId()
-            event.put("room", room).put("eventId", eventId)
-            val replay = mapper.writeValueAsString(
-                mapOf(
-                    "type" to "history_changed",
-                    "version" to 1,
-                    "eventId" to eventId,
-                    "room" to room,
-                    "chatId" to chatId,
-                    "sequence" to expected.path("sequence").asText(),
-                ),
-            )
-            withLiveMessages(factory, "activity:$chatId") { received ->
-                roomPublisher(
-                    ReactiveStringRedisTemplate(factory),
-                ).publish(OutboxMessage(EventId(eventId), room, mapper.writeValueAsString(event), replayPayload = replay))
-                val actual = received.poll(1, TimeUnit.SECONDS)
-                assertTrue(actual != null)
-                assertEquals(expected, mapper.readTree(actual!!))
-                assertEquals(false, StringRedisTemplate(factory).hasKey("messenger:{activity:$chatId}:stream"))
-            }
-        }
-    }
-
-    @Test
-    fun `group publication forwards the hydrated chat-list preview without retaining it`() {
-        withRedis { factory ->
-            val mapper = JsonMapper.builder().build()
-            val activity = Path.of("../../contracts/fixtures/valid/sidebar-activity-message.json").readText()
-            val chatId = mapper.readTree(activity).path("chatId").asText()
-            val event = mapper.readTree(Path.of("../../contracts/fixtures/valid/message-saved.json").readText()) as ObjectNode
-            val room = "group:$chatId"
-            val eventId = newId()
-            event.put("room", room).put("eventId", eventId).put("chatId", chatId)
-            val replay = mapper.writeValueAsString(
-                mapOf(
-                    "type" to "history_changed",
-                    "version" to 1,
-                    "eventId" to eventId,
-                    "room" to room,
-                    "chatId" to chatId,
-                    "sequence" to event.path("sequence").asText(),
-                ),
-            )
-            withLiveMessages(factory, "activity:$chatId") { received ->
-                roomPublisher(ReactiveStringRedisTemplate(factory)).publish(
-                    OutboxMessage(
-                        EventId(eventId),
-                        room,
-                        mapper.writeValueAsString(event),
-                        replayPayload = replay,
-                        activityPayload = activity,
-                    ),
-                )
-                assertEquals(mapper.readTree(activity), mapper.readTree(received.poll(1, TimeUnit.SECONDS)!!))
-                assertEquals(false, StringRedisTemplate(factory).hasKey("messenger:{activity:$chatId}:stream"))
-                val retained = StringRedisTemplate(
-                    factory,
-                ).opsForStream<String, String>().range("messenger:{$room}:stream", Range.unbounded())
-                assertTrue(retained!!.none { record -> record.value.values.any { it.contains("preview") } })
-            }
-        }
-    }
-
-    @Test
     fun `group publications mirror onto the latest channel in room order with controls and one cursor`() {
         withRedis { factory ->
             val mapper = JsonMapper.builder().build()
@@ -264,6 +192,11 @@ class RoomEventPublisherIntegrationTests {
                 assertEquals(mapOf("chatId" to chatId, "sequence" to "4"), pairs[2].second["data"])
                 assertEquals("CLOSE", pairs[3].second["control"])
                 assertTrue(pairs[3].second["data"] == null && pairs[3].second["userIds"] == null)
+                val retained = StringRedisTemplate(
+                    factory,
+                ).opsForStream<String, String>().range("messenger:{$room}:stream", Range.unbounded())
+                assertTrue(retained!!.none { record -> record.value.values.any { it.contains("preview") } })
+                assertEquals(false, StringRedisTemplate(factory).hasKey("messenger:{$room}:latest"))
             }
         }
     }

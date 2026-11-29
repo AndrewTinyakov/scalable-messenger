@@ -39,7 +39,6 @@ type Server struct {
 	tracker          PresenceTracker
 	watchers         PresenceWatchers
 	watchLimiter     WatchLimiter
-	sidebarActivity  sidebarActivitySource
 	subscribeLimiter SubscriptionLimiter
 	groupAuthSlots   chan struct{}
 	rooms            RoomCoordinator
@@ -57,7 +56,6 @@ type Server struct {
 	runtimeOnce      sync.Once
 	closeOnce        sync.Once
 	commands         *commandQueue
-	sidebar          *sidebarCoordinator
 	latest           *latestCoordinator
 }
 
@@ -119,7 +117,6 @@ type Dependencies struct {
 	Presence            PresenceTracker
 	Watchers            PresenceWatchers
 	WatchLimiter        WatchLimiter
-	SidebarActivity     sidebarActivitySource
 	ChannelAuthorizer   ChannelAuthorizer
 	LatestSource        LatestSource
 	SubscriptionLimiter SubscriptionLimiter
@@ -136,7 +133,6 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 		{"publisher", dependencies.Publisher}, {"send limiter", dependencies.SendLimiter},
 		{"handshake limiter", dependencies.HandshakeLimiter}, {"connection admission", dependencies.Admission},
 		{"presence tracker", dependencies.Presence}, {"presence watchers", dependencies.Watchers}, {"watch limiter", dependencies.WatchLimiter},
-		{"sidebar activity", dependencies.SidebarActivity},
 		{"channel authorizer", dependencies.ChannelAuthorizer}, {"latest source", dependencies.LatestSource},
 		{"subscription limiter", dependencies.SubscriptionLimiter}, {"rooms", dependencies.Rooms},
 	} {
@@ -160,7 +156,6 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 		tracker:          dependencies.Presence,
 		watchers:         dependencies.Watchers,
 		watchLimiter:     dependencies.WatchLimiter,
-		sidebarActivity:  dependencies.SidebarActivity,
 		subscribeLimiter: dependencies.SubscriptionLimiter,
 		rooms:            dependencies.Rooms,
 		groupAuthSlots:   make(chan struct{}, cfg.MaxGroupAuths),
@@ -172,7 +167,6 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 	}
 	s.metrics.SetCapacity(monitoring.CapacityResource("pending_upgrades"), cfg.MaxPendingUpgrades)
 	registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "messenger_ws_oldest_pending_ack_seconds", Help: "Age of the oldest still-pending live acknowledgement on this node."}, s.oldestPendingACK))
-	s.sidebar = newSidebarCoordinator(s)
 	latestSubscriptions, err := newLatestCoordinator(s, dependencies.ChannelAuthorizer, dependencies.LatestSource)
 	if err != nil {
 		cancel()

@@ -22,8 +22,6 @@ func (c *Connection) handle(f protocol.Frame) error {
 
 func (c *Connection) handleContext(base context.Context, f protocol.Frame) error {
 	switch f.Type {
-	case protocol.FrameWatchSidebar:
-		return c.watchSidebar(base, f.ChatIDs)
 	case protocol.FrameWatch:
 		return c.watchLatest(base, f)
 	case protocol.FrameSubscribe:

@@ -10,7 +10,6 @@ export const FrameType = {
   WATCH: "watch",
   WATCH_ONLINE_COUNT: "watch_online_count",
   WATCH_PRESENCE: "watch_presence",
-  WATCH_SIDEBAR: "watch_sidebar",
 } as const
 
 export type FrameType = (typeof FrameType)[keyof typeof FrameType]
@@ -35,7 +34,6 @@ export const EventType = {
   RECOVERY_FAILED: "recovery_failed",
   SEND_REJECTED: "send_rejected",
   SESSION_REVOKED: "session_revoked",
-  SIDEBAR_ACTIVITY: "sidebar_activity",
   SUBSCRIBED: "subscribed",
   SUBSCRIPTION_EXPIRED: "subscription_expired",
   UNSUBSCRIBED: "unsubscribed",

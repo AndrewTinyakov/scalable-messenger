@@ -25,7 +25,6 @@ const (
 	EventRecoveryFailed         EventType = "recovery_failed"
 	EventSendRejected           EventType = "send_rejected"
 	EventSessionRevoked         EventType = "session_revoked"
-	EventSidebarActivity        EventType = "sidebar_activity"
 	EventSubscribed             EventType = "subscribed"
 	EventSubscriptionExpired    EventType = "subscription_expired"
 	EventUnsubscribed           EventType = "unsubscribed"
@@ -43,7 +42,6 @@ const (
 	FrameWatch            FrameType = "watch"
 	FrameWatchOnlineCount FrameType = "watch_online_count"
 	FrameWatchPresence    FrameType = "watch_presence"
-	FrameWatchSidebar     FrameType = "watch_sidebar"
 )
 
 const (

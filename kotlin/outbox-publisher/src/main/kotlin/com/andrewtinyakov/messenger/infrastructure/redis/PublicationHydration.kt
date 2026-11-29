@@ -7,7 +7,6 @@ import com.andrewtinyakov.messenger.generated.messaging.event.LatestChatActivity
 import com.andrewtinyakov.messenger.generated.messaging.event.LatestPublicationV1
 import com.andrewtinyakov.messenger.generated.messaging.event.MessageSavedEventV1
 import com.andrewtinyakov.messenger.generated.messaging.event.RoomEventType
-import com.andrewtinyakov.messenger.generated.messaging.event.SidebarActivityEventV1
 import com.andrewtinyakov.messenger.infrastructure.outbox.EventId
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.redis.monitoring.PublicationHydrationMetrics
@@ -77,15 +76,10 @@ class PublicationHydration(
             return row.copy(payload = hint, replayPayload = hint, latestPayload = latestActivity(row, reference, null, null))
         }
         metrics.saved()
-        val username = usernames[message.senderId]
-        val activity = username
-            ?.takeIf { RoomAddress.isGroup(row.room) }
-            ?.let { sidebarActivity(reference, message, it) }
         return row.copy(
             payload = liveMessage(row, reference, message),
             replayPayload = hint,
-            activityPayload = activity,
-            latestPayload = latestActivity(row, reference, message, username),
+            latestPayload = latestActivity(row, reference, message, usernames[message.senderId]),
         )
     }
 
@@ -106,19 +100,6 @@ class PublicationHydration(
             ),
         )
     }
-
-    private fun sidebarActivity(reference: PublicationReference, message: Message, senderUsername: String): String =
-        mapper.writeValueAsString(
-            SidebarActivityEventV1.create(
-                chatId = reference.chatId,
-                sequence = reference.sequence,
-                messageId = message.id.value,
-                senderId = message.senderId.value,
-                senderUsername = senderUsername,
-                createdAt = message.createdAt,
-                preview = message.preview,
-            ),
-        )
 
     private fun Message.matches(reference: PublicationReference): Boolean =
         chatId.value == reference.chatId && sequence.toString() == reference.sequence && deletedAt == null

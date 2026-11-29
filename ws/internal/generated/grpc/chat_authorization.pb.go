@@ -865,162 +865,6 @@ func (*RecordLastSeenResponse) Descriptor() ([]byte, []int) {
 	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{15}
 }
 
-type AuthorizeSidebarRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	ChatIds       []string               `protobuf:"bytes,2,rep,name=chat_ids,json=chatIds,proto3" json:"chat_ids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *AuthorizeSidebarRequest) Reset() {
-	*x = AuthorizeSidebarRequest{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[16]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *AuthorizeSidebarRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*AuthorizeSidebarRequest) ProtoMessage() {}
-
-func (x *AuthorizeSidebarRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[16]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use AuthorizeSidebarRequest.ProtoReflect.Descriptor instead.
-func (*AuthorizeSidebarRequest) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{16}
-}
-
-func (x *AuthorizeSidebarRequest) GetSessionId() string {
-	if x != nil {
-		return x.SessionId
-	}
-	return ""
-}
-
-func (x *AuthorizeSidebarRequest) GetChatIds() []string {
-	if x != nil {
-		return x.ChatIds
-	}
-	return nil
-}
-
-type SidebarChat struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ChatId        string                 `protobuf:"bytes,1,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
-	PeerId        string                 `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
-	Group         bool                   `protobuf:"varint,3,opt,name=group,proto3" json:"group,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SidebarChat) Reset() {
-	*x = SidebarChat{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[17]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SidebarChat) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SidebarChat) ProtoMessage() {}
-
-func (x *SidebarChat) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[17]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SidebarChat.ProtoReflect.Descriptor instead.
-func (*SidebarChat) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{17}
-}
-
-func (x *SidebarChat) GetChatId() string {
-	if x != nil {
-		return x.ChatId
-	}
-	return ""
-}
-
-func (x *SidebarChat) GetPeerId() string {
-	if x != nil {
-		return x.PeerId
-	}
-	return ""
-}
-
-func (x *SidebarChat) GetGroup() bool {
-	if x != nil {
-		return x.Group
-	}
-	return false
-}
-
-type AuthorizeSidebarResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Chats         []*SidebarChat         `protobuf:"bytes,1,rep,name=chats,proto3" json:"chats,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *AuthorizeSidebarResponse) Reset() {
-	*x = AuthorizeSidebarResponse{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[18]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *AuthorizeSidebarResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*AuthorizeSidebarResponse) ProtoMessage() {}
-
-func (x *AuthorizeSidebarResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[18]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use AuthorizeSidebarResponse.ProtoReflect.Descriptor instead.
-func (*AuthorizeSidebarResponse) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{18}
-}
-
-func (x *AuthorizeSidebarResponse) GetChats() []*SidebarChat {
-	if x != nil {
-		return x.Chats
-	}
-	return nil
-}
-
 type AuthorizeChannelsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -1031,7 +875,7 @@ type AuthorizeChannelsRequest struct {
 
 func (x *AuthorizeChannelsRequest) Reset() {
 	*x = AuthorizeChannelsRequest{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[19]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1043,7 +887,7 @@ func (x *AuthorizeChannelsRequest) String() string {
 func (*AuthorizeChannelsRequest) ProtoMessage() {}
 
 func (x *AuthorizeChannelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[19]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1056,7 +900,7 @@ func (x *AuthorizeChannelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizeChannelsRequest.ProtoReflect.Descriptor instead.
 func (*AuthorizeChannelsRequest) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{19}
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AuthorizeChannelsRequest) GetSessionId() string {
@@ -1082,7 +926,7 @@ type AuthorizeChannelsResponse struct {
 
 func (x *AuthorizeChannelsResponse) Reset() {
 	*x = AuthorizeChannelsResponse{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[20]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1094,7 +938,7 @@ func (x *AuthorizeChannelsResponse) String() string {
 func (*AuthorizeChannelsResponse) ProtoMessage() {}
 
 func (x *AuthorizeChannelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[20]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1107,7 +951,7 @@ func (x *AuthorizeChannelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizeChannelsResponse.ProtoReflect.Descriptor instead.
 func (*AuthorizeChannelsResponse) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{20}
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *AuthorizeChannelsResponse) GetAuthorizedChannels() []string {
@@ -1173,17 +1017,7 @@ const file_contracts_grpc_chat_authorization_proto_rawDesc = "" +
 	"seenUnixMs\"W\n" +
 	"\x15RecordLastSeenRequest\x12>\n" +
 	"\aentries\x18\x01 \x03(\v2$.messenger.authorization.v1.LastSeenR\aentries\"\x18\n" +
-	"\x16RecordLastSeenResponse\"S\n" +
-	"\x17AuthorizeSidebarRequest\x12\x1d\n" +
-	"\n" +
-	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x19\n" +
-	"\bchat_ids\x18\x02 \x03(\tR\achatIds\"U\n" +
-	"\vSidebarChat\x12\x17\n" +
-	"\achat_id\x18\x01 \x01(\tR\x06chatId\x12\x17\n" +
-	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x14\n" +
-	"\x05group\x18\x03 \x01(\bR\x05group\"Y\n" +
-	"\x18AuthorizeSidebarResponse\x12=\n" +
-	"\x05chats\x18\x01 \x03(\v2'.messenger.authorization.v1.SidebarChatR\x05chats\"U\n" +
+	"\x16RecordLastSeenResponse\"U\n" +
 	"\x18AuthorizeChannelsRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1a\n" +
@@ -1194,9 +1028,8 @@ const file_contracts_grpc_chat_authorization_proto_rawDesc = "" +
 	"\x1aPRESENCE_LEVEL_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13PRESENCE_LEVEL_NONE\x10\x01\x12\x19\n" +
 	"\x15PRESENCE_LEVEL_COARSE\x10\x02\x12\x17\n" +
-	"\x13PRESENCE_LEVEL_FULL\x10\x032\x8a\t\n" +
-	"\x11ChatAuthorization\x12}\n" +
-	"\x10AuthorizeSidebar\x123.messenger.authorization.v1.AuthorizeSidebarRequest\x1a4.messenger.authorization.v1.AuthorizeSidebarResponse\x12\x80\x01\n" +
+	"\x13PRESENCE_LEVEL_FULL\x10\x032\x8b\b\n" +
+	"\x11ChatAuthorization\x12\x80\x01\n" +
 	"\x11AuthorizeChannels\x124.messenger.authorization.v1.AuthorizeChannelsRequest\x1a5.messenger.authorization.v1.AuthorizeChannelsResponse\x12z\n" +
 	"\x0fValidateSession\x122.messenger.authorization.v1.ValidateSessionRequest\x1a3.messenger.authorization.v1.ValidateSessionResponse\x12}\n" +
 	"\x10ValidateSessions\x123.messenger.authorization.v1.ValidateSessionsRequest\x1a4.messenger.authorization.v1.ValidateSessionsResponse\x12w\n" +
@@ -1220,7 +1053,7 @@ func file_contracts_grpc_chat_authorization_proto_rawDescGZIP() []byte {
 }
 
 var file_contracts_grpc_chat_authorization_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_contracts_grpc_chat_authorization_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_contracts_grpc_chat_authorization_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_contracts_grpc_chat_authorization_proto_goTypes = []any{
 	(PresenceLevel)(0),                 // 0: messenger.authorization.v1.PresenceLevel
 	(*ValidateSessionRequest)(nil),     // 1: messenger.authorization.v1.ValidateSessionRequest
@@ -1239,41 +1072,35 @@ var file_contracts_grpc_chat_authorization_proto_goTypes = []any{
 	(*LastSeen)(nil),                   // 14: messenger.authorization.v1.LastSeen
 	(*RecordLastSeenRequest)(nil),      // 15: messenger.authorization.v1.RecordLastSeenRequest
 	(*RecordLastSeenResponse)(nil),     // 16: messenger.authorization.v1.RecordLastSeenResponse
-	(*AuthorizeSidebarRequest)(nil),    // 17: messenger.authorization.v1.AuthorizeSidebarRequest
-	(*SidebarChat)(nil),                // 18: messenger.authorization.v1.SidebarChat
-	(*AuthorizeSidebarResponse)(nil),   // 19: messenger.authorization.v1.AuthorizeSidebarResponse
-	(*AuthorizeChannelsRequest)(nil),   // 20: messenger.authorization.v1.AuthorizeChannelsRequest
-	(*AuthorizeChannelsResponse)(nil),  // 21: messenger.authorization.v1.AuthorizeChannelsResponse
+	(*AuthorizeChannelsRequest)(nil),   // 17: messenger.authorization.v1.AuthorizeChannelsRequest
+	(*AuthorizeChannelsResponse)(nil),  // 18: messenger.authorization.v1.AuthorizeChannelsResponse
 }
 var file_contracts_grpc_chat_authorization_proto_depIdxs = []int32{
 	2,  // 0: messenger.authorization.v1.ValidateSessionsResponse.sessions:type_name -> messenger.authorization.v1.ValidateSessionResponse
 	0,  // 1: messenger.authorization.v1.SubjectVisibility.level:type_name -> messenger.authorization.v1.PresenceLevel
 	10, // 2: messenger.authorization.v1.PresenceVisibilityResponse.subjects:type_name -> messenger.authorization.v1.SubjectVisibility
 	14, // 3: messenger.authorization.v1.RecordLastSeenRequest.entries:type_name -> messenger.authorization.v1.LastSeen
-	18, // 4: messenger.authorization.v1.AuthorizeSidebarResponse.chats:type_name -> messenger.authorization.v1.SidebarChat
-	17, // 5: messenger.authorization.v1.ChatAuthorization.AuthorizeSidebar:input_type -> messenger.authorization.v1.AuthorizeSidebarRequest
-	20, // 6: messenger.authorization.v1.ChatAuthorization.AuthorizeChannels:input_type -> messenger.authorization.v1.AuthorizeChannelsRequest
-	1,  // 7: messenger.authorization.v1.ChatAuthorization.ValidateSession:input_type -> messenger.authorization.v1.ValidateSessionRequest
-	3,  // 8: messenger.authorization.v1.ChatAuthorization.ValidateSessions:input_type -> messenger.authorization.v1.ValidateSessionsRequest
-	5,  // 9: messenger.authorization.v1.ChatAuthorization.AuthorizeGroup:input_type -> messenger.authorization.v1.AuthorizeGroupRequest
-	7,  // 10: messenger.authorization.v1.ChatAuthorization.AuthorizeGroups:input_type -> messenger.authorization.v1.AuthorizeGroupsRequest
-	9,  // 11: messenger.authorization.v1.ChatAuthorization.PresenceVisibility:input_type -> messenger.authorization.v1.PresenceVisibilityRequest
-	12, // 12: messenger.authorization.v1.ChatAuthorization.OnlineCountMembers:input_type -> messenger.authorization.v1.OnlineCountMembersRequest
-	15, // 13: messenger.authorization.v1.ChatAuthorization.RecordLastSeen:input_type -> messenger.authorization.v1.RecordLastSeenRequest
-	19, // 14: messenger.authorization.v1.ChatAuthorization.AuthorizeSidebar:output_type -> messenger.authorization.v1.AuthorizeSidebarResponse
-	21, // 15: messenger.authorization.v1.ChatAuthorization.AuthorizeChannels:output_type -> messenger.authorization.v1.AuthorizeChannelsResponse
-	2,  // 16: messenger.authorization.v1.ChatAuthorization.ValidateSession:output_type -> messenger.authorization.v1.ValidateSessionResponse
-	4,  // 17: messenger.authorization.v1.ChatAuthorization.ValidateSessions:output_type -> messenger.authorization.v1.ValidateSessionsResponse
-	6,  // 18: messenger.authorization.v1.ChatAuthorization.AuthorizeGroup:output_type -> messenger.authorization.v1.AuthorizeGroupResponse
-	8,  // 19: messenger.authorization.v1.ChatAuthorization.AuthorizeGroups:output_type -> messenger.authorization.v1.AuthorizeGroupsResponse
-	11, // 20: messenger.authorization.v1.ChatAuthorization.PresenceVisibility:output_type -> messenger.authorization.v1.PresenceVisibilityResponse
-	13, // 21: messenger.authorization.v1.ChatAuthorization.OnlineCountMembers:output_type -> messenger.authorization.v1.OnlineCountMembersResponse
-	16, // 22: messenger.authorization.v1.ChatAuthorization.RecordLastSeen:output_type -> messenger.authorization.v1.RecordLastSeenResponse
-	14, // [14:23] is the sub-list for method output_type
-	5,  // [5:14] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	17, // 4: messenger.authorization.v1.ChatAuthorization.AuthorizeChannels:input_type -> messenger.authorization.v1.AuthorizeChannelsRequest
+	1,  // 5: messenger.authorization.v1.ChatAuthorization.ValidateSession:input_type -> messenger.authorization.v1.ValidateSessionRequest
+	3,  // 6: messenger.authorization.v1.ChatAuthorization.ValidateSessions:input_type -> messenger.authorization.v1.ValidateSessionsRequest
+	5,  // 7: messenger.authorization.v1.ChatAuthorization.AuthorizeGroup:input_type -> messenger.authorization.v1.AuthorizeGroupRequest
+	7,  // 8: messenger.authorization.v1.ChatAuthorization.AuthorizeGroups:input_type -> messenger.authorization.v1.AuthorizeGroupsRequest
+	9,  // 9: messenger.authorization.v1.ChatAuthorization.PresenceVisibility:input_type -> messenger.authorization.v1.PresenceVisibilityRequest
+	12, // 10: messenger.authorization.v1.ChatAuthorization.OnlineCountMembers:input_type -> messenger.authorization.v1.OnlineCountMembersRequest
+	15, // 11: messenger.authorization.v1.ChatAuthorization.RecordLastSeen:input_type -> messenger.authorization.v1.RecordLastSeenRequest
+	18, // 12: messenger.authorization.v1.ChatAuthorization.AuthorizeChannels:output_type -> messenger.authorization.v1.AuthorizeChannelsResponse
+	2,  // 13: messenger.authorization.v1.ChatAuthorization.ValidateSession:output_type -> messenger.authorization.v1.ValidateSessionResponse
+	4,  // 14: messenger.authorization.v1.ChatAuthorization.ValidateSessions:output_type -> messenger.authorization.v1.ValidateSessionsResponse
+	6,  // 15: messenger.authorization.v1.ChatAuthorization.AuthorizeGroup:output_type -> messenger.authorization.v1.AuthorizeGroupResponse
+	8,  // 16: messenger.authorization.v1.ChatAuthorization.AuthorizeGroups:output_type -> messenger.authorization.v1.AuthorizeGroupsResponse
+	11, // 17: messenger.authorization.v1.ChatAuthorization.PresenceVisibility:output_type -> messenger.authorization.v1.PresenceVisibilityResponse
+	13, // 18: messenger.authorization.v1.ChatAuthorization.OnlineCountMembers:output_type -> messenger.authorization.v1.OnlineCountMembersResponse
+	16, // 19: messenger.authorization.v1.ChatAuthorization.RecordLastSeen:output_type -> messenger.authorization.v1.RecordLastSeenResponse
+	12, // [12:20] is the sub-list for method output_type
+	4,  // [4:12] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_contracts_grpc_chat_authorization_proto_init() }
@@ -1287,7 +1114,7 @@ func file_contracts_grpc_chat_authorization_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_contracts_grpc_chat_authorization_proto_rawDesc), len(file_contracts_grpc_chat_authorization_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   21,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

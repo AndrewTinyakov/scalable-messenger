@@ -7,7 +7,6 @@ option java_multiple_files = true;
 option go_package = "messenger/ws/internal/generated/grpc;authorization";
 
 service ChatAuthorization {
-  rpc AuthorizeSidebar(AuthorizeSidebarRequest) returns (AuthorizeSidebarResponse);
   rpc AuthorizeChannels(AuthorizeChannelsRequest) returns (AuthorizeChannelsResponse);
   rpc ValidateSession(ValidateSessionRequest) returns (ValidateSessionResponse);
   rpc ValidateSessions(ValidateSessionsRequest) returns (ValidateSessionsResponse);
@@ -104,19 +103,6 @@ message RecordLastSeenRequest {
 }
 
 message RecordLastSeenResponse {}
-
-message AuthorizeSidebarRequest {
-  string session_id = 1;
-  repeated string chat_ids = 2;
-}
-message SidebarChat {
-  string chat_id = 1;
-  string peer_id = 2;
-  bool group = 3;
-}
-message AuthorizeSidebarResponse {
-  repeated SidebarChat chats = 1;
-}
 
 message AuthorizeChannelsRequest {
   string session_id = 1;

@@ -10,15 +10,9 @@ import (
 	"messenger/ws/internal/roomname"
 )
 
-type frameGrants struct {
-	group   *groupGrant
-	sidebar *sidebarWatch
-}
-
 type outbound struct {
-	frame        *protocol.EventFrame
-	groupGrant   *groupGrant
-	sidebarWatch *sidebarWatch
+	frame      *protocol.EventFrame
+	groupGrant *groupGrant
 }
 
 func (c *Connection) Enqueue(event protocol.Event) bool {
@@ -30,15 +24,15 @@ func (c *Connection) Enqueue(event protocol.Event) bool {
 }
 
 func (c *Connection) EnqueueFrame(frame *protocol.EventFrame) bool {
-	return c.enqueueFrame(frame, frameGrants{})
+	return c.enqueueFrame(frame, nil)
 }
 
-func (c *Connection) enqueueFrame(frame *protocol.EventFrame, grants frameGrants) bool {
-	expected, handled := c.applyControlEvent(frame.Event(), grants.group)
+func (c *Connection) enqueueFrame(frame *protocol.EventFrame, delivered *groupGrant) bool {
+	expected, handled := c.applyControlEvent(frame.Event(), delivered)
 	if handled {
 		return true
 	}
-	return c.admitFrame(frame, expected, grants)
+	return c.admitFrame(frame, expected)
 }
 
 func (c *Connection) applyControlEvent(event protocol.Event, expected *groupGrant) (*groupGrant, bool) {
@@ -51,12 +45,6 @@ func (c *Connection) applyControlEvent(event protocol.Event, expected *groupGran
 			c.closeRevoked()
 		}
 		return nil, true
-	}
-	if terminalChat || (event.Type == protocol.EventMemberRemoved && event.MemberID == c.session.UserID) {
-		c.sidebarSerial.Add(1)
-		if c.server.sidebar != nil {
-			c.server.sidebar.remove(c)
-		}
 	}
 	if terminalChat {
 		if expected != nil {
@@ -83,7 +71,7 @@ func (c *Connection) applyControlEvent(event protocol.Event, expected *groupGran
 	return expected, false
 }
 
-func (c *Connection) admitFrame(frame *protocol.EventFrame, expected *groupGrant, grants frameGrants) bool {
+func (c *Connection) admitFrame(frame *protocol.EventFrame, expected *groupGrant) bool {
 	event := frame.Event()
 	c.mu.Lock()
 	if expected != nil && c.subscriptions.groups[event.ChatID] != expected {
@@ -101,7 +89,7 @@ func (c *Connection) admitFrame(frame *protocol.EventFrame, expected *groupGrant
 			return true
 		}
 	}
-	admission := c.queueLocked(outbound{frame: frame, groupGrant: grant, sidebarWatch: grants.sidebar})
+	admission := c.queueLocked(outbound{frame: frame, groupGrant: grant})
 	c.mu.Unlock()
 	switch admission {
 	case frameQueued:
@@ -183,9 +171,6 @@ func (c *Connection) writeLoop() {
 			}
 			allowed := c.state == lifecycleActive && (next.groupGrant == nil || next.groupGrant == c.subscriptions.groupGrantLocked(next.frame.Event().ChatID))
 			c.mu.Unlock()
-			if next.sidebarWatch != nil && (c.server.sidebar == nil || !c.server.sidebar.current(c, next.sidebarWatch)) {
-				allowed = false
-			}
 			if !allowed {
 				continue
 			}

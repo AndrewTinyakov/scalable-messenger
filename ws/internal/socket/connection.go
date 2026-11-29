@@ -43,7 +43,6 @@ type Connection struct {
 	commandBytes     int
 	commandState     commandState
 	nextSessionCheck time.Time
-	sidebarSerial    atomic.Uint64
 	presence         connectionPresence
 }
 
@@ -123,10 +122,6 @@ func (c *Connection) Close() {
 		c.mu.Unlock()
 		c.cancel()
 		c.stopPresence()
-		c.sidebarSerial.Add(1)
-		if c.server.sidebar != nil {
-			c.server.sidebar.remove(c)
-		}
 		if c.server.latest != nil {
 			c.server.latest.engine.RemoveSubscriber(c)
 		}

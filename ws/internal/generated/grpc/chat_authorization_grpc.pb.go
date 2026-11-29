@@ -19,7 +19,6 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ChatAuthorization_AuthorizeSidebar_FullMethodName   = "/messenger.authorization.v1.ChatAuthorization/AuthorizeSidebar"
 	ChatAuthorization_AuthorizeChannels_FullMethodName  = "/messenger.authorization.v1.ChatAuthorization/AuthorizeChannels"
 	ChatAuthorization_ValidateSession_FullMethodName    = "/messenger.authorization.v1.ChatAuthorization/ValidateSession"
 	ChatAuthorization_ValidateSessions_FullMethodName   = "/messenger.authorization.v1.ChatAuthorization/ValidateSessions"
@@ -34,7 +33,6 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ChatAuthorizationClient interface {
-	AuthorizeSidebar(ctx context.Context, in *AuthorizeSidebarRequest, opts ...grpc.CallOption) (*AuthorizeSidebarResponse, error)
 	AuthorizeChannels(ctx context.Context, in *AuthorizeChannelsRequest, opts ...grpc.CallOption) (*AuthorizeChannelsResponse, error)
 	ValidateSession(ctx context.Context, in *ValidateSessionRequest, opts ...grpc.CallOption) (*ValidateSessionResponse, error)
 	ValidateSessions(ctx context.Context, in *ValidateSessionsRequest, opts ...grpc.CallOption) (*ValidateSessionsResponse, error)
@@ -51,16 +49,6 @@ type chatAuthorizationClient struct {
 
 func NewChatAuthorizationClient(cc grpc.ClientConnInterface) ChatAuthorizationClient {
 	return &chatAuthorizationClient{cc}
-}
-
-func (c *chatAuthorizationClient) AuthorizeSidebar(ctx context.Context, in *AuthorizeSidebarRequest, opts ...grpc.CallOption) (*AuthorizeSidebarResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AuthorizeSidebarResponse)
-	err := c.cc.Invoke(ctx, ChatAuthorization_AuthorizeSidebar_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (c *chatAuthorizationClient) AuthorizeChannels(ctx context.Context, in *AuthorizeChannelsRequest, opts ...grpc.CallOption) (*AuthorizeChannelsResponse, error) {
@@ -147,7 +135,6 @@ func (c *chatAuthorizationClient) RecordLastSeen(ctx context.Context, in *Record
 // All implementations must embed UnimplementedChatAuthorizationServer
 // for forward compatibility.
 type ChatAuthorizationServer interface {
-	AuthorizeSidebar(context.Context, *AuthorizeSidebarRequest) (*AuthorizeSidebarResponse, error)
 	AuthorizeChannels(context.Context, *AuthorizeChannelsRequest) (*AuthorizeChannelsResponse, error)
 	ValidateSession(context.Context, *ValidateSessionRequest) (*ValidateSessionResponse, error)
 	ValidateSessions(context.Context, *ValidateSessionsRequest) (*ValidateSessionsResponse, error)
@@ -166,9 +153,6 @@ type ChatAuthorizationServer interface {
 // pointer dereference when methods are called.
 type UnimplementedChatAuthorizationServer struct{}
 
-func (UnimplementedChatAuthorizationServer) AuthorizeSidebar(context.Context, *AuthorizeSidebarRequest) (*AuthorizeSidebarResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method AuthorizeSidebar not implemented")
-}
 func (UnimplementedChatAuthorizationServer) AuthorizeChannels(context.Context, *AuthorizeChannelsRequest) (*AuthorizeChannelsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AuthorizeChannels not implemented")
 }
@@ -212,24 +196,6 @@ func RegisterChatAuthorizationServer(s grpc.ServiceRegistrar, srv ChatAuthorizat
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&ChatAuthorization_ServiceDesc, srv)
-}
-
-func _ChatAuthorization_AuthorizeSidebar_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AuthorizeSidebarRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(ChatAuthorizationServer).AuthorizeSidebar(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ChatAuthorization_AuthorizeSidebar_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ChatAuthorizationServer).AuthorizeSidebar(ctx, req.(*AuthorizeSidebarRequest))
-	}
-	return interceptor(ctx, in, info, handler)
 }
 
 func _ChatAuthorization_AuthorizeChannels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -383,10 +349,6 @@ var ChatAuthorization_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "messenger.authorization.v1.ChatAuthorization",
 	HandlerType: (*ChatAuthorizationServer)(nil),
 	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "AuthorizeSidebar",
-			Handler:    _ChatAuthorization_AuthorizeSidebar_Handler,
-		},
 		{
 			MethodName: "AuthorizeChannels",
 			Handler:    _ChatAuthorization_AuthorizeChannels_Handler,

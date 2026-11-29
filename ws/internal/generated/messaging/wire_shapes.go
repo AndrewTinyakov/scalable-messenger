@@ -16,7 +16,6 @@ var FrameShapes = map[FrameType]WireShape{
 	"watch_presence":     {Required: []string{"type", "version"}, Optional: []string{"reset", "add", "remove"}},
 	"activity":           {Required: []string{"type", "version", "active", "visible"}, Optional: []string{}},
 	"watch_online_count": {Required: []string{"type", "version"}, Optional: []string{"chatId"}},
-	"watch_sidebar":      {Required: []string{"type", "version", "chatIds"}, Optional: []string{}},
 	"watch":              {Required: []string{"type", "version", "mode", "channels"}, Optional: []string{"window"}},
 }
 
@@ -33,5 +32,4 @@ var RoomShapes = map[EventType]WireShape{
 	"chat_preferences_changed": {Required: []string{"type", "version", "eventId", "room", "chatId"}, Optional: []string{"memberSeq", "userSeq"}},
 	"pins_changed":             {Required: []string{"type", "version", "eventId", "room", "chatId"}, Optional: []string{"seq", "memberSeq"}},
 	"history_changed":          {Required: []string{"type", "version", "eventId", "room", "chatId", "sequence"}, Optional: []string{"seq", "memberSeq"}},
-	"sidebar_activity":         {Required: []string{"type", "version", "chatId", "sequence"}, Optional: []string{"messageId", "senderId", "senderUsername", "createdAt", "preview"}},
 }

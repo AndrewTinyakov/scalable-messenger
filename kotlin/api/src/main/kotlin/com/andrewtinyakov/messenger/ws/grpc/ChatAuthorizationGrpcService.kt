@@ -12,8 +12,6 @@ import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupRequest
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupResponse
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupsRequest
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupsResponse
-import com.andrewtinyakov.messenger.generated.grpc.AuthorizeSidebarRequest
-import com.andrewtinyakov.messenger.generated.grpc.AuthorizeSidebarResponse
 import com.andrewtinyakov.messenger.generated.grpc.ChatAuthorizationGrpc
 import com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersRequest
 import com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersResponse
@@ -21,7 +19,6 @@ import com.andrewtinyakov.messenger.generated.grpc.PresenceVisibilityRequest
 import com.andrewtinyakov.messenger.generated.grpc.PresenceVisibilityResponse
 import com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenRequest
 import com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenResponse
-import com.andrewtinyakov.messenger.generated.grpc.SidebarChat
 import com.andrewtinyakov.messenger.generated.grpc.SubjectVisibility
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse
@@ -35,11 +32,9 @@ import com.andrewtinyakov.messenger.ws.model.LatestChannel
 import com.andrewtinyakov.messenger.ws.model.OnlineCountMembers
 import com.andrewtinyakov.messenger.ws.model.PresenceLevel
 import com.andrewtinyakov.messenger.ws.model.PresenceVisibility
-import com.andrewtinyakov.messenger.ws.model.SidebarChatAuthorization
 import com.andrewtinyakov.messenger.ws.repository.ChannelAuthorizationRepository
 import com.andrewtinyakov.messenger.ws.repository.GroupAuthorizationRepository
 import com.andrewtinyakov.messenger.ws.repository.PresenceRepository
-import com.andrewtinyakov.messenger.ws.repository.SidebarAuthorizationRepository
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
 import io.grpc.stub.StreamObserver
@@ -59,7 +54,6 @@ class ChatAuthorizationGrpcService(
     private val clock: Clock,
     private val groupAuthorizationRepository: GroupAuthorizationRepository,
     private val presenceRepository: PresenceRepository,
-    private val sidebarAuthorizationRepository: SidebarAuthorizationRepository,
     private val channelAuthorizationRepository: ChannelAuthorizationRepository,
 ) : ChatAuthorizationGrpc.ChatAuthorizationImplBase() {
     override fun authorizeChannels(
@@ -80,33 +74,6 @@ class ChatAuthorizationGrpcService(
             OffsetDateTime.now(clock),
         ) ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
         AuthorizeChannelsResponse.newBuilder().addAllAuthorizedChannels(groups.filter { it.second in readable }.map { it.first }).build()
-    }
-
-    override fun authorizeSidebar(
-        request: AuthorizeSidebarRequest,
-        responseObserver: StreamObserver<AuthorizeSidebarResponse>,
-    ) = respond(responseObserver) {
-        val ids = request.chatIdsList
-        if (ids.size > SidebarChatAuthorization.MAX_CHATS ||
-            ids.size != ids.toSet().size
-        ) {
-            throw Status.INVALID_ARGUMENT.withDescription("Provide at most ${SidebarChatAuthorization.MAX_CHATS} distinct chats")
-                .asRuntimeException()
-        }
-        val chats =
-            sidebarAuthorizationRepository.authorize(
-                requireSessionId(request.sessionId),
-                ids.map(::requireChatId),
-                OffsetDateTime.now(clock),
-            )
-                ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
-        AuthorizeSidebarResponse.newBuilder().addAllChats(
-            chats.map {
-                SidebarChat.newBuilder().setChatId(
-                    it.chatId.value,
-                ).setPeerId(it.peerId?.value ?: "").setGroup(it.group).build()
-            },
-        ).build()
     }
 
     override fun validateSession(request: ValidateSessionRequest, responseObserver: StreamObserver<ValidateSessionResponse>) =

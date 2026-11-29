@@ -37,8 +37,9 @@ async function connectWithoutReceipts(cookie, t) {
   const ticket = await api('/auth/ws-ticket', { cookie, method: 'POST' });
   const socket = new WebSocket(wsUrl, ['messenger', `messenger-ticket.${ticket.token}`]);
   await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true });
-    socket.addEventListener('error', () => reject(new Error('WebSocket open failed')), { once: true });
+    const timeout = setTimeout(() => { socket.close(); reject(new Error('WebSocket open timed out')); }, 15000);
+    socket.addEventListener('open', () => { clearTimeout(timeout); resolve(); }, { once: true });
+    socket.addEventListener('error', () => { clearTimeout(timeout); reject(new Error('WebSocket open failed')); }, { once: true });
   });
   const closed = new Promise((resolve) => socket.addEventListener('close', resolve, { once: true }));
   const close = () => { socket.close(); return closed; };

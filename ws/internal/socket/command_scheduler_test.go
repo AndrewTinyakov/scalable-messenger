@@ -270,6 +270,39 @@ func TestCommandClassesKeepReservedCapacity(t *testing.T) {
 	eventually(t, "released capacity", func() bool { items, _, _ := commandUsage(f.server); return items == 0 })
 }
 
+func TestCommandClassesKeepReservedBytes(t *testing.T) {
+	f := newSchedulerFixture(t, config.Config{CommandQueueItems: 64, CommandQueueBytes: 1000, ConnectionCommandItems: 16, ConnectionCommandBytes: 400})
+	enqueue := func(connection *Connection, frame protocol.Frame, bytes int) error {
+		return connection.enqueueCommand(frame, bytes)
+	}
+	sender := f.socket(t, "byte-sender")
+	if err := enqueue(sender, sendFrame("bytes-running"), 150); err != nil {
+		t.Fatal(err)
+	}
+	f.commands.awaitStart(t, "bytes-running")
+	if err := enqueue(sender, sendFrame("socket-bytes-overflow"), 100); !errors.Is(err, errCommandCapacity) {
+		t.Fatalf("send beyond the socket's send bytes = %v, want capacity error", err)
+	}
+	if err := enqueue(sender, presenceFrame("socket-bytes-watch"), 150); err != nil {
+		t.Fatalf("watch within the socket's subscription bytes = %v", err)
+	}
+	for i := range 2 {
+		if err := enqueue(f.socket(t, fmt.Sprintf("byte-filler-%d", i)), sendFrame(fmt.Sprintf("bytes-filler-%d", i)), 150); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := f.socket(t, "byte-last")
+	if err := enqueue(last, sendFrame("gateway-bytes-overflow"), 100); !errors.Is(err, errCommandCapacity) {
+		t.Fatalf("send beyond the gateway's send bytes = %v, want capacity error", err)
+	}
+	if err := enqueue(last, presenceFrame("gateway-bytes-watch"), 100); err != nil {
+		t.Fatalf("watch within the gateway's subscription bytes = %v", err)
+	}
+	f.commands.awaitStart(t, "gateway-bytes-watch")
+	f.commands.release("bytes-running", "socket-bytes-watch", "bytes-filler-0", "bytes-filler-1", "gateway-bytes-watch")
+	eventually(t, "released bytes", func() bool { _, bytes, _ := commandUsage(f.server); return bytes == 0 })
+}
+
 func TestClosingSocketKeepsRunningCommandChargedUntilItExits(t *testing.T) {
 	f := newSchedulerFixture(t, config.Config{CommandQueueItems: 8, CommandQueueBytes: 8192})
 	connection := f.socket(t, "closing")

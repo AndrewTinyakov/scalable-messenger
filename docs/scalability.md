@@ -75,13 +75,13 @@ The defaults are admission bounds, not measured capacity targets:
 | `WS_MAX_ROOMS_PER_CONNECTION` | 200 |
 | `WS_QUEUE_ITEMS` / `WS_QUEUE_BYTES` | 128 / 262,144 per socket |
 | `WS_PENDING_ACK_LIMIT` | 256 per socket |
-| `WS_SEND_WORKERS` / `WS_SUBSCRIPTION_WORKERS` | 32 / 32 per node |
+| `WS_SEND_WORKERS` / `WS_SUBSCRIPTION_WORKERS` | 32 / 12 per node |
 | `WS_COMMAND_QUEUE_ITEMS` / `WS_COMMAND_QUEUE_BYTES` | 4,096 / 16,777,216 per node, half for each pool |
 | `WS_CONNECTION_COMMAND_ITEMS` / `WS_CONNECTION_COMMAND_BYTES` | 32 / 131,072 per socket, half for each pool |
 | `WS_INBOUND_FRAME_RATE` / `WS_INBOUND_BYTE_RATE` | 100 frames / 262,144 bytes per second per socket, with one second of burst |
 | `WS_DRAIN_TIMEOUT` / `WS_SHUTDOWN_TIMEOUT` | 5s / 10s |
 
-`WS_SEND_WORKERS` must not exceed `WS_PUBLISH_CONCURRENCY`. Raising either worker pool moves waiting to RabbitMQ, Redis or the API's gRPC pool rather than removing it; see [command scheduling](state-machines.md#command-scheduling). Compose exposes the connection, pending-upgrade, room, membership and drain settings through `.env`. Other gateway settings can be supplied in a Compose override's `services.ws.environment`. A user may have at most ten concurrent connections across the deployment. Lower a node's admission limits if memory, latency or broker queues rise before these defaults are reached.
+`WS_SEND_WORKERS` must not exceed `WS_PUBLISH_CONCURRENCY`, and `WS_SUBSCRIPTION_WORKERS` must not exceed `WS_MAX_GROUP_AUTHS`. Raising either worker pool moves waiting to RabbitMQ, Redis or the API's gRPC pool rather than removing it; see [command scheduling](state-machines.md#command-scheduling). Compose exposes the connection, pending-upgrade, room, membership and drain settings through `.env`. Other gateway settings can be supplied in a Compose override's `services.ws.environment`. A user may have at most ten concurrent connections across the deployment. Lower a node's admission limits if memory, latency or broker queues rise before these defaults are reached.
 
 Large ramps behind one source IP also hit ingress limits. Compose exposes these shared-NAT settings:
 

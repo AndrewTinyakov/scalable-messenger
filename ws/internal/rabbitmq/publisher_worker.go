@@ -122,7 +122,7 @@ func (worker *publishWorker) accept(request *publishRequest) {
 		worker.connect(slot)
 		worker.stopTransport = interruptTransport(p.ctx, slot.transport)
 	}
-	if !request.state.CompareAndSwap(requestQueued, requestPublishing) {
+	if request.ctx.Err() != nil || !request.state.CompareAndSwap(requestQueued, requestPublishing) {
 		p.finish(request, request.ctx.Err())
 		return
 	}

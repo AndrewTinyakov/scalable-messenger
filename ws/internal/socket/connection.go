@@ -91,22 +91,30 @@ func (c *Connection) admissionError() error {
 	return c.ctx.Err()
 }
 
+type closeFrame struct {
+	code   int
+	reason string
+}
+
 func (c *Connection) closeRevoked() {
-	c.noteClose(4003, "session_revoked")
-	c.closeWith(websocket.FormatCloseMessage(4003, "session_revoked"))
+	c.closeWith(closeFrame{code: 4003, reason: "session_revoked"})
 }
 
 func (c *Connection) Close() {
-	c.closeWith(nil)
+	c.closeWith(closeFrame{})
 }
 
-func (c *Connection) closeWith(closeFrame []byte) {
+func (c *Connection) closeWith(frame closeFrame) bool {
+	closed := false
 	c.once.Do(func() {
+		closed = true
 		c.mu.Lock()
 		if c.expiry != nil {
 			c.expiry.Stop()
 		}
-		if c.closeReason == "" {
+		if frame.code != 0 {
+			c.closeCode, c.closeReason = frame.code, frame.reason
+		} else if c.closeReason == "" {
 			c.closeCode = 1006
 			c.closeReason = "transport_closed"
 		}
@@ -129,7 +137,7 @@ func (c *Connection) closeWith(closeFrame []byte) {
 		if c.server.sidebar != nil {
 			c.server.sidebar.remove(c)
 		}
-		c.releaseSocket(closeFrame)
+		c.releaseSocket(frame)
 		c.server.rooms.LeaveAll(c)
 		for _, grant := range grants {
 			c.server.rooms.LeaveAll(grant)
@@ -137,18 +145,19 @@ func (c *Connection) closeWith(closeFrame []byte) {
 		c.server.remove(c)
 		c.server.admission.Release(c.session.UserID)
 	})
+	return closed
 }
 
-func (c *Connection) releaseSocket(closeFrame []byte) {
+func (c *Connection) releaseSocket(frame closeFrame) {
 	switch {
 	case c.socket == nil:
-	case closeFrame == nil:
+	case frame.code == 0:
 		_ = c.socket.Close()
 	default:
 		c.server.wg.Add(1)
 		go func() {
 			defer c.server.wg.Done()
-			_ = c.socket.WriteControl(websocket.CloseMessage, closeFrame, time.Now().Add(min(c.server.config.WriteTimeout, closeFrameTimeout)))
+			_ = c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(frame.code, frame.reason), time.Now().Add(min(c.server.config.WriteTimeout, closeFrameTimeout)))
 			_ = c.socket.Close()
 		}()
 	}

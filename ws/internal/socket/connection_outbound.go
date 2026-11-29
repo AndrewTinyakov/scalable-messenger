@@ -166,9 +166,7 @@ func (c *Connection) writeLoop() {
 				continue
 			}
 			if err := c.acks.markSent(next.frame.Event(), time.Now()); err != nil {
-				if c.ctx.Err() == nil {
-					c.closeForRecovery()
-				}
+				c.closeForRecovery()
 				return
 			}
 			if err := c.socket.SetWriteDeadline(time.Now().Add(c.server.config.WriteTimeout)); err != nil {
@@ -199,8 +197,7 @@ func (c *Connection) writeLoop() {
 }
 
 func (c *Connection) closeForRecovery() {
-	c.noteClose(4001, "recovery_required")
-	c.server.metrics.RecoveryCloses.Inc()
-	deadline := time.Now().Add(c.server.config.WriteTimeout)
-	_ = c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "recovery_required"), deadline)
+	if c.closeWith(closeFrame{code: 4001, reason: "recovery_required"}) {
+		c.server.metrics.RecoveryCloses.Inc()
+	}
 }

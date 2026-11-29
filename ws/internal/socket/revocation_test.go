@@ -243,11 +243,12 @@ func TestRevocationEndsCommandAuthorityWithoutWaitingForStalledWriter(t *testing
 	}
 }
 
-func TestRevocationClosesSocketWith4003(t *testing.T) {
+func TestRevocationCloseFrameWinsOverLaterRecovery(t *testing.T) {
 	for _, source := range revocationSources {
 		t.Run(source.name, func(t *testing.T) {
 			fixture := newRevocationFixture(t)
 			source.revoke(fixture)
+			fixture.connection.closeForRecovery()
 			_ = fixture.socket.SetReadDeadline(time.Now().Add(2 * time.Second))
 			for {
 				_, _, err := fixture.socket.ReadMessage()

@@ -11,6 +11,7 @@ const (
 	EventChatPreferencesChanged EventType = "chat_preferences_changed"
 	EventError                  EventType = "error"
 	EventHistoryChanged         EventType = "history_changed"
+	EventLatest                 EventType = "latest"
 	EventMemberRemoved          EventType = "member_removed"
 	EventMembershipChanged      EventType = "membership_changed"
 	EventMessageChanged         EventType = "message_changed"
@@ -27,6 +28,7 @@ const (
 	EventSidebarActivity        EventType = "sidebar_activity"
 	EventSubscribed             EventType = "subscribed"
 	EventSubscriptionExpired    EventType = "subscription_expired"
+	EventUnsubscribed           EventType = "unsubscribed"
 )
 
 const (
@@ -38,6 +40,7 @@ const (
 	FrameSubscribe        FrameType = "subscribe"
 	FrameSubscribeMany    FrameType = "subscribe_many"
 	FrameUnsubscribe      FrameType = "unsubscribe"
+	FrameWatch            FrameType = "watch"
 	FrameWatchOnlineCount FrameType = "watch_online_count"
 	FrameWatchPresence    FrameType = "watch_presence"
 	FrameWatchSidebar     FrameType = "watch_sidebar"

@@ -43,6 +43,37 @@ public final class ChatAuthorizationGrpc {
     return getAuthorizeSidebarMethod;
   }
 
+  private static volatile io.grpc.MethodDescriptor<com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest,
+      com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse> getAuthorizeChannelsMethod;
+
+  @io.grpc.stub.annotations.RpcMethod(
+      fullMethodName = SERVICE_NAME + '/' + "AuthorizeChannels",
+      requestType = com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest.class,
+      responseType = com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse.class,
+      methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
+  public static io.grpc.MethodDescriptor<com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest,
+      com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse> getAuthorizeChannelsMethod() {
+    io.grpc.MethodDescriptor<com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest, com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse> getAuthorizeChannelsMethod;
+    if ((getAuthorizeChannelsMethod = ChatAuthorizationGrpc.getAuthorizeChannelsMethod) == null) {
+      synchronized (ChatAuthorizationGrpc.class) {
+        if ((getAuthorizeChannelsMethod = ChatAuthorizationGrpc.getAuthorizeChannelsMethod) == null) {
+          ChatAuthorizationGrpc.getAuthorizeChannelsMethod = getAuthorizeChannelsMethod =
+              io.grpc.MethodDescriptor.<com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest, com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse>newBuilder()
+              .setType(io.grpc.MethodDescriptor.MethodType.UNARY)
+              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "AuthorizeChannels"))
+              .setSampledToLocalTracing(true)
+              .setRequestMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
+                  com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest.getDefaultInstance()))
+              .setResponseMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
+                  com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse.getDefaultInstance()))
+              .setSchemaDescriptor(new ChatAuthorizationMethodDescriptorSupplier("AuthorizeChannels"))
+              .build();
+        }
+      }
+    }
+    return getAuthorizeChannelsMethod;
+  }
+
   private static volatile io.grpc.MethodDescriptor<com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest,
       com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse> getValidateSessionMethod;
 
@@ -332,6 +363,13 @@ public final class ChatAuthorizationGrpc {
 
     /**
      */
+    default void authorizeChannels(com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest request,
+        io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse> responseObserver) {
+      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getAuthorizeChannelsMethod(), responseObserver);
+    }
+
+    /**
+     */
     default void validateSession(com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest request,
         io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse> responseObserver) {
       io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getValidateSessionMethod(), responseObserver);
@@ -417,6 +455,14 @@ public final class ChatAuthorizationGrpc {
 
     /**
      */
+    public void authorizeChannels(com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest request,
+        io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse> responseObserver) {
+      io.grpc.stub.ClientCalls.asyncUnaryCall(
+          getChannel().newCall(getAuthorizeChannelsMethod(), getCallOptions()), request, responseObserver);
+    }
+
+    /**
+     */
     public void validateSession(com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest request,
         io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse> responseObserver) {
       io.grpc.stub.ClientCalls.asyncUnaryCall(
@@ -497,6 +543,13 @@ public final class ChatAuthorizationGrpc {
 
     /**
      */
+    public com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse authorizeChannels(com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest request) throws io.grpc.StatusException {
+      return io.grpc.stub.ClientCalls.blockingV2UnaryCall(
+          getChannel(), getAuthorizeChannelsMethod(), getCallOptions(), request);
+    }
+
+    /**
+     */
     public com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse validateSession(com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest request) throws io.grpc.StatusException {
       return io.grpc.stub.ClientCalls.blockingV2UnaryCall(
           getChannel(), getValidateSessionMethod(), getCallOptions(), request);
@@ -566,6 +619,13 @@ public final class ChatAuthorizationGrpc {
     public com.andrewtinyakov.messenger.generated.grpc.AuthorizeSidebarResponse authorizeSidebar(com.andrewtinyakov.messenger.generated.grpc.AuthorizeSidebarRequest request) {
       return io.grpc.stub.ClientCalls.blockingUnaryCall(
           getChannel(), getAuthorizeSidebarMethod(), getCallOptions(), request);
+    }
+
+    /**
+     */
+    public com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse authorizeChannels(com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest request) {
+      return io.grpc.stub.ClientCalls.blockingUnaryCall(
+          getChannel(), getAuthorizeChannelsMethod(), getCallOptions(), request);
     }
 
     /**
@@ -644,6 +704,14 @@ public final class ChatAuthorizationGrpc {
 
     /**
      */
+    public com.google.common.util.concurrent.ListenableFuture<com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse> authorizeChannels(
+        com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest request) {
+      return io.grpc.stub.ClientCalls.futureUnaryCall(
+          getChannel().newCall(getAuthorizeChannelsMethod(), getCallOptions()), request);
+    }
+
+    /**
+     */
     public com.google.common.util.concurrent.ListenableFuture<com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse> validateSession(
         com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest request) {
       return io.grpc.stub.ClientCalls.futureUnaryCall(
@@ -700,13 +768,14 @@ public final class ChatAuthorizationGrpc {
   }
 
   private static final int METHODID_AUTHORIZE_SIDEBAR = 0;
-  private static final int METHODID_VALIDATE_SESSION = 1;
-  private static final int METHODID_VALIDATE_SESSIONS = 2;
-  private static final int METHODID_AUTHORIZE_GROUP = 3;
-  private static final int METHODID_AUTHORIZE_GROUPS = 4;
-  private static final int METHODID_PRESENCE_VISIBILITY = 5;
-  private static final int METHODID_ONLINE_COUNT_MEMBERS = 6;
-  private static final int METHODID_RECORD_LAST_SEEN = 7;
+  private static final int METHODID_AUTHORIZE_CHANNELS = 1;
+  private static final int METHODID_VALIDATE_SESSION = 2;
+  private static final int METHODID_VALIDATE_SESSIONS = 3;
+  private static final int METHODID_AUTHORIZE_GROUP = 4;
+  private static final int METHODID_AUTHORIZE_GROUPS = 5;
+  private static final int METHODID_PRESENCE_VISIBILITY = 6;
+  private static final int METHODID_ONLINE_COUNT_MEMBERS = 7;
+  private static final int METHODID_RECORD_LAST_SEEN = 8;
 
   private static final class MethodHandlers<Req, Resp> implements
       io.grpc.stub.ServerCalls.UnaryMethod<Req, Resp>,
@@ -728,6 +797,10 @@ public final class ChatAuthorizationGrpc {
         case METHODID_AUTHORIZE_SIDEBAR:
           serviceImpl.authorizeSidebar((com.andrewtinyakov.messenger.generated.grpc.AuthorizeSidebarRequest) request,
               (io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.AuthorizeSidebarResponse>) responseObserver);
+          break;
+        case METHODID_AUTHORIZE_CHANNELS:
+          serviceImpl.authorizeChannels((com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest) request,
+              (io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse>) responseObserver);
           break;
         case METHODID_VALIDATE_SESSION:
           serviceImpl.validateSession((com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest) request,
@@ -782,6 +855,13 @@ public final class ChatAuthorizationGrpc {
               com.andrewtinyakov.messenger.generated.grpc.AuthorizeSidebarRequest,
               com.andrewtinyakov.messenger.generated.grpc.AuthorizeSidebarResponse>(
                 service, METHODID_AUTHORIZE_SIDEBAR)))
+        .addMethod(
+          getAuthorizeChannelsMethod(),
+          io.grpc.stub.ServerCalls.asyncUnaryCall(
+            new MethodHandlers<
+              com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest,
+              com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse>(
+                service, METHODID_AUTHORIZE_CHANNELS)))
         .addMethod(
           getValidateSessionMethod(),
           io.grpc.stub.ServerCalls.asyncUnaryCall(
@@ -880,6 +960,7 @@ public final class ChatAuthorizationGrpc {
           serviceDescriptor = result = io.grpc.ServiceDescriptor.newBuilder(SERVICE_NAME)
               .setSchemaDescriptor(new ChatAuthorizationFileDescriptorSupplier())
               .addMethod(getAuthorizeSidebarMethod())
+              .addMethod(getAuthorizeChannelsMethod())
               .addMethod(getValidateSessionMethod())
               .addMethod(getValidateSessionsMethod())
               .addMethod(getAuthorizeGroupMethod())

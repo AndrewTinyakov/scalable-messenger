@@ -17,6 +17,7 @@ var FrameShapes = map[FrameType]WireShape{
 	"activity":           {Required: []string{"type", "version", "active", "visible"}, Optional: []string{}},
 	"watch_online_count": {Required: []string{"type", "version"}, Optional: []string{"chatId"}},
 	"watch_sidebar":      {Required: []string{"type", "version", "chatIds"}, Optional: []string{}},
+	"watch":              {Required: []string{"type", "version", "mode", "channels"}, Optional: []string{"window"}},
 }
 
 var RoomShapes = map[EventType]WireShape{

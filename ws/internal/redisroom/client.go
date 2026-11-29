@@ -9,6 +9,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"messenger/ws/internal/latest"
 	"messenger/ws/internal/messagecodec"
 	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/protocol"
@@ -29,6 +30,7 @@ type Live struct {
 	HasPrevious      bool           `json:"-"`
 	Event            protocol.Event `json:"event"`
 	Raw              string         `json:"-"`
+	Latest           latest.Update  `json:"-"`
 	bufferBytes      int
 }
 
@@ -118,7 +120,7 @@ func (c *Client) Subscribe(ctx context.Context, room string) (*Listener, error) 
 	if !validRoom(room) {
 		return nil, errors.New("invalid room")
 	}
-	return c.subs.Subscribe(ctx, room)
+	return c.subs.Subscribe(ctx, liveFeed(room))
 }
 
 func decodeLive(room, payload string) (Live, error) {

@@ -6,6 +6,8 @@ import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.auth.model.isValidSessionId
 import com.andrewtinyakov.messenger.auth.repository.SessionRepository
 import com.andrewtinyakov.messenger.chat.model.ChatId
+import com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest
+import com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupRequest
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupResponse
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupsRequest
@@ -29,10 +31,12 @@ import com.andrewtinyakov.messenger.infrastructure.redis.RoomAddress
 import com.andrewtinyakov.messenger.shared.web.ApiException
 import com.andrewtinyakov.messenger.ws.model.GroupAuthorization
 import com.andrewtinyakov.messenger.ws.model.LastSeen
+import com.andrewtinyakov.messenger.ws.model.LatestChannel
 import com.andrewtinyakov.messenger.ws.model.OnlineCountMembers
 import com.andrewtinyakov.messenger.ws.model.PresenceLevel
 import com.andrewtinyakov.messenger.ws.model.PresenceVisibility
 import com.andrewtinyakov.messenger.ws.model.SidebarChatAuthorization
+import com.andrewtinyakov.messenger.ws.repository.ChannelAuthorizationRepository
 import com.andrewtinyakov.messenger.ws.repository.GroupAuthorizationRepository
 import com.andrewtinyakov.messenger.ws.repository.PresenceRepository
 import com.andrewtinyakov.messenger.ws.repository.SidebarAuthorizationRepository
@@ -56,7 +60,28 @@ class ChatAuthorizationGrpcService(
     private val groupAuthorizationRepository: GroupAuthorizationRepository,
     private val presenceRepository: PresenceRepository,
     private val sidebarAuthorizationRepository: SidebarAuthorizationRepository,
+    private val channelAuthorizationRepository: ChannelAuthorizationRepository,
 ) : ChatAuthorizationGrpc.ChatAuthorizationImplBase() {
+    override fun authorizeChannels(
+        request: AuthorizeChannelsRequest,
+        responseObserver: StreamObserver<AuthorizeChannelsResponse>,
+    ) = respond(responseObserver) {
+        val channels = request.channelsList
+        if (channels.size > LatestChannel.MAX_PER_REQUEST || channels.size != channels.toSet().size ||
+            !channels.all(LatestChannel::isValid)
+        ) {
+            throw Status.INVALID_ARGUMENT.withDescription("Provide at most ${LatestChannel.MAX_PER_REQUEST} distinct latest channels")
+                .asRuntimeException()
+        }
+        val groups = channels.mapNotNull { channel -> LatestChannel.group(channel)?.let { channel to it } }
+        val readable = channelAuthorizationRepository.readableGroups(
+            requireSessionId(request.sessionId),
+            groups.map { it.second },
+            OffsetDateTime.now(clock),
+        ) ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
+        AuthorizeChannelsResponse.newBuilder().addAllAuthorizedChannels(groups.filter { it.second in readable }.map { it.first }).build()
+    }
+
     override fun authorizeSidebar(
         request: AuthorizeSidebarRequest,
         responseObserver: StreamObserver<AuthorizeSidebarResponse>,

@@ -127,6 +127,9 @@ func (c *Connection) Close() {
 		if c.server.sidebar != nil {
 			c.server.sidebar.remove(c)
 		}
+		if c.server.latest != nil {
+			c.server.latest.engine.RemoveSubscriber(c)
+		}
 		if c.socket != nil {
 			_ = c.socket.Close()
 		}
@@ -200,7 +203,7 @@ func (c *Connection) handleError(err error, requestID string) {
 	if errors.Is(err, errRoomLimit) || errors.Is(err, roomregistry.ErrCapacity) {
 		code = protocol.ErrorRoomLimit
 	}
-	if errors.Is(err, errInvalidACK) {
+	if errors.Is(err, errInvalidACK) || errors.Is(err, errInvalidWatch) {
 		code = protocol.ErrorInvalidFrame
 	}
 	c.error(code, requestID)

@@ -12,6 +12,7 @@ import (
 
 	"messenger/ws/internal/config"
 	"messenger/ws/internal/grpcauth"
+	"messenger/ws/internal/latest"
 	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/presence"
 	"messenger/ws/internal/protocol"
@@ -57,6 +58,7 @@ type Server struct {
 	closeOnce        sync.Once
 	commands         *commandQueue
 	sidebar          *sidebarCoordinator
+	latest           *latestCoordinator
 }
 
 type CommandPublisher interface {
@@ -118,6 +120,8 @@ type Dependencies struct {
 	Watchers            PresenceWatchers
 	WatchLimiter        WatchLimiter
 	SidebarActivity     sidebarActivitySource
+	ChannelAuthorizer   ChannelAuthorizer
+	LatestSource        LatestSource
 	SubscriptionLimiter SubscriptionLimiter
 	Rooms               RoomCoordinator
 }
@@ -133,6 +137,7 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 		{"handshake limiter", dependencies.HandshakeLimiter}, {"connection admission", dependencies.Admission},
 		{"presence tracker", dependencies.Presence}, {"presence watchers", dependencies.Watchers}, {"watch limiter", dependencies.WatchLimiter},
 		{"sidebar activity", dependencies.SidebarActivity},
+		{"channel authorizer", dependencies.ChannelAuthorizer}, {"latest source", dependencies.LatestSource},
 		{"subscription limiter", dependencies.SubscriptionLimiter}, {"rooms", dependencies.Rooms},
 	} {
 		if nilDependency(dependency.value) {
@@ -168,6 +173,21 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 	s.metrics.SetCapacity(monitoring.CapacityResource("pending_upgrades"), cfg.MaxPendingUpgrades)
 	registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "messenger_ws_oldest_pending_ack_seconds", Help: "Age of the oldest still-pending live acknowledgement on this node."}, s.oldestPendingACK))
 	s.sidebar = newSidebarCoordinator(s)
+	latestSubscriptions, err := newLatestCoordinator(s, dependencies.ChannelAuthorizer, dependencies.LatestSource)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	s.latest = latestSubscriptions
+	for state, count := range map[string]func(latest.Counts) int{
+		"pending": func(c latest.Counts) int { return c.Pending },
+		"active":  func(c latest.Counts) int { return c.Active },
+		"paused":  func(c latest.Counts) int { return c.Paused },
+	} {
+		registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "messenger_ws_latest_subscriptions", Help: "Latest subscriptions on this node by state.", ConstLabels: prometheus.Labels{"state": state}}, func() float64 {
+			return float64(count(s.latest.engine.Counts()))
+		}))
+	}
 	s.startRuntime()
 	s.wg.Add(1)
 	go func() { defer s.wg.Done(); s.rooms.RunChecks(ctx) }()

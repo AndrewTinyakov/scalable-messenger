@@ -1,0 +1,51 @@
+$schema: http://json-schema.org/draft-07/schema#
+title: LatestEnvelopeV1
+type: object
+additionalProperties: false
+required: [epoch, streamId, previousStreamId]
+properties:
+  epoch:
+    type: string
+    minLength: 1
+  streamId:
+    type: string
+    pattern: ^[0-9]+-[0-9]+$
+  previousStreamId:
+    type: string
+    pattern: ^([0-9]+-[0-9]+)?$
+    description: Stream ID of the previous publication in the room, or empty for a new epoch.
+  groupPublicationOrder:
+    type: string
+    pattern: ^[1-9][0-9]*$
+  data:
+    $ref: ./latest-chat-activity-v1.yaml
+  control:
+    title: LatestControl
+    type: string
+    enum: [REVOKE, CLOSE]
+  userIds:
+    type: array
+    minItems: 1
+    maxItems: 500
+    uniqueItems: true
+    items:
+      type: string
+      pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+description: >-
+  One publication on a room's latest channel, published by the room script in the same call and slot as
+  the live event. Every room publication that passes the order check yields one envelope with the live
+  event's cursor, so a subscriber detects a missed publication from previousStreamId. data carries the
+  compact value, control a revocation or closure, and neither only advances the cursor.
+allOf:
+  - not:
+      required: [data, control]
+  - if:
+      properties:
+        control:
+          const: REVOKE
+      required: [control]
+    then:
+      required: [userIds]
+    else:
+      not:
+        required: [userIds]

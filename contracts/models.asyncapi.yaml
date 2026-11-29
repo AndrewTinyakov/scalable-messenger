@@ -64,3 +64,11 @@ components:
       name: SidebarActivityEventV1
       payload:
         $ref: ./schemas/message/event/sidebar-activity-v1.yaml
+    LatestChatActivityV1:
+      name: LatestChatActivityV1
+      payload:
+        $ref: ./schemas/message/event/latest-chat-activity-v1.yaml
+    LatestPublicationV1:
+      name: LatestPublicationV1
+      payload:
+        $ref: ./schemas/message/event/latest-publication-v1.yaml

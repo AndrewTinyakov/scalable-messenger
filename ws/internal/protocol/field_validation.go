@@ -32,6 +32,9 @@ func validateFrameFields(frame Frame, fields messagecodec.Fields) error {
 	if fields.Has("streamId") && !streamIDPattern.MatchString(frame.StreamID) {
 		return errors.New("invalid room stream cursor")
 	}
+	if fields.Has("window") && (frame.Window < 1 || frame.Window > MaxLatestWindowMilliseconds) {
+		return errors.New("invalid watch window")
+	}
 	return nil
 }
 

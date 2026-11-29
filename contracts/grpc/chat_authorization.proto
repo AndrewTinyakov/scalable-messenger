@@ -8,6 +8,7 @@ option go_package = "messenger/ws/internal/generated/grpc;authorization";
 
 service ChatAuthorization {
   rpc AuthorizeSidebar(AuthorizeSidebarRequest) returns (AuthorizeSidebarResponse);
+  rpc AuthorizeChannels(AuthorizeChannelsRequest) returns (AuthorizeChannelsResponse);
   rpc ValidateSession(ValidateSessionRequest) returns (ValidateSessionResponse);
   rpc ValidateSessions(ValidateSessionsRequest) returns (ValidateSessionsResponse);
   rpc AuthorizeGroup(AuthorizeGroupRequest) returns (AuthorizeGroupResponse);
@@ -115,4 +116,13 @@ message SidebarChat {
 }
 message AuthorizeSidebarResponse {
   repeated SidebarChat chats = 1;
+}
+
+message AuthorizeChannelsRequest {
+  string session_id = 1;
+  repeated string channels = 2;
+}
+
+message AuthorizeChannelsResponse {
+  repeated string authorized_channels = 1;
 }

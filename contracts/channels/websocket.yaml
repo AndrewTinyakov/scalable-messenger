@@ -69,3 +69,9 @@ socketFrames:
       $ref: ../messages.yaml#/messages/SocketWatchSidebarV1
     SocketSidebarActivityV1:
       $ref: ../messages.yaml#/messages/SocketSidebarActivityV1
+    SocketWatchV1:
+      $ref: ../messages.yaml#/messages/SocketWatchV1
+    SocketLatestV1:
+      $ref: ../messages.yaml#/messages/SocketLatestV1
+    SocketUnsubscribedV1:
+      $ref: ../messages.yaml#/messages/SocketUnsubscribedV1

@@ -120,6 +120,16 @@ public final class ChatAuthorizationOuterClass {
   static final
     com.google.protobuf.GeneratedMessage.FieldAccessorTable
       internal_static_messenger_authorization_v1_AuthorizeSidebarResponse_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_messenger_authorization_v1_AuthorizeChannelsRequest_descriptor;
+  static final
+    com.google.protobuf.GeneratedMessage.FieldAccessorTable
+      internal_static_messenger_authorization_v1_AuthorizeChannelsRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_messenger_authorization_v1_AuthorizeChannelsResponse_descriptor;
+  static final
+    com.google.protobuf.GeneratedMessage.FieldAccessorTable
+      internal_static_messenger_authorization_v1_AuthorizeChannelsResponse_fieldAccessorTable;
 
   public static com.google.protobuf.Descriptors.FileDescriptor
       getDescriptor() {
@@ -165,38 +175,45 @@ public final class ChatAuthorizationOuterClass {
       "id\030\001 \001(\t\022\017\n\007peer_id\030\002 \001(\t\022\r\n\005group\030\003 \001(\010" +
       "\"R\n\030AuthorizeSidebarResponse\0226\n\005chats\030\001 " +
       "\003(\0132\'.messenger.authorization.v1.Sidebar" +
-      "Chat*|\n\rPresenceLevel\022\036\n\032PRESENCE_LEVEL_" +
-      "UNSPECIFIED\020\000\022\027\n\023PRESENCE_LEVEL_NONE\020\001\022\031" +
-      "\n\025PRESENCE_LEVEL_COARSE\020\002\022\027\n\023PRESENCE_LE" +
-      "VEL_FULL\020\0032\207\010\n\021ChatAuthorization\022}\n\020Auth" +
-      "orizeSidebar\0223.messenger.authorization.v" +
-      "1.AuthorizeSidebarRequest\0324.messenger.au" +
-      "thorization.v1.AuthorizeSidebarResponse\022" +
-      "z\n\017ValidateSession\0222.messenger.authoriza" +
-      "tion.v1.ValidateSessionRequest\0323.messeng" +
-      "er.authorization.v1.ValidateSessionRespo" +
-      "nse\022}\n\020ValidateSessions\0223.messenger.auth" +
-      "orization.v1.ValidateSessionsRequest\0324.m" +
-      "essenger.authorization.v1.ValidateSessio" +
-      "nsResponse\022w\n\016AuthorizeGroup\0221.messenger" +
-      ".authorization.v1.AuthorizeGroupRequest\032" +
-      "2.messenger.authorization.v1.AuthorizeGr" +
-      "oupResponse\022z\n\017AuthorizeGroups\0222.messeng" +
-      "er.authorization.v1.AuthorizeGroupsReque" +
-      "st\0323.messenger.authorization.v1.Authoriz" +
-      "eGroupsResponse\022\203\001\n\022PresenceVisibility\0225" +
-      ".messenger.authorization.v1.PresenceVisi" +
-      "bilityRequest\0326.messenger.authorization." +
-      "v1.PresenceVisibilityResponse\022\203\001\n\022Online" +
-      "CountMembers\0225.messenger.authorization.v" +
-      "1.OnlineCountMembersRequest\0326.messenger." +
-      "authorization.v1.OnlineCountMembersRespo" +
-      "nse\022w\n\016RecordLastSeen\0221.messenger.author" +
-      "ization.v1.RecordLastSeenRequest\0322.messe" +
-      "nger.authorization.v1.RecordLastSeenResp" +
-      "onseBc\n+com.andrewtinyakov.messenger.gen" +
-      "erated.grpcP\001Z2messenger/ws/internal/gen" +
-      "erated/grpc;authorizationb\006proto3"
+      "Chat\"@\n\030AuthorizeChannelsRequest\022\022\n\nsess" +
+      "ion_id\030\001 \001(\t\022\020\n\010channels\030\002 \003(\t\"8\n\031Author" +
+      "izeChannelsResponse\022\033\n\023authorized_channe" +
+      "ls\030\001 \003(\t*|\n\rPresenceLevel\022\036\n\032PRESENCE_LE" +
+      "VEL_UNSPECIFIED\020\000\022\027\n\023PRESENCE_LEVEL_NONE" +
+      "\020\001\022\031\n\025PRESENCE_LEVEL_COARSE\020\002\022\027\n\023PRESENC" +
+      "E_LEVEL_FULL\020\0032\212\t\n\021ChatAuthorization\022}\n\020" +
+      "AuthorizeSidebar\0223.messenger.authorizati" +
+      "on.v1.AuthorizeSidebarRequest\0324.messenge" +
+      "r.authorization.v1.AuthorizeSidebarRespo" +
+      "nse\022\200\001\n\021AuthorizeChannels\0224.messenger.au" +
+      "thorization.v1.AuthorizeChannelsRequest\032" +
+      "5.messenger.authorization.v1.AuthorizeCh" +
+      "annelsResponse\022z\n\017ValidateSession\0222.mess" +
+      "enger.authorization.v1.ValidateSessionRe" +
+      "quest\0323.messenger.authorization.v1.Valid" +
+      "ateSessionResponse\022}\n\020ValidateSessions\0223" +
+      ".messenger.authorization.v1.ValidateSess" +
+      "ionsRequest\0324.messenger.authorization.v1" +
+      ".ValidateSessionsResponse\022w\n\016AuthorizeGr" +
+      "oup\0221.messenger.authorization.v1.Authori" +
+      "zeGroupRequest\0322.messenger.authorization" +
+      ".v1.AuthorizeGroupResponse\022z\n\017AuthorizeG" +
+      "roups\0222.messenger.authorization.v1.Autho" +
+      "rizeGroupsRequest\0323.messenger.authorizat" +
+      "ion.v1.AuthorizeGroupsResponse\022\203\001\n\022Prese" +
+      "nceVisibility\0225.messenger.authorization." +
+      "v1.PresenceVisibilityRequest\0326.messenger" +
+      ".authorization.v1.PresenceVisibilityResp" +
+      "onse\022\203\001\n\022OnlineCountMembers\0225.messenger." +
+      "authorization.v1.OnlineCountMembersReque" +
+      "st\0326.messenger.authorization.v1.OnlineCo" +
+      "untMembersResponse\022w\n\016RecordLastSeen\0221.m" +
+      "essenger.authorization.v1.RecordLastSeen" +
+      "Request\0322.messenger.authorization.v1.Rec" +
+      "ordLastSeenResponseBc\n+com.andrewtinyako" +
+      "v.messenger.generated.grpcP\001Z2messenger/" +
+      "ws/internal/generated/grpc;authorization" +
+      "b\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -316,6 +333,18 @@ public final class ChatAuthorizationOuterClass {
       com.google.protobuf.GeneratedMessage.FieldAccessorTable(
         internal_static_messenger_authorization_v1_AuthorizeSidebarResponse_descriptor,
         new java.lang.String[] { "Chats", });
+    internal_static_messenger_authorization_v1_AuthorizeChannelsRequest_descriptor =
+      getDescriptor().getMessageTypes().get(19);
+    internal_static_messenger_authorization_v1_AuthorizeChannelsRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessage.FieldAccessorTable(
+        internal_static_messenger_authorization_v1_AuthorizeChannelsRequest_descriptor,
+        new java.lang.String[] { "SessionId", "Channels", });
+    internal_static_messenger_authorization_v1_AuthorizeChannelsResponse_descriptor =
+      getDescriptor().getMessageTypes().get(20);
+    internal_static_messenger_authorization_v1_AuthorizeChannelsResponse_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessage.FieldAccessorTable(
+        internal_static_messenger_authorization_v1_AuthorizeChannelsResponse_descriptor,
+        new java.lang.String[] { "AuthorizedChannels", });
     descriptor.resolveAllFeaturesImmutable();
   }
 

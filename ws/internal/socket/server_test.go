@@ -15,6 +15,7 @@ import (
 
 	"messenger/ws/internal/config"
 	"messenger/ws/internal/grpcauth"
+	"messenger/ws/internal/latest"
 	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/presence"
 	"messenger/ws/internal/protocol"
@@ -54,6 +55,13 @@ func (serverTestDependencies) RunActivity(ctx context.Context, _ string, _ func(
 	<-ctx.Done()
 	return ctx.Err()
 }
+func (serverTestDependencies) RunLatest(ctx context.Context, _ string, _ func(), _ func(latest.Update)) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (serverTestDependencies) AuthorizeChannels(context.Context, string, []string) (map[string]bool, error) {
+	return nil, grpcauth.ErrUnauthorized
+}
 func (serverTestDependencies) AuthorizeGroup(context.Context, string, string) (string, error) {
 	return "", grpcauth.ErrUnauthorized
 }
@@ -69,7 +77,7 @@ func (serverTestDependencies) ValidateSessions(context.Context, []string) (map[s
 
 func testDependencies(rooms RoomCoordinator) Dependencies {
 	adapter := serverTestDependencies{}
-	return Dependencies{GroupAuthorizer: adapter, SessionAuthorizer: adapter, Publisher: adapter, SendLimiter: adapter, HandshakeLimiter: adapter, Admission: adapter, Presence: adapter, Watchers: adapter, WatchLimiter: adapter, SidebarActivity: adapter, SubscriptionLimiter: adapter, Rooms: rooms}
+	return Dependencies{GroupAuthorizer: adapter, SessionAuthorizer: adapter, Publisher: adapter, SendLimiter: adapter, HandshakeLimiter: adapter, Admission: adapter, Presence: adapter, Watchers: adapter, WatchLimiter: adapter, SidebarActivity: adapter, ChannelAuthorizer: adapter, LatestSource: adapter, SubscriptionLimiter: adapter, Rooms: rooms}
 }
 
 func newTestServer(t *testing.T, cfg config.Config, dependencies Dependencies) *Server {

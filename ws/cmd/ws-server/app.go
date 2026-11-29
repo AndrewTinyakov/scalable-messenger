@@ -90,6 +90,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		GroupAuthorizer: groupAuth, SessionAuthorizer: groupAuth, Publisher: publisher,
 		SendLimiter: redis, HandshakeLimiter: redis, SubscriptionLimiter: redis, Rooms: rooms,
 		Admission: gateways, Presence: tracker, Watchers: watchers, WatchLimiter: redis, SidebarActivity: redis,
+		ChannelAuthorizer: groupAuth, LatestSource: redis,
 	}, registry, metrics)
 	if err != nil {
 		rooms.Close()

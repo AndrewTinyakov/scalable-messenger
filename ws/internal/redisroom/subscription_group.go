@@ -37,8 +37,18 @@ type subscriptionGroup struct {
 	state                   subscriptionGroupState
 }
 
-func (group *subscriptionGroup) add(ctx context.Context, room string) (*Listener, error) {
-	channel := Channel(room)
+type feed struct {
+	room    string
+	channel string
+	decode  func(string) (Live, error)
+}
+
+func liveFeed(room string) feed {
+	return feed{room: room, channel: Channel(room), decode: func(payload string) (Live, error) { return decodeLive(room, payload) }}
+}
+
+func (group *subscriptionGroup) add(ctx context.Context, feed feed) (*Listener, error) {
+	room, channel := feed.room, feed.channel
 	for {
 		group.mu.Lock()
 		if group.state == subscriptionClosed {
@@ -62,7 +72,7 @@ func (group *subscriptionGroup) add(ctx context.Context, room string) (*Listener
 		}
 		break
 	}
-	listener := newListener(group, room)
+	listener := newListener(group, feed)
 	group.listeners[channel] = listener
 	err := group.pubsub.SSubscribe(ctx, channel)
 	if err != nil {
@@ -146,7 +156,7 @@ func (group *subscriptionGroup) deliver(message *redis.Message) {
 		group.remove(listener, errors.New("Redis room event too large"))
 		return
 	}
-	live, err := decodeLive(listener.room, message.Payload)
+	live, err := listener.decode(message.Payload)
 	if err != nil {
 		if group.hub.owner.metrics != nil {
 			group.hub.owner.metrics.BrokerEvents.WithLabelValues("decode_failed").Inc()
@@ -169,7 +179,7 @@ func (group *subscriptionGroup) deliver(message *redis.Message) {
 }
 
 func (group *subscriptionGroup) remove(listener *Listener, reason error) {
-	channel := Channel(listener.room)
+	channel := listener.channel
 	group.mu.Lock()
 	if group.listeners[channel] != listener {
 		group.mu.Unlock()

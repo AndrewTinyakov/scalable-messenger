@@ -7,6 +7,7 @@ export const FrameType = {
   SUBSCRIBE: "subscribe",
   SUBSCRIBE_MANY: "subscribe_many",
   UNSUBSCRIBE: "unsubscribe",
+  WATCH: "watch",
   WATCH_ONLINE_COUNT: "watch_online_count",
   WATCH_PRESENCE: "watch_presence",
   WATCH_SIDEBAR: "watch_sidebar",
@@ -20,6 +21,7 @@ export const EventType = {
   CHAT_PREFERENCES_CHANGED: "chat_preferences_changed",
   ERROR: "error",
   HISTORY_CHANGED: "history_changed",
+  LATEST: "latest",
   MEMBER_REMOVED: "member_removed",
   MEMBERSHIP_CHANGED: "membership_changed",
   MESSAGE_CHANGED: "message_changed",
@@ -36,6 +38,7 @@ export const EventType = {
   SIDEBAR_ACTIVITY: "sidebar_activity",
   SUBSCRIBED: "subscribed",
   SUBSCRIPTION_EXPIRED: "subscription_expired",
+  UNSUBSCRIBED: "unsubscribed",
 } as const
 
 export type EventType = (typeof EventType)[keyof typeof EventType]

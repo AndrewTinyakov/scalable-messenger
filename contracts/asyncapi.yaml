@@ -19,6 +19,14 @@ channels:
     messages:
       SidebarActivityEventV1:
         $ref: ./messages.yaml#/messages/SidebarActivityEventV1
+  latestUpdates:
+    address: 'messenger:{group:<chatId>}:latest'
+    description: Compact companion of a group room, published by the room script in the same call and slot as the live event.
+      Each publication carries the live event's epoch, Stream ID and previous Stream ID. Gateways conflate data per channel and
+      apply revoke and close controls in channel order before later data.
+    messages:
+      LatestEnvelopeV1:
+        $ref: ./messages.yaml#/messages/LatestEnvelopeV1
   socketFrames:
     $ref: ./channels/websocket.yaml#/socketFrames
 operations:
@@ -57,3 +65,8 @@ operations:
     channel:
       $ref: '#/channels/sidebarActivity'
     summary: Invalidate watched group summaries without per-member publications or message bodies.
+  publishLatest:
+    action: send
+    channel:
+      $ref: '#/channels/latestUpdates'
+    summary: Publish a group's compact latest value or membership control in room order.

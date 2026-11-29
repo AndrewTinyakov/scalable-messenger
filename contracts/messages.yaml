@@ -226,3 +226,19 @@ messages:
     name: SidebarActivityEventV1
     payload:
       $ref: ./schemas/message/event/sidebar-activity-v1.yaml
+  SocketWatchV1:
+    name: SocketWatchV1
+    payload:
+      $ref: ./schemas/socket/frame/watch-v1.yaml
+  SocketLatestV1:
+    name: SocketLatestV1
+    payload:
+      $ref: ./schemas/socket/frame/latest-v1.yaml
+  SocketUnsubscribedV1:
+    name: SocketUnsubscribedV1
+    payload:
+      $ref: ./schemas/socket/frame/unsubscribed-v1.yaml
+  LatestEnvelopeV1:
+    name: LatestEnvelopeV1
+    payload:
+      $ref: ./schemas/message/event/latest-envelope-v1.yaml

@@ -25,6 +25,7 @@ const (
 	FrameDismissed       = messaging.FrameDismissed
 	FrameReceivedMessage = messaging.FrameReceivedMessage
 	FrameWatchSidebar    = messaging.FrameWatchSidebar
+	FrameWatch           = messaging.FrameWatch
 	FrameWatchPresence   = messaging.FrameWatchPresence
 	FrameWatchOnline     = messaging.FrameWatchOnlineCount
 	FrameActivity        = messaging.FrameActivity
@@ -53,6 +54,8 @@ const (
 	EventSubscribed          = messaging.EventSubscribed
 	EventRecoveryFailed      = messaging.EventRecoveryFailed
 	EventSubscriptionExpired = messaging.EventSubscriptionExpired
+	EventLatest              = messaging.EventLatest
+	EventUnsubscribed        = messaging.EventUnsubscribed
 	EventError               = messaging.EventError
 )
 
@@ -85,6 +88,9 @@ type Frame struct {
 	Reset               bool           `json:"reset,omitempty"`
 	Active              bool           `json:"active,omitempty"`
 	Visible             bool           `json:"visible,omitempty"`
+	Mode                WatchMode      `json:"mode,omitempty"`
+	Window              int            `json:"window,omitempty"`
+	Channels            []string       `json:"channels,omitempty"`
 }
 
 type Subscription struct {
@@ -134,6 +140,8 @@ func DecodeFrame(data []byte) (Frame, error) {
 		err = validateSendFrame(f)
 	case FrameWatchSidebar:
 		err = validateWatchSidebarFrame(f)
+	case FrameWatch:
+		err = validateWatchFrame(f)
 	case FrameWatchPresence, FrameWatchOnline, FrameActivity:
 	case FrameSubscribe:
 		err = validateSubscribeFrame(f)

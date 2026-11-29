@@ -1263,6 +1263,64 @@ describe('messenger request coordination', () => {
     expect(shownPreview()).toBe('fresh directory')
   })
 
+  it('installs a deep-link lookup when a newer directory page did not include its row', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    lastSummary = preview('9', 'lookup preview')
+    holdSummaryRequests = true
+    await act(async () => {
+      window.history.pushState(null, '', `/groups/${chatId}`)
+      window.dispatchEvent(new dom.window.PopStateEvent('popstate'))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    const lookup = summaryRequests.shift()!
+    holdChatRequests = true
+    await act(async () => {
+      void messenger.refreshChats(false)
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    await act(async () => {
+      for (const release of chatRequests.splice(0))
+        release(Response.json({ chats: [], nextCursor: null }))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    await act(async () => {
+      lookup()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(shownPreview()).toBe('lookup preview')
+  })
+
+  it('keeps a members dialog update when an older directory response arrives', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => sockets[0].open())
+    holdChatRequests = true
+    await act(async () => {
+      void messenger.refreshChats(false)
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    const row = messenger.chats.find((chat) => chat.id === chatId)!
+    await act(async () =>
+      messenger.updateChat({ ...row, memberCount: 3, members: [session.user, recipient] }),
+    )
+    await act(async () => {
+      for (const release of chatRequests.splice(0))
+        release(
+          Response.json({
+            chats: [{ ...group, memberCount: 2, lastSequence: row.lastSequence }],
+            nextCursor: null,
+          }),
+        )
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)).toMatchObject({ memberCount: 3 })
+  })
+
   it('refreshes the directory when the gateway removes a latest subscription', async () => {
     vi.useFakeTimers()
     await renderMessenger()

@@ -128,7 +128,7 @@ it('a sparse certified catch-up drains messages buffered behind the gap', () => 
   expect(state.hasHistoryGap('chat')).toBe(false)
 })
 
-it('a superseded opening replay advances recovery without replacing a detached window', () => {
+it('a superseded opening page leaves a detached window and its buffered messages for recovery', () => {
   const state = openingState()
   state.receive('chat', [row('1')], true, false)
   state.receive('chat', [row('4')], true, false)
@@ -141,7 +141,9 @@ it('a superseded opening replay advances recovery without replacing a detached w
   state.latestPage('chat', page, false, true, 'group:chat', true, snapshot('3', page))
   expect(state.window('chat').map((message) => message.sequence)).toEqual(['1'])
   expect(state.isDetached('chat')).toBe(true)
-  expect(state.baseline('chat')).toBe('4')
+  expect(BigInt(state.baseline('chat'))).toBeLessThan(4n)
+  expect(state.retains('chat', 'm-4')).toBe(true)
+  expect(state.hasHistoryGap('chat')).toBe(true)
 })
 
 it('a background latest refresh keeps buffered messages beyond its coverage', () => {

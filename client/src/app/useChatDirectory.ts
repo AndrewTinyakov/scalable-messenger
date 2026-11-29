@@ -88,6 +88,20 @@ export function useChatDirectory({
     [],
   )
   const refetchFencedRef = useRef<(chatId: string) => void>(() => {})
+  const membershipGenerationsRef = useRef(new Map<string, number>())
+  const withCurrentMembership = useCallback(
+    (chat: Chat, requestGeneration: number, current?: Chat): Chat =>
+      current && (membershipGenerationsRef.current.get(chat.id) ?? 0) > requestGeneration
+        ? {
+            ...chat,
+            name: current.name,
+            ownerId: current.ownerId,
+            members: current.members,
+            memberCount: current.memberCount,
+          }
+        : chat,
+    [],
+  )
   const withoutFencedPreview = useCallback(
     (chat: Chat, requestGeneration: number): Chat =>
       chat.lastMessage &&
@@ -154,6 +168,7 @@ export function useChatDirectory({
         if (!activeRef.current || refreshGeneration !== refreshGenerationRef.current)
           return chatsRef.current
         const currentById = new Map(chatsRef.current.map((chat) => [chat.id, chat]))
+        const installedFromPage = new Set<string>()
         const fresh = list
           .map((chat) => {
             const current = currentById.get(chat.id)
@@ -164,7 +179,8 @@ export function useChatDirectory({
               return current
             const kept = withoutFencedPreview(chat, requestGeneration)
             if (kept !== chat) refetchFencedRef.current(chat.id)
-            return kept
+            installedFromPage.add(chat.id)
+            return withCurrentMembership(kept, requestGeneration, current)
           })
           .map(applyOptimisticRead)
           .filter(
@@ -186,6 +202,11 @@ export function useChatDirectory({
             ]
         merged.sort(compareChats)
         appliedDirectoryGenerationRef.current = requestGeneration
+        for (const id of installedFromPage)
+          appliedSummaryGenerationsRef.current.set(
+            id,
+            Math.max(appliedSummaryGenerationsRef.current.get(id) ?? 0, requestGeneration),
+          )
         chatsRef.current = merged
         refreshSuccessRef.current += 1
         setChats(merged)
@@ -264,7 +285,11 @@ export function useChatDirectory({
         )
           continue
         const existing = byId.get(chat.id)
-        const merged = { ...chat, members: existing?.members ?? chat.members }
+        const merged = withCurrentMembership(
+          { ...chat, members: existing?.members ?? chat.members },
+          requestGeneration,
+          existing,
+        )
         const kept = withoutFencedPreview(merged, requestGeneration)
         if (kept !== merged) refetchFencedRef.current(chat.id)
         const updated = applyOptimisticRead(kept)
@@ -323,10 +348,8 @@ export function useChatDirectory({
       const generation = requestGeneration ?? ++requestGenerationRef.current
       const existing = chatsRef.current.find((item) => item.id === chat.id)
       const applied = appliedSummaryGenerationsRef.current.get(chat.id) ?? 0
-      const superseded =
-        existing !== undefined &&
-        (applied > generation || appliedDirectoryGenerationRef.current > generation)
-      const remembered =
+      const superseded = existing !== undefined && applied > generation
+      const remembered = withCurrentMembership(
         existing && superseded
           ? {
               ...chat,
@@ -337,7 +360,10 @@ export function useChatDirectory({
               unreadEstimated: existing.unreadEstimated,
               activityAt: existing.activityAt,
             }
-          : withoutFencedPreview(chat, generation)
+          : withoutFencedPreview(chat, generation),
+        generation,
+        existing,
+      )
       if (!superseded)
         appliedSummaryGenerationsRef.current.set(chat.id, Math.max(applied, generation))
       const next = [
@@ -356,6 +382,7 @@ export function useChatDirectory({
         rememberChat(chat)
         return
       }
+      membershipGenerationsRef.current.set(chat.id, ++requestGenerationRef.current)
       const next = chatsRef.current.map((item) =>
         item.id === chat.id
           ? {

@@ -536,13 +536,14 @@ export class RecoveryState {
     const fetchedLatest = incoming.at(-1)?.sequence
     const currentLatest = current.at(-1)?.sequence
     const pageThrough = snapshot?.snapshotSequence ?? fetchedLatest
-    const opening = pageThrough !== undefined && (moveViewport || initialize)
+    const opening =
+      pageThrough !== undefined &&
+      (moveViewport || (initialize && !this.detachedWindows.has(chatId)))
     const { continuing, retained: stillBuffered } = opening
       ? this.continuingBuffer(chatId, pageThrough)
       : { continuing: [], retained: this.historyBuffered[chatId] ?? [] }
     if (stillBuffered.length) this.historyBuffered[chatId] = stillBuffered
     else delete this.historyBuffered[chatId]
-    const ownsViewport = moveViewport || (initialize && !this.detachedWindows.has(chatId))
     const newerLive = opening
       ? mergeMessages(
           current.filter((message) => BigInt(message.sequence) > BigInt(pageThrough)),
@@ -550,7 +551,7 @@ export class RecoveryState {
         )
       : []
     const fullReplay = newerLive.length ? mergeMessages(visible, newerLive) : null
-    const replayed = fullReplay && ownsViewport ? fullReplay.slice(-MAX_VISIBLE_MESSAGES) : null
+    const replayed = fullReplay ? fullReplay.slice(-MAX_VISIBLE_MESSAGES) : null
     const trimmed = Boolean(fullReplay && replayed && fullReplay.length > replayed.length)
     if (replayed && selected)
       this.pinned[chatId] = mergeMessages(this.pinned[chatId] ?? [], newerLive).slice(-50)

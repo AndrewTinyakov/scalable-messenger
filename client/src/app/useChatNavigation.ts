@@ -26,6 +26,7 @@ interface Options {
   leaveHistory(chatId: string): void
   catchUp(chatId: string, fromStart?: boolean): Promise<void>
   setError(message: string | null): void
+  directChatAbsent(recipientId: string): void
 }
 export function useChatNavigation({
   session,
@@ -39,6 +40,7 @@ export function useChatNavigation({
   beginRowRequest,
   refreshChats,
   setError,
+  directChatAbsent,
 }: Options) {
   const { path, navigate } = location
   const [navigationError, setNavigationError] = useState<string | null>(null)
@@ -136,6 +138,7 @@ export function useChatNavigation({
             rememberChat(result.chat, requestGeneration)
             selectChat(result.chat.id, true)
           } else {
+            directChatAbsent(result.recipient.id)
             const draft: Chat = {
               id: `draft:${result.recipient.id}`,
               kind: ChatKind.DIRECT,
@@ -158,7 +161,16 @@ export function useChatNavigation({
     return () => {
       active = false
     }
-  }, [path, sessionApi, session.user, rememberChat, beginRowRequest, listChats, selectChat])
+  }, [
+    path,
+    sessionApi,
+    session.user,
+    rememberChat,
+    beginRowRequest,
+    listChats,
+    selectChat,
+    directChatAbsent,
+  ])
 
   return {
     selectChat,

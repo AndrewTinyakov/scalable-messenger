@@ -17,6 +17,7 @@ export interface PendingSend {
   chatId: string
   recipientId?: string
   resolvedChatId?: string
+  dispatched?: boolean
   replyToMessageId?: string
   forwardFromChatId?: string
   forwardFromMessageId?: string

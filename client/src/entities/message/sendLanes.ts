@@ -3,10 +3,13 @@ import { isUnresolved } from './sendStorage'
 
 export const SEND_WINDOW = 4
 export const SEND_GAP_MS = 75
-const MAX_LANE_FAILURES = 6
+const MAX_SEND_FAILURES = 6
 
 export interface LaneState {
   lastDispatchAt: number
+}
+
+export interface SendBackoff {
   failures: number
   notBefore: number
 }
@@ -27,11 +30,10 @@ export function sendLanes(sends: PendingSend[]): Map<string, PendingSend[]> {
   return lanes
 }
 
-export function idleLane(): LaneState {
-  return { lastDispatchAt: 0, failures: 0, notBefore: 0 }
-}
-
-export function backOffLane(lane: LaneState, now: number): void {
-  lane.failures = Math.min(lane.failures + 1, MAX_LANE_FAILURES)
-  lane.notBefore = now + Math.min(500 * 2 ** lane.failures, 30000) + Math.random() * 250
+export function backOff(previous: SendBackoff | undefined, now: number): SendBackoff {
+  const failures = Math.min((previous?.failures ?? 0) + 1, MAX_SEND_FAILURES)
+  return {
+    failures,
+    notBefore: now + Math.min(500 * 2 ** failures, 30000) + Math.random() * 250,
+  }
 }

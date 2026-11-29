@@ -1,13 +1,13 @@
 import type { components } from '../../shared/api/generated/schema'
 import { advanceSend, type ForwardSource, type PendingSend, type SendState } from './model'
 import {
-  backOffLane,
-  idleLane,
+  backOff,
   laneOf,
   SEND_GAP_MS,
   SEND_WINDOW,
   sendLanes,
   type LaneState,
+  type SendBackoff,
 } from './sendLanes'
 import {
   isUnresolved,
@@ -71,7 +71,7 @@ export class SendRequests {
   private readonly cycles = new Map<string, ConfirmationCycle>()
   private readonly lanes = new Map<string, LaneState>()
   private readonly unverified = new Set<string>()
-  private readonly attempted = new Set<string>()
+  private readonly backoffs = new Map<string, SendBackoff>()
   private readonly directChats = new Map<string, string>()
   private pacer: Timer = { phase: 'idle' }
   private checker: Timer = { phase: 'idle' }
@@ -90,10 +90,7 @@ export class SendRequests {
     this.key = `${prefix}.pending`
     this.sends = readStoredSends(adapters.storage, this.key)
     for (const send of this.sends) {
-      if (isUnresolved(send)) {
-        this.unverified.add(send.requestId)
-        this.attempted.add(send.requestId)
-      }
+      if (isUnresolved(send)) this.unverified.add(send.requestId)
       if (send.recipientId && send.resolvedChatId)
         this.directChats.set(send.recipientId, send.resolvedChatId)
     }
@@ -132,6 +129,7 @@ export class SendRequests {
         : {}),
       createdAt: new Date(this.adapters.now()).toISOString(),
       status: 'sending',
+      dispatched: false,
     }
     this.commit([...this.sends, send])
     this.pump()
@@ -145,8 +143,7 @@ export class SendRequests {
     const flight = this.flights.get(requestId)
     if (flight?.phase === 'awaiting-answer')
       this.flights.set(requestId, { phase: 'awaiting-result', checkAt: flight.checkAt })
-    const lane = this.lanes.get(laneOf(send))
-    if (lane) lane.failures = 0
+    this.backoffs.delete(requestId)
     this.pump()
   }
 
@@ -190,6 +187,19 @@ export class SendRequests {
     this.pump()
   }
 
+  unbindDirect(recipientId: string): void {
+    if (!this.directChats.delete(recipientId)) return
+    this.commit(
+      this.sends.map((send) => {
+        if (send.recipientId !== recipientId || !isUnresolved(send) || !send.resolvedChatId)
+          return send
+        const { resolvedChatId: _, ...unbound } = send
+        return unbound
+      }),
+    )
+    this.pump()
+  }
+
   rejected(requestId: string, reason?: string): void {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return
@@ -220,7 +230,7 @@ export class SendRequests {
     if (!send || send.status !== 'sending' || !this.flights.has(requestId)) return
     this.flights.delete(requestId)
     if (!this.cycles.get(requestId)?.uncertain) this.cycles.delete(requestId)
-    backOffLane(this.lane(laneOf(send)), this.adapters.now())
+    this.backoffs.set(requestId, backOff(this.backoffs.get(requestId), this.adapters.now()))
     this.pump()
   }
 
@@ -265,7 +275,8 @@ export class SendRequests {
     this.flights.delete(requestId)
     this.cycles.delete(requestId)
     this.unverified.delete(requestId)
-    this.lanes.set(laneOf(current), idleLane())
+    this.backoffs.delete(requestId)
+    this.lane(laneOf(current)).lastDispatchAt = 0
     this.advance(requestId, 'sending', { reason: undefined })
     this.pump()
     return undefined
@@ -275,17 +286,17 @@ export class SendRequests {
     const removed = (send: PendingSend) =>
       send.chatId === chatId ||
       send.resolvedChatId === chatId ||
-      (recipientId !== undefined && send.recipientId === recipientId)
+      (recipientId !== undefined && send.recipientId === recipientId && !send.resolvedChatId)
     const gone = this.sends.filter(removed)
     this.commit(this.sends.filter((send) => !removed(send)))
     for (const send of gone) {
       this.flights.delete(send.requestId)
       this.cycles.delete(send.requestId)
       this.unverified.delete(send.requestId)
-      this.attempted.delete(send.requestId)
+      this.backoffs.delete(send.requestId)
     }
     for (const [recipient, directChatId] of this.directChats)
-      if (directChatId === chatId || recipient === recipientId) this.directChats.delete(recipient)
+      if (directChatId === chatId) this.directChats.delete(recipient)
     this.pump()
   }
 
@@ -316,11 +327,7 @@ export class SendRequests {
     const now = this.adapters.now()
     const lanes = sendLanes(this.sends)
     for (const [key, lane] of this.lanes)
-      if (
-        !lanes.has(key) &&
-        lane.notBefore <= now &&
-        now - lane.lastDispatchAt > CONFIRMATION_CHECK_MS
-      )
+      if (!lanes.has(key) && now - lane.lastDispatchAt > CONFIRMATION_CHECK_MS)
         this.lanes.delete(key)
     let answering = 0
     for (const flight of this.flights.values()) if (flight.phase === 'awaiting-answer') answering++
@@ -348,7 +355,8 @@ export class SendRequests {
         continue
       }
       const lane = this.lane(key)
-      if (lane.notBefore > now) wakeAt = Math.min(wakeAt, lane.notBefore)
+      const notBefore = this.backoffs.get(head.requestId)?.notBefore ?? 0
+      if (notBefore > now) wakeAt = Math.min(wakeAt, notBefore)
       else if (!next || lane.lastDispatchAt < next.lane.lastDispatchAt) next = { send: head, lane }
     }
     if (next && answering < SEND_WINDOW) {
@@ -362,10 +370,12 @@ export class SendRequests {
     this.armPacer(wakeAt)
   }
 
-  private dispatch(send: PendingSend, lane: LaneState, now: number): void {
+  private dispatch(pending: PendingSend, lane: LaneState, now: number): void {
     lane.lastDispatchAt = now
     this.nextSendAt = now + SEND_GAP_MS
-    this.attempted.add(send.requestId)
+    const send = pending.dispatched === false ? { ...pending, dispatched: true } : pending
+    if (send !== pending)
+      this.commit(this.sends.map((item) => (item.requestId === send.requestId ? send : item)))
     this.track(send.requestId, now)
     this.flights.set(send.requestId, {
       phase: 'awaiting-answer',
@@ -512,12 +522,7 @@ export class SendRequests {
     this.flights.delete(send.requestId)
     this.cycles.delete(send.requestId)
     this.unverified.delete(send.requestId)
-    this.attempted.delete(send.requestId)
-    const lane = this.lanes.get(laneOf(send))
-    if (lane) {
-      lane.failures = 0
-      lane.notBefore = 0
-    }
+    this.backoffs.delete(send.requestId)
     this.pump()
   }
 
@@ -535,14 +540,11 @@ export class SendRequests {
     const moving = (send: PendingSend) =>
       send.recipientId === recipientId && isUnresolved(send) && send.resolvedChatId !== chatId
     const target = this.lane(chatId)
-    for (const key of new Set(sends.filter(moving).map(laneOf))) {
-      const source = this.lanes.get(key)
-      if (!source) continue
-      target.notBefore = Math.max(target.notBefore, source.notBefore)
-      target.failures = Math.max(target.failures, source.failures)
-      target.lastDispatchAt = Math.max(target.lastDispatchAt, source.lastDispatchAt)
-      this.lanes.delete(key)
-    }
+    for (const key of new Set(sends.filter(moving).map(laneOf)))
+      target.lastDispatchAt = Math.max(
+        target.lastDispatchAt,
+        this.lanes.get(key)?.lastDispatchAt ?? 0,
+      )
     const next = sends.map((send) => (moving(send) ? { ...send, resolvedChatId: chatId } : send))
     const positions = next.flatMap((send, index) =>
       isUnresolved(send) && laneOf(send) === chatId ? [index] : [],
@@ -561,13 +563,13 @@ export class SendRequests {
   }
 
   private mayBePublished(send: PendingSend): boolean {
-    return send.status !== 'sending' || this.attempted.has(send.requestId)
+    return send.status !== 'sending' || send.dispatched !== false
   }
 
   private lane(key: string): LaneState {
     let lane = this.lanes.get(key)
     if (!lane) {
-      lane = idleLane()
+      lane = { lastDispatchAt: 0 }
       this.lanes.set(key, lane)
     }
     return lane

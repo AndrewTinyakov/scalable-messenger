@@ -392,6 +392,11 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     [recovery],
   )
 
+  const directChatAbsent = useCallback(
+    (recipientId: string) => requests.unbindDirect(recipientId),
+    [requests],
+  )
+
   const directPeer = useCallback(
     (chatId: string) => {
       const chat = listChats().find((item) => item.id === chatId)
@@ -603,6 +608,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     leaveHistory,
     catchUp,
     setError,
+    directChatAbsent,
   })
 
   useEffect(() => {

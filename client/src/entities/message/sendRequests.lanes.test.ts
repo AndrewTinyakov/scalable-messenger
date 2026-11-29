@@ -369,6 +369,91 @@ describe('per-conversation send lanes', () => {
     expect(bodies(fixture)).toEqual(['d1', 'd1'])
   })
 
+  it('keeps a queued chat head ahead of a never-sent draft tail merged after reload', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(draftChatId, 'd2')
+    fixture.requests.start(resolvedChatId, 'c1')
+    await vi.advanceTimersByTimeAsync(75)
+    fixture.requests.queued(id(3))
+    fixture.disconnect()
+    fixture.requests.disconnected()
+    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    fixture.connect()
+    fixture.statuses.mockImplementationOnce(async (requestIds) =>
+      requestIds.map((requestId) => ({
+        requestId,
+        result:
+          requestId === id(1)
+            ? { status: 'SAVED' as const, chatId: resolvedChatId, messageId, sequence: '1' }
+            : { status: 'UNKNOWN' as const },
+      })),
+    )
+    await reloaded.reconcile(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['d1', 'c1', 'c1'])
+  })
+
+  it('rebinds draft sends to a replacement chat after the lookup finds no active chat', async () => {
+    const fixture = laneFixture()
+    const replacementChatId = id(50001)
+    fixture.requests.start(draftChatId, 'd0')
+    saveSent(fixture, 'd0', resolvedChatId)
+    fixture.requests.unbindDirect(recipientId)
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(draftChatId, 'd2')
+    await vi.advanceTimersByTimeAsync(75)
+    saveSent(fixture, 'd1', replacementChatId)
+    fixture.requests.start(replacementChatId, 'c3')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['d0', 'd1', 'd2'])
+    expect(fixture.requests.list().find((send) => send.body === 'd2')?.resolvedChatId).toBe(
+      replacementChatId,
+    )
+  })
+
+  it('keeps drafts bound to a replacement chat when the old chat is removed late', async () => {
+    const fixture = laneFixture()
+    const oldChatId = id(50002)
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(draftChatId, 'd2')
+    fixture.requests.resolveDrafts(() => resolvedChatId)
+    fixture.requests.forget(oldChatId, recipientId)
+    fixture.requests.start(resolvedChatId, 'c3')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['d1'])
+    expect(fixture.requests.list().map((send) => send.body)).toEqual(['d1', 'd2', 'c3'])
+  })
+
+  it('keeps a merged draft backoff when another request in the chat settles', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.transient(id(1))
+    fixture.requests.start(resolvedChatId, 'c1')
+    await vi.advanceTimersByTimeAsync(75)
+    fixture.requests.resolveDrafts(() => resolvedChatId)
+    saveSent(fixture, 'c1', resolvedChatId)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['d1', 'c1'])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(bodies(fixture)).toEqual(['d1', 'c1', 'd1'])
+  })
+
+  it('keeps an old chat request backoff when its draft sends move to another chat', async () => {
+    const fixture = laneFixture()
+    const replacementChatId = id(50003)
+    fixture.requests.resolveDrafts(() => resolvedChatId)
+    fixture.requests.start(resolvedChatId, 'x1')
+    fixture.requests.transient(id(1))
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.resolveDrafts(() => resolvedChatId)
+    fixture.requests.resolveDrafts(() => replacementChatId)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(bodies(fixture)).toEqual(['x1', 'd1'])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(bodies(fixture)).toEqual(['x1', 'd1', 'x1'])
+  })
+
   it('removes a resolved draft lane with its chat and keeps other chats moving', async () => {
     const fixture = laneFixture()
     fixture.requests.start(draftChatId, 'd1')

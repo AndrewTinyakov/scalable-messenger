@@ -40,6 +40,7 @@ func (c *Connection) startPresence() {
 }
 
 func (c *Connection) stopPresence() {
+	c.server.activity.forget(c)
 	c.server.watchers.Remove(c)
 	c.mu.Lock()
 	if c.presence.active {
@@ -74,9 +75,8 @@ func (c *Connection) applyActivity() {
 		c.presence.active = active
 		c.server.tracker.SetActive(c.session.UserID, active)
 	}
-	visible := c.visible.Load()
 	c.mu.Unlock()
-	c.server.watchers.SetVisible(c, visible)
+	c.server.watchers.ApplyVisibility(c)
 }
 
 func (c *Connection) allowWatch(ctx context.Context) error {

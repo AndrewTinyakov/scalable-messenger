@@ -28,10 +28,10 @@ func (r *recordingPresence) SetActive(_ string, active bool) {
 	defer r.mu.Unlock()
 	r.active = append(r.active, active)
 }
-func (r *recordingPresence) SetVisible(_ presence.Watcher, visible bool) {
+func (r *recordingPresence) ApplyVisibility(w presence.Watcher) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.visible = append(r.visible, visible)
+	r.visible = append(r.visible, w.PresenceVisible())
 }
 func (r *recordingPresence) Remove(presence.Watcher) {
 	r.mu.Lock()
@@ -86,6 +86,12 @@ func TestActivityAppliesLatestReportOncePerTick(t *testing.T) {
 	}
 	c.reportActivity(false, false)
 	c.Close()
+	ticks.mu.Lock()
+	retained := len(ticks.pending)
+	ticks.mu.Unlock()
+	if retained != 0 {
+		t.Fatalf("closed socket kept %d pending activity entries", retained)
+	}
 	ticks.applyPending()
 	assertPresence("after close", []bool{true, false, true, false}, []bool{false, true})
 	recorder.mu.Lock()

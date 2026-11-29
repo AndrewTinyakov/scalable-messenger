@@ -109,18 +109,6 @@ func (pool *commandPool) close() {
 	pool.wake.Broadcast()
 }
 
-func (pool *commandPool) waiting() int {
-	pool.mu.Lock()
-	defer pool.mu.Unlock()
-	return pool.ready.Len()
-}
-
-func (pool *commandPool) usage() commandBudget {
-	pool.mu.Lock()
-	defer pool.mu.Unlock()
-	return pool.budget
-}
-
 func (pool *commandPool) run() {
 	for {
 		connection, ok := pool.next()

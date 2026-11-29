@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { api } from '../support/api-client.mjs';
 import { ulid } from '../support/fixtures.mjs';
 import { connect } from '../support/socket-client.mjs';
+import { wsUrl } from '../support/runtime.mjs';
 import { compose, pendingSendCommands, startWorkers } from '../support/compose.mjs';
 import { establishDirect } from '../support/chat-fixtures.mjs';
 
@@ -30,9 +31,17 @@ async function directConversation(prefix, t) {
   return { sender, recipient, recipientSocket, chat };
 }
 
-function closeWithoutReading(device) {
-  device.socket.close();
-  return new Promise((resolve) => device.socket.addEventListener('close', resolve, { once: true }));
+async function connectWithoutReceipts(cookie) {
+  const ticket = await api('/auth/ws-ticket', { cookie, method: 'POST' });
+  const socket = new WebSocket(wsUrl, ['messenger', `messenger-ticket.${ticket.token}`]);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', () => reject(new Error('WebSocket open failed')), { once: true });
+  });
+  return {
+    send: (frame) => socket.send(JSON.stringify({ version: 1, ...frame })),
+    close: () => new Promise((resolve) => { socket.addEventListener('close', resolve, { once: true }); socket.close(); }),
+  };
 }
 
 const sendStatus = (sender, requestId) => api(`/sends/${requestId}`, { cookie: sender.cookie });
@@ -64,10 +73,10 @@ test('a send RabbitMQ accepted is saved once after its socket missed queued and 
 
   const requestId = ulid();
   const body = 'Accepted by the broker, queued never seen';
-  const lost = await connect(sender.cookie);
+  const lost = await connectWithoutReceipts(sender.cookie);
   lost.send({ type: 'send', chatId: chat.id, requestId, body });
   await until('broker acceptance', pendingSendCommands, (depth) => depth === 1);
-  await closeWithoutReading(lost);
+  await lost.close();
 
   const replacement = await connect(sender.cookie);
   t.after(() => replacement.socket.close());
@@ -90,10 +99,10 @@ test('a committed send its socket never confirmed resolves by status and a same-
 
   const requestId = ulid();
   const body = 'Committed while the socket was gone';
-  const lost = await connect(sender.cookie);
+  const lost = await connectWithoutReceipts(sender.cookie);
   lost.send({ type: 'send', chatId: chat.id, requestId, body });
   const committed = await until('committed status', () => sendStatus(sender, requestId), (value) => value.status === 'SAVED');
-  await closeWithoutReading(lost);
+  await lost.close();
 
   const replacement = await connect(sender.cookie);
   t.after(() => replacement.socket.close());

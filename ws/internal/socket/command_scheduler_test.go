@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"messenger/ws/internal/config"
+	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/presence"
 	"messenger/ws/internal/protocol"
 	"messenger/ws/internal/ticket"
@@ -20,10 +25,13 @@ type gatedCommands struct {
 	order   []string
 	started chan string
 	gates   map[string]chan struct{}
+	abandon chan struct{}
 }
 
-func newGatedCommands() *gatedCommands {
-	return &gatedCommands{started: make(chan string, 256), gates: make(map[string]chan struct{})}
+func newGatedCommands(t *testing.T) *gatedCommands {
+	g := &gatedCommands{started: make(chan string, 256), gates: make(map[string]chan struct{}), abandon: make(chan struct{})}
+	t.Cleanup(func() { close(g.abandon) })
+	return g
 }
 
 func (g *gatedCommands) gate(name string) chan struct{} {
@@ -45,10 +53,15 @@ func (g *gatedCommands) hold(ctx context.Context, name string) error {
 	select {
 	case <-g.gate(name):
 		return nil
+	case <-g.abandon:
+		return context.Canceled
 	case <-ctx.Done():
-		<-g.gate(name)
-		return ctx.Err()
 	}
+	select {
+	case <-g.gate(name):
+	case <-g.abandon:
+	}
+	return ctx.Err()
 }
 
 func (g *gatedCommands) release(names ...string) {
@@ -99,7 +112,7 @@ type schedulerFixture struct {
 
 func newSchedulerFixture(t *testing.T, cfg config.Config) *schedulerFixture {
 	t.Helper()
-	commands := newGatedCommands()
+	commands := newGatedCommands(t)
 	dependencies := testDependencies(&raceRooms{})
 	dependencies.Publisher, dependencies.Watchers = commands, commands
 	cfg.MaxGroupAuths, cfg.QueueItems, cfg.QueueBytes = 8, 64, 65536
@@ -137,10 +150,11 @@ func mustEnqueue(t *testing.T, connection *Connection, frame protocol.Frame) {
 
 func commandUsage(server *Server) (items, bytes, ready int) {
 	for _, pool := range server.commands.pools {
-		usage := pool.usage()
-		items += usage.items
-		bytes += usage.bytes
-		ready += pool.waiting()
+		pool.mu.Lock()
+		items += pool.budget.items
+		bytes += pool.budget.bytes
+		ready += pool.ready.Len()
+		pool.mu.Unlock()
 	}
 	return items, bytes, ready
 }
@@ -283,7 +297,11 @@ func TestServerCloseJoinsBusyWorkers(t *testing.T) {
 		mustEnqueue(t, f.socket(t, fmt.Sprintf("watching-%d", i)), presenceFrame(fmt.Sprintf("watch-%d", i)))
 	}
 	for range 4 {
-		<-f.commands.started
+		select {
+		case <-f.commands.started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("busy commands did not start")
+		}
 	}
 	closed := make(chan struct{})
 	go func() { f.server.Close(); close(closed) }()
@@ -301,5 +319,23 @@ func TestServerCloseJoinsBusyWorkers(t *testing.T) {
 	}
 	if items, bytes, ready := commandUsage(f.server); items != 0 || bytes != 0 || ready != 0 {
 		t.Fatalf("after shutdown items=%d bytes=%d ready=%d", items, bytes, ready)
+	}
+}
+
+func TestServerRejectsCommandLimitsWithoutRoomForBothPools(t *testing.T) {
+	for name, cfg := range map[string]config.Config{
+		"one socket item":  {ConnectionCommandItems: 1},
+		"one gateway byte": {CommandQueueBytes: 1},
+		"negative workers": {SendWorkers: -1},
+		"negative inbound": {InboundByteRate: -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg.MaxGroupAuths, cfg.QueueItems, cfg.QueueBytes = 1, 1, 1
+			registry := prometheus.NewRegistry()
+			if server, err := NewServer(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), testDependencies(&raceRooms{}), registry, monitoring.New(registry)); err == nil {
+				server.Close()
+				t.Fatalf("accepted %+v", cfg)
+			}
+		})
 	}
 }

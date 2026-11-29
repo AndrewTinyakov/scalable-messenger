@@ -45,9 +45,9 @@ func (serverTestDependencies) Watch(context.Context, presence.Watcher, []string,
 func (serverTestDependencies) WatchOnlineCount(context.Context, presence.Watcher, string) error {
 	return nil
 }
-func (serverTestDependencies) SetVisible(presence.Watcher, bool) {}
-func (serverTestDependencies) Revalidate(presence.Watcher)       {}
-func (serverTestDependencies) Remove(presence.Watcher)           {}
+func (serverTestDependencies) ApplyVisibility(presence.Watcher) {}
+func (serverTestDependencies) Revalidate(presence.Watcher)      {}
+func (serverTestDependencies) Remove(presence.Watcher)          {}
 func (serverTestDependencies) AllowPresenceWatch(context.Context, string) (bool, error) {
 	return true, nil
 }

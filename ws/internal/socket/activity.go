@@ -10,25 +10,31 @@ const activityApplyInterval = 200 * time.Millisecond
 type activityApplier struct {
 	server  *Server
 	mu      sync.Mutex
-	pending []*Connection
+	pending map[*Connection]struct{}
 }
 
 func newActivityApplier(s *Server) *activityApplier {
-	return &activityApplier{server: s}
+	return &activityApplier{server: s, pending: make(map[*Connection]struct{})}
 }
 
 func (applier *activityApplier) mark(c *Connection) {
 	applier.mu.Lock()
 	defer applier.mu.Unlock()
-	applier.pending = append(applier.pending, c)
+	applier.pending[c] = struct{}{}
+}
+
+func (applier *activityApplier) forget(c *Connection) {
+	applier.mu.Lock()
+	defer applier.mu.Unlock()
+	delete(applier.pending, c)
 }
 
 func (applier *activityApplier) applyPending() {
 	applier.mu.Lock()
 	batch := applier.pending
-	applier.pending = nil
+	applier.pending = make(map[*Connection]struct{})
 	applier.mu.Unlock()
-	for _, connection := range batch {
+	for connection := range batch {
 		connection.applyActivity()
 	}
 }

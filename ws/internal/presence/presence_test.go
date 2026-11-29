@@ -316,12 +316,12 @@ func TestFirstWatchStartsWithReportedVisibility(t *testing.T) {
 	hub := startHub(t, store, auth, testConfig())
 	bob := newFakeWatcher()
 	bob.hidden.Store(true)
-	hub.SetVisible(bob, false)
 	if err := hub.Watch(context.Background(), bob, []string{alice}, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	bob.quiet(t)
-	hub.SetVisible(bob, true)
+	bob.hidden.Store(false)
+	hub.ApplyVisibility(bob)
 	if event := bob.next(t); len(event.Statuses) != 1 || event.Statuses[0].UserID != alice {
 		t.Fatalf("visible snapshot = %+v", event)
 	}
@@ -336,10 +336,12 @@ func TestHubPausesHiddenWatchersAndResyncsGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	bob.next(t)
-	hub.SetVisible(bob, false)
+	bob.hidden.Store(true)
+	hub.ApplyVisibility(bob)
 	store.publishPresenceTransition(alice, true, 1)
 	bob.quiet(t)
-	hub.SetVisible(bob, true)
+	bob.hidden.Store(false)
+	hub.ApplyVisibility(bob)
 	if event := bob.next(t); !event.Statuses[0].Online {
 		t.Fatalf("catch-up = %+v", event)
 	}
@@ -545,7 +547,8 @@ func TestHubBoundsRejectionsForHiddenSockets(t *testing.T) {
 	hub := startHub(t, store, auth, config)
 	bob := newFakeWatcher()
 	hub.Watch(context.Background(), bob, nil, nil, false)
-	hub.SetVisible(bob, false)
+	bob.hidden.Store(true)
+	hub.ApplyVisibility(bob)
 	for range 3 {
 		hub.Watch(context.Background(), bob, []string{user(0), user(1), user(2), user(3), user(4)}, nil, false)
 	}

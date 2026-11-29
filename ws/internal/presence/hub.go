@@ -164,13 +164,14 @@ func (h *Hub) finishAddsLocked(wt *watch, ids []string) {
 	}
 }
 
-func (h *Hub) SetVisible(w Watcher, visible bool) {
+func (h *Hub) ApplyVisibility(w Watcher) {
 	h.mu.Lock()
 	wt := h.watches[w]
 	if wt == nil {
 		h.mu.Unlock()
 		return
 	}
+	visible := w.PresenceVisible()
 	wt.hidden = !visible
 	h.mu.Unlock()
 	if visible {

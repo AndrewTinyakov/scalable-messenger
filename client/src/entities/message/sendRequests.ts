@@ -71,6 +71,7 @@ export class SendRequests {
   private readonly cycles = new Map<string, ConfirmationCycle>()
   private readonly lanes = new Map<string, LaneState>()
   private readonly unverified = new Set<string>()
+  private readonly attempted = new Set<string>()
   private readonly directChats = new Map<string, string>()
   private pacer: Timer = { phase: 'idle' }
   private checker: Timer = { phase: 'idle' }
@@ -89,7 +90,10 @@ export class SendRequests {
     this.key = `${prefix}.pending`
     this.sends = readStoredSends(adapters.storage, this.key)
     for (const send of this.sends) {
-      if (isUnresolved(send)) this.unverified.add(send.requestId)
+      if (isUnresolved(send)) {
+        this.unverified.add(send.requestId)
+        this.attempted.add(send.requestId)
+      }
       if (send.recipientId && send.resolvedChatId)
         this.directChats.set(send.recipientId, send.resolvedChatId)
     }
@@ -160,7 +164,11 @@ export class SendRequests {
         ? advanceSend(item, 'saved', { chatId, messageId, sequence })
         : item,
     )
-    this.commit(recipientId ? this.joinDirectLane(next, recipientId, chatId) : next)
+    this.commit(
+      recipientId && !this.directChats.has(recipientId)
+        ? this.joinDirectLane(next, recipientId, chatId)
+        : next,
+    )
     this.settle(send)
     return { chatId, ...(recipientId ? { draftChatId: send.chatId } : {}) }
   }
@@ -274,6 +282,7 @@ export class SendRequests {
       this.flights.delete(send.requestId)
       this.cycles.delete(send.requestId)
       this.unverified.delete(send.requestId)
+      this.attempted.delete(send.requestId)
     }
     for (const [recipient, directChatId] of this.directChats)
       if (directChatId === chatId || recipient === recipientId) this.directChats.delete(recipient)
@@ -356,6 +365,7 @@ export class SendRequests {
   private dispatch(send: PendingSend, lane: LaneState, now: number): void {
     lane.lastDispatchAt = now
     this.nextSendAt = now + SEND_GAP_MS
+    this.attempted.add(send.requestId)
     this.track(send.requestId, now)
     this.flights.set(send.requestId, {
       phase: 'awaiting-answer',
@@ -502,6 +512,7 @@ export class SendRequests {
     this.flights.delete(send.requestId)
     this.cycles.delete(send.requestId)
     this.unverified.delete(send.requestId)
+    this.attempted.delete(send.requestId)
     const lane = this.lanes.get(laneOf(send))
     if (lane) {
       lane.failures = 0
@@ -521,11 +532,18 @@ export class SendRequests {
 
   private joinDirectLane(sends: PendingSend[], recipientId: string, chatId: string): PendingSend[] {
     this.directChats.set(recipientId, chatId)
-    const next = sends.map((send) =>
+    const moving = (send: PendingSend) =>
       send.recipientId === recipientId && isUnresolved(send) && send.resolvedChatId !== chatId
-        ? { ...send, resolvedChatId: chatId }
-        : send,
-    )
+    const target = this.lane(chatId)
+    for (const key of new Set(sends.filter(moving).map(laneOf))) {
+      const source = this.lanes.get(key)
+      if (!source) continue
+      target.notBefore = Math.max(target.notBefore, source.notBefore)
+      target.failures = Math.max(target.failures, source.failures)
+      target.lastDispatchAt = Math.max(target.lastDispatchAt, source.lastDispatchAt)
+      this.lanes.delete(key)
+    }
+    const next = sends.map((send) => (moving(send) ? { ...send, resolvedChatId: chatId } : send))
     const positions = next.flatMap((send, index) =>
       isUnresolved(send) && laneOf(send) === chatId ? [index] : [],
     )
@@ -543,12 +561,7 @@ export class SendRequests {
   }
 
   private mayBePublished(send: PendingSend): boolean {
-    return (
-      send.status !== 'sending' ||
-      this.flights.has(send.requestId) ||
-      this.cycles.has(send.requestId) ||
-      this.unverified.has(send.requestId)
-    )
+    return send.status !== 'sending' || this.attempted.has(send.requestId)
   }
 
   private lane(key: string): LaneState {

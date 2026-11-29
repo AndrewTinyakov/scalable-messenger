@@ -12,6 +12,7 @@ interface Options {
   setSelectedId: Dispatch<SetStateAction<string | null>>
   setDraftChat: Dispatch<SetStateAction<Chat | undefined>>
   setError(message: string | null): void
+  directPeer(chatId: string): string | undefined
 }
 export function useMessengerSends({
   pending,
@@ -21,6 +22,7 @@ export function useMessengerSends({
   setSelectedId,
   setDraftChat,
   setError,
+  directPeer,
 }: Options) {
   const selectResolvedDraft = useCallback((saved: SavedSend) => {
     if (!saved.draftChatId) return false
@@ -73,12 +75,14 @@ export function useMessengerSends({
 
   const sendMessage = useCallback(
     (chatId: string, body: string, replyToMessageId?: string, forward?: ForwardSource) => {
+      const peer = chatId.startsWith('draft:') ? undefined : directPeer(chatId)
+      if (peer) requests.resolveDrafts((recipientId) => (recipientId === peer ? chatId : undefined))
       const result = requests.start(chatId, body, replyToMessageId, forward)
       if (result.error) setError(result.error)
       else if (result.ok) setError(null)
       return result.ok
     },
-    [requests],
+    [directPeer, requests],
   )
 
   const retryMessage = useCallback(

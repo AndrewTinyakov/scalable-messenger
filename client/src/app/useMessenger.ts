@@ -392,6 +392,16 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     [recovery],
   )
 
+  const directPeer = useCallback(
+    (chatId: string) => {
+      const chat = listChats().find((item) => item.id === chatId)
+      return chat?.kind === ChatKind.DIRECT
+        ? chat.members.find((member) => member.id !== session.user.id)?.id
+        : undefined
+    },
+    [listChats, session.user.id],
+  )
+
   const {
     selectResolvedDraft,
     reconcilePending,
@@ -405,6 +415,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     setSelectedId,
     setDraftChat,
     setError,
+    directPeer,
   })
 
   const sendMessage = useCallback(

@@ -784,6 +784,37 @@ describe('messenger request coordination', () => {
     expect(sends()[1]).not.toHaveProperty('chatId')
   })
 
+  it('keeps draft sends ahead of a direct chat opened from its recipient link', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState(null, '', `/users/${recipient.id}`)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.sendMessage(`draft:${recipient.id}`, 'Draft first')
+      messenger.sendMessage(`draft:${recipient.id}`, 'Draft second')
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    existingDirect = true
+    await act(async () => {
+      window.history.replaceState(null, '', `/groups/${chatId}`)
+      window.dispatchEvent(new dom.window.PopStateEvent('popstate'))
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    await act(async () => {
+      window.history.replaceState(null, '', `/users/${recipient.id}`)
+      window.dispatchEvent(new dom.window.PopStateEvent('popstate'))
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(messenger.selectedId).toBe(direct.id)
+    await act(async () => {
+      messenger.sendMessage(direct.id, 'Chat third')
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    const sends = () =>
+      sockets[0].sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === 'send')
+    expect(sends().map((send) => send.body)).toEqual(['Draft first'])
+  })
+
   it('watches loaded direct peers once, applies transitions and restores the watch after reconnect', async () => {
     vi.useFakeTimers()
     window.history.replaceState(null, '', `/groups/${chatId}`)

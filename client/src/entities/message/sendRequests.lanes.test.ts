@@ -317,6 +317,58 @@ describe('per-conversation send lanes', () => {
     expect(fixture.sent[1]).toMatchObject({ chatId: draftChatId, recipientId })
   })
 
+  it('keeps a reconnected chat head that was already queued ahead of merged draft sends', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(draftChatId, 'd2')
+    fixture.requests.start(resolvedChatId, 'c1')
+    await vi.advanceTimersByTimeAsync(75)
+    fixture.requests.queued(id(3))
+    fixture.disconnect()
+    fixture.requests.disconnected()
+    fixture.connect()
+    await fixture.requests.reconcile(true)
+    fixture.requests.resolveDrafts(() => resolvedChatId)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['d1', 'c1', 'd1'])
+    fixture.requests.saved(id(1), resolvedChatId, messageId)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['d1', 'c1', 'd1', 'c1'])
+  })
+
+  it('keeps the directory binding when a late save names an older direct chat', async () => {
+    const fixture = laneFixture()
+    const oldChatId = id(50000)
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(draftChatId, 'd2')
+    fixture.requests.resolveDrafts(() => resolvedChatId)
+    expect(fixture.requests.saved(id(1), oldChatId, messageId)).toEqual({
+      chatId: oldChatId,
+      draftChatId,
+    })
+    fixture.requests.start(resolvedChatId, 'c1')
+    fixture.requests.start(draftChatId, 'd3')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['d1', 'd2'])
+    expect(fixture.requests.list().map((send) => send.resolvedChatId)).toEqual([
+      resolvedChatId,
+      resolvedChatId,
+      undefined,
+      resolvedChatId,
+    ])
+  })
+
+  it('keeps a draft send backoff when the directory links the draft to its chat', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.transient(id(1))
+    fixture.requests.resolveDrafts(() => resolvedChatId)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(bodies(fixture)).toEqual(['d1'])
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(bodies(fixture)).toEqual(['d1', 'd1'])
+  })
+
   it('removes a resolved draft lane with its chat and keeps other chats moving', async () => {
     const fixture = laneFixture()
     fixture.requests.start(draftChatId, 'd1')

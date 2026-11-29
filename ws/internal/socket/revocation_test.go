@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	dto "github.com/prometheus/client_model/go"
 
 	"messenger/ws/internal/grpcauth"
 	"messenger/ws/internal/protocol"
@@ -97,6 +98,7 @@ func newRevocationFixture(t *testing.T) *revocationFixture {
 	t.Cleanup(httpServer.Close)
 	fixture.socket = dialSocketURL(t, httpServer.URL, testWSToken(secret, sessionID))
 	fixture.transport = <-listener.accepted
+	t.Cleanup(func() { _ = fixture.transport.Close() })
 	select {
 	case fixture.connection = <-joined:
 	case <-time.After(time.Second):
@@ -258,6 +260,13 @@ func TestRevocationCloseFrameWinsOverLaterRecovery(t *testing.T) {
 				var closeErr *websocket.CloseError
 				if !errors.As(err, &closeErr) || closeErr.Code != 4003 || closeErr.Text != "session_revoked" {
 					t.Fatalf("read after revocation = %v, want close 4003 session_revoked", err)
+				}
+				var recoveries dto.Metric
+				if err := fixture.server.metrics.RecoveryCloses.Write(&recoveries); err != nil {
+					t.Fatal(err)
+				}
+				if count := recoveries.GetCounter().GetValue(); count != 0 {
+					t.Fatalf("recovery closes after revocation = %g, want 0", count)
 				}
 				return
 			}

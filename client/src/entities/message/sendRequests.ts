@@ -72,7 +72,6 @@ export class SendRequests {
   private readonly lanes = new Map<string, LaneState>()
   private readonly unverified = new Set<string>()
   private readonly backoffs = new Map<string, SendBackoff>()
-  private readonly directChats = new Map<string, string>()
   private pacer: Timer = { phase: 'idle' }
   private checker: Timer = { phase: 'idle' }
   private nextSendAt = 0
@@ -89,11 +88,7 @@ export class SendRequests {
   ) {
     this.key = `${prefix}.pending`
     this.sends = readStoredSends(adapters.storage, this.key)
-    for (const send of this.sends) {
-      if (isUnresolved(send)) this.unverified.add(send.requestId)
-      if (send.recipientId && send.resolvedChatId)
-        this.directChats.set(send.recipientId, send.resolvedChatId)
-    }
+    for (const send of this.sends) if (isUnresolved(send)) this.unverified.add(send.requestId)
     writeStoredSends(adapters.storage, this.key, this.sends)
   }
 
@@ -106,17 +101,17 @@ export class SendRequests {
     body: string,
     replyToMessageId?: string,
     forward?: ForwardSource,
+    peerId?: string,
   ): { ok: boolean; error?: string } {
     const trimmed = forward ? body : body.trim()
     if (!trimmed.trim() || [...trimmed].length > 4000) return { ok: false }
     if (forward && (replyToMessageId || chatId.startsWith('draft:'))) return { ok: false }
     if (this.sends.filter(isUnresolved).length >= MAX_UNRESOLVED_SENDS) return { ok: false }
     const recipientId = chatId.startsWith('draft:') ? chatId.slice(6) : undefined
-    const resolvedChatId = recipientId ? this.directChats.get(recipientId) : undefined
     const send: PendingSend = {
       chatId,
       recipientId,
-      ...(resolvedChatId ? { resolvedChatId } : {}),
+      ...(!recipientId && peerId ? { peerId } : {}),
       requestId: this.adapters.createId(),
       body: trimmed,
       ...(replyToMessageId ? { replyToMessageId } : {}),
@@ -129,7 +124,6 @@ export class SendRequests {
         : {}),
       createdAt: new Date(this.adapters.now()).toISOString(),
       status: 'sending',
-      dispatched: false,
     }
     this.commit([...this.sends, send])
     this.pump()
@@ -155,49 +149,9 @@ export class SendRequests {
   ): SavedSend | undefined {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return undefined
-    const recipientId = send.recipientId
-    const next = this.sends.map((item) =>
-      item.requestId === requestId
-        ? advanceSend(item, 'saved', { chatId, messageId, sequence })
-        : item,
-    )
-    this.commit(
-      recipientId && !this.directChats.has(recipientId)
-        ? this.joinDirectLane(next, recipientId, chatId)
-        : next,
-    )
+    this.advance(requestId, 'saved', { chatId, messageId, sequence })
     this.settle(send)
-    return { chatId, ...(recipientId ? { draftChatId: send.chatId } : {}) }
-  }
-
-  resolveDrafts(directChatFor: (recipientId: string) => string | undefined): void {
-    let next = this.sends
-    const recipients = new Set(
-      this.sends.flatMap((send) =>
-        send.recipientId && isUnresolved(send) ? [send.recipientId] : [],
-      ),
-    )
-    for (const recipientId of recipients) {
-      const chatId = directChatFor(recipientId)
-      if (chatId && this.directChats.get(recipientId) !== chatId)
-        next = this.joinDirectLane(next, recipientId, chatId)
-    }
-    if (next === this.sends) return
-    this.commit(next)
-    this.pump()
-  }
-
-  unbindDirect(recipientId: string): void {
-    if (!this.directChats.delete(recipientId)) return
-    this.commit(
-      this.sends.map((send) => {
-        if (send.recipientId !== recipientId || !isUnresolved(send) || !send.resolvedChatId)
-          return send
-        const { resolvedChatId: _, ...unbound } = send
-        return unbound
-      }),
-    )
-    this.pump()
+    return { chatId, ...(send.recipientId ? { draftChatId: send.chatId } : {}) }
   }
 
   rejected(requestId: string, reason?: string): void {
@@ -284,9 +238,7 @@ export class SendRequests {
 
   forget(chatId: string, recipientId?: string): void {
     const removed = (send: PendingSend) =>
-      send.chatId === chatId ||
-      send.resolvedChatId === chatId ||
-      (recipientId !== undefined && send.recipientId === recipientId && !send.resolvedChatId)
+      send.chatId === chatId || (recipientId !== undefined && send.recipientId === recipientId)
     const gone = this.sends.filter(removed)
     this.commit(this.sends.filter((send) => !removed(send)))
     for (const send of gone) {
@@ -295,8 +247,6 @@ export class SendRequests {
       this.unverified.delete(send.requestId)
       this.backoffs.delete(send.requestId)
     }
-    for (const [recipient, directChatId] of this.directChats)
-      if (directChatId === chatId) this.directChats.delete(recipient)
     this.pump()
   }
 
@@ -370,12 +320,9 @@ export class SendRequests {
     this.armPacer(wakeAt)
   }
 
-  private dispatch(pending: PendingSend, lane: LaneState, now: number): void {
+  private dispatch(send: PendingSend, lane: LaneState, now: number): void {
     lane.lastDispatchAt = now
     this.nextSendAt = now + SEND_GAP_MS
-    const send = pending.dispatched === false ? { ...pending, dispatched: true } : pending
-    if (send !== pending)
-      this.commit(this.sends.map((item) => (item.requestId === send.requestId ? send : item)))
     this.track(send.requestId, now)
     this.flights.set(send.requestId, {
       phase: 'awaiting-answer',
@@ -533,37 +480,6 @@ export class SendRequests {
         deadline: now + CONFIRMATION_WINDOW_MS,
         uncertain: false,
       })
-  }
-
-  private joinDirectLane(sends: PendingSend[], recipientId: string, chatId: string): PendingSend[] {
-    this.directChats.set(recipientId, chatId)
-    const moving = (send: PendingSend) =>
-      send.recipientId === recipientId && isUnresolved(send) && send.resolvedChatId !== chatId
-    const target = this.lane(chatId)
-    for (const key of new Set(sends.filter(moving).map(laneOf)))
-      target.lastDispatchAt = Math.max(
-        target.lastDispatchAt,
-        this.lanes.get(key)?.lastDispatchAt ?? 0,
-      )
-    const next = sends.map((send) => (moving(send) ? { ...send, resolvedChatId: chatId } : send))
-    const positions = next.flatMap((send, index) =>
-      isUnresolved(send) && laneOf(send) === chatId ? [index] : [],
-    )
-    const members = positions.map((index) => next[index])
-    const ordered = [
-      ...members.filter((send) => this.mayBePublished(send)),
-      ...members
-        .filter((send) => !this.mayBePublished(send))
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    ]
-    positions.forEach((position, index) => {
-      next[position] = ordered[index]
-    })
-    return next
-  }
-
-  private mayBePublished(send: PendingSend): boolean {
-    return send.status !== 'sending' || send.dispatched !== false
   }
 
   private lane(key: string): LaneState {

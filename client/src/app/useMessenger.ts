@@ -169,22 +169,21 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     [recovery],
   )
 
-  const selectAfterRefresh = useCallback(
-    (chats: Chat[]) => {
-      const directChatFor = (recipientId: string) =>
-        chats.find(
-          (chat) =>
-            chat.kind === ChatKind.DIRECT &&
-            chat.members.some((member) => member.id === recipientId),
-        )?.id
-      requests.resolveDrafts(directChatFor)
-      setSelectedId((current) => {
-        if (current?.startsWith('draft:')) return directChatFor(current.slice(6)) || current
-        return current && chats.some((chat) => chat.id === current) ? current : null
-      })
-    },
-    [requests],
-  )
+  const selectAfterRefresh = useCallback((chats: Chat[]) => {
+    setSelectedId((current) => {
+      if (current?.startsWith('draft:')) {
+        const recipientId = current.slice(6)
+        return (
+          chats.find(
+            (chat) =>
+              chat.kind === ChatKind.DIRECT &&
+              chat.members.some((member) => member.id === recipientId),
+          )?.id || current
+        )
+      }
+      return current && chats.some((chat) => chat.id === current) ? current : null
+    })
+  }, [])
 
   const {
     chats,
@@ -228,9 +227,19 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   const removeConversation = useCallback(
     (chatId: string) => {
       const removed = listChats().find((chat) => chat.id === chatId)
-      const recipient =
+      const peer =
         removed?.kind === ChatKind.DIRECT
           ? removed.members.find((member) => member.id !== session.user.id)?.id
+          : undefined
+      const recipient =
+        peer &&
+        !listChats().some(
+          (chat) =>
+            chat.id !== chatId &&
+            chat.kind === ChatKind.DIRECT &&
+            chat.members.some((member) => member.id === peer),
+        )
+          ? peer
           : undefined
       removeChat(chatId)
       requests.forget(chatId, recipient)
@@ -392,19 +401,16 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     [recovery],
   )
 
-  const directChatAbsent = useCallback(
-    (recipientId: string) => requests.unbindDirect(recipientId),
-    [requests],
-  )
-
   const directPeer = useCallback(
     (chatId: string) => {
-      const chat = listChats().find((item) => item.id === chatId)
+      const chat =
+        listChats().find((item) => item.id === chatId) ??
+        (draftChat?.id === chatId ? draftChat : undefined)
       return chat?.kind === ChatKind.DIRECT
         ? chat.members.find((member) => member.id !== session.user.id)?.id
         : undefined
     },
-    [listChats, session.user.id],
+    [listChats, draftChat, session.user.id],
   )
 
   const {
@@ -608,7 +614,6 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     leaveHistory,
     catchUp,
     setError,
-    directChatAbsent,
   })
 
   useEffect(() => {

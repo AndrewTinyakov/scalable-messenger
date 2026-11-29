@@ -8,7 +8,7 @@
 - **Chat created** makes a committed chat visible through each member's user room.
 - **Room** is a live recipient set, separate from chat history. User rooms contain a user's devices; group rooms contain group members' devices.
 - **Send request** is a user's intent identified by a request ID retained across retries.
-- **Send lane** is one device's unresolved send requests for one conversation. The device dispatches a request only when nothing else in its lane is in flight and every earlier request is saved or rejected. Requests keep creation order, except that when a direct draft's chat becomes known, requests that may already be published go ahead of unsent ones. Removing the chat discards the lane. Lanes of different chats progress independently.
+- **Send lane** is one device's unresolved send requests for one conversation, in creation order. A direct draft and the direct chat it creates share a lane. The device dispatches a request only after every earlier request in its lane is saved or rejected. Removing the chat discards the lane. Lanes of different chats progress independently.
 - **Queued** means RabbitMQ confirmed responsibility for processing the request. It can still be rejected.
 - **Saved** means the message committed to SQL history.
 - **Rejected** is a recorded terminal result without a saved message.

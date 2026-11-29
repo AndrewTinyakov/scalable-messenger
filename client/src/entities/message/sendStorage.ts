@@ -34,8 +34,7 @@ function isStoredSend(value: unknown): value is PendingSend {
     return false
   if (value.reason !== undefined && typeof value.reason !== 'string') return false
   if (value.messageId !== undefined && !isId(value.messageId)) return false
-  if (value.dispatched !== undefined && typeof value.dispatched !== 'boolean') return false
-  if (value.resolvedChatId !== undefined && (!draft || !isId(value.resolvedChatId))) return false
+  if (value.peerId !== undefined && (draft || !isId(value.peerId))) return false
   return draft
     ? isId(value.recipientId) && value.chatId === `draft:${value.recipientId}`
     : value.recipientId === undefined

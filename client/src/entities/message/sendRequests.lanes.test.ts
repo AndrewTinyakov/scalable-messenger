@@ -243,223 +243,58 @@ describe('per-conversation send lanes', () => {
     expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1), id(3)])
   })
 
-  it('joins later draft sends to the resolved chat lane without changing their wire target', async () => {
+  it('orders a direct draft and its chat in one peer lane without changing wire targets', async () => {
     const fixture = laneFixture()
     fixture.requests.start(draftChatId, 'd1')
     fixture.requests.start(draftChatId, 'd2')
-    fixture.requests.start(resolvedChatId, 'x0')
-    await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['d1', 'x0'])
+    fixture.requests.start(resolvedChatId, 'c3', undefined, undefined, recipientId)
+    fixture.requests.start(otherChatId, 'g1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['d1', 'g1'])
     expect(saveSent(fixture, 'd1', resolvedChatId)).toEqual({
       chatId: resolvedChatId,
       draftChatId,
     })
-    fixture.requests.start(resolvedChatId, 'x1')
-    fixture.requests.start(draftChatId, 'd3')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['d1', 'x0'])
-    saveSent(fixture, 'x0', resolvedChatId)
     await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['d1', 'x0', 'd2'])
-    expect(fixture.sent[2]).toEqual(
-      expect.objectContaining({ chatId: draftChatId, recipientId, resolvedChatId }),
-    )
-    const stored = JSON.parse(fixture.values.get('relay.user.device.pending') || '[]')
+    expect(bodies(fixture)).toEqual(['d1', 'g1', 'd2'])
+    expect(fixture.sent[2]).toEqual(expect.objectContaining({ chatId: draftChatId, recipientId }))
+    expect(fixture.sent[2]).not.toHaveProperty('peerId')
     const reloaded = new SendRequests('relay.user.device', fixture.adapters)
-    expect(reloaded.list()).toEqual(stored)
+    expect(reloaded.list().find((send) => send.body === 'c3')).toMatchObject({
+      chatId: resolvedChatId,
+      peerId: recipientId,
+    })
     fixture.adapters.send = (send) => {
       fixture.sent.push(send)
       reloaded.saved(send.requestId, resolvedChatId, messageId)
     }
     await reloaded.reconcile(true)
     await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture).slice(3)).toEqual(['d2', 'x1', 'd3'])
-    for (const send of fixture.sent.filter((item) => item.body.startsWith('d')))
-      expect(send).toMatchObject({ chatId: draftChatId, recipientId })
+    const resent = bodies(fixture).slice(3)
+    expect([...resent].sort()).toEqual(['c3', 'd2', 'g1'])
+    expect(resent.indexOf('d2')).toBeLessThan(resent.indexOf('c3'))
   })
 
-  it('keeps an already published chat head ahead of draft sends merged into its lane', async () => {
+  it('holds a draft successor behind an already sent chat head for the same peer', async () => {
     const fixture = laneFixture()
-    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(resolvedChatId, 'c1', undefined, undefined, recipientId)
     fixture.requests.start(draftChatId, 'd2')
-    fixture.requests.start(resolvedChatId, 'c1')
     await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['d1', 'c1'])
-    saveSent(fixture, 'd1', resolvedChatId)
-    fixture.requests.retryable(id(3), 'Could not queue this message. Try again.')
+    fixture.requests.retryable(id(1), 'Could not queue this message. Try again.')
     await vi.advanceTimersByTimeAsync(5000)
-    expect(bodies(fixture)).toEqual(['d1', 'c1'])
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
-    expect(reloaded.list().map((send) => send.body)).toEqual(['c1', 'd2'])
-    await fixture.requests.retry(id(3))
-    await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['d1', 'c1', 'c1'])
+    expect(bodies(fixture)).toEqual(['c1'])
+    await fixture.requests.retry(id(1))
     saveSent(fixture, 'c1', resolvedChatId)
     await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['d1', 'c1', 'c1', 'd2'])
+    expect(bodies(fixture)).toEqual(['c1', 'c1', 'd2'])
   })
 
-  it('links a draft lane to a chat the directory discovers before the first save arrives', async () => {
+  it('removes a direct chat with its peer drafts and keeps other chats moving', async () => {
     const fixture = laneFixture()
     fixture.requests.start(draftChatId, 'd1')
     fixture.requests.start(draftChatId, 'd2')
-    fixture.requests.resolveDrafts((recipient) =>
-      recipient === recipientId ? resolvedChatId : undefined,
-    )
-    fixture.requests.start(resolvedChatId, 'c1')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['d1'])
-    saveSent(fixture, 'd1', resolvedChatId)
-    await vi.advanceTimersByTimeAsync(75)
-    saveSent(fixture, 'd2', resolvedChatId)
-    await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['d1', 'd2', 'c1'])
-    expect(fixture.sent[1]).toMatchObject({ chatId: draftChatId, recipientId })
-  })
-
-  it('keeps a reconnected chat head that was already queued ahead of merged draft sends', async () => {
-    const fixture = laneFixture()
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.start(draftChatId, 'd2')
-    fixture.requests.start(resolvedChatId, 'c1')
-    await vi.advanceTimersByTimeAsync(75)
-    fixture.requests.queued(id(3))
-    fixture.disconnect()
-    fixture.requests.disconnected()
-    fixture.connect()
-    await fixture.requests.reconcile(true)
-    fixture.requests.resolveDrafts(() => resolvedChatId)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['d1', 'c1', 'd1'])
-    fixture.requests.saved(id(1), resolvedChatId, messageId)
-    await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['d1', 'c1', 'd1', 'c1'])
-  })
-
-  it('keeps the directory binding when a late save names an older direct chat', async () => {
-    const fixture = laneFixture()
-    const oldChatId = id(50000)
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.start(draftChatId, 'd2')
-    fixture.requests.resolveDrafts(() => resolvedChatId)
-    expect(fixture.requests.saved(id(1), oldChatId, messageId)).toEqual({
-      chatId: oldChatId,
-      draftChatId,
-    })
-    fixture.requests.start(resolvedChatId, 'c1')
-    fixture.requests.start(draftChatId, 'd3')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['d1', 'd2'])
-    expect(fixture.requests.list().map((send) => send.resolvedChatId)).toEqual([
-      resolvedChatId,
-      resolvedChatId,
-      undefined,
-      resolvedChatId,
-    ])
-  })
-
-  it('keeps a draft send backoff when the directory links the draft to its chat', async () => {
-    const fixture = laneFixture()
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.transient(id(1))
-    fixture.requests.resolveDrafts(() => resolvedChatId)
-    await vi.advanceTimersByTimeAsync(500)
-    expect(bodies(fixture)).toEqual(['d1'])
-    await vi.advanceTimersByTimeAsync(1500)
-    expect(bodies(fixture)).toEqual(['d1', 'd1'])
-  })
-
-  it('keeps a queued chat head ahead of a never-sent draft tail merged after reload', async () => {
-    const fixture = laneFixture()
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.start(draftChatId, 'd2')
-    fixture.requests.start(resolvedChatId, 'c1')
-    await vi.advanceTimersByTimeAsync(75)
-    fixture.requests.queued(id(3))
-    fixture.disconnect()
-    fixture.requests.disconnected()
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
-    fixture.connect()
-    fixture.statuses.mockImplementationOnce(async (requestIds) =>
-      requestIds.map((requestId) => ({
-        requestId,
-        result:
-          requestId === id(1)
-            ? { status: 'SAVED' as const, chatId: resolvedChatId, messageId, sequence: '1' }
-            : { status: 'UNKNOWN' as const },
-      })),
-    )
-    await reloaded.reconcile(true)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['d1', 'c1', 'c1'])
-  })
-
-  it('rebinds draft sends to a replacement chat after the lookup finds no active chat', async () => {
-    const fixture = laneFixture()
-    const replacementChatId = id(50001)
-    fixture.requests.start(draftChatId, 'd0')
-    saveSent(fixture, 'd0', resolvedChatId)
-    fixture.requests.unbindDirect(recipientId)
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.start(draftChatId, 'd2')
-    await vi.advanceTimersByTimeAsync(75)
-    saveSent(fixture, 'd1', replacementChatId)
-    fixture.requests.start(replacementChatId, 'c3')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['d0', 'd1', 'd2'])
-    expect(fixture.requests.list().find((send) => send.body === 'd2')?.resolvedChatId).toBe(
-      replacementChatId,
-    )
-  })
-
-  it('keeps drafts bound to a replacement chat when the old chat is removed late', async () => {
-    const fixture = laneFixture()
-    const oldChatId = id(50002)
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.start(draftChatId, 'd2')
-    fixture.requests.resolveDrafts(() => resolvedChatId)
-    fixture.requests.forget(oldChatId, recipientId)
-    fixture.requests.start(resolvedChatId, 'c3')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['d1'])
-    expect(fixture.requests.list().map((send) => send.body)).toEqual(['d1', 'd2', 'c3'])
-  })
-
-  it('keeps a merged draft backoff when another request in the chat settles', async () => {
-    const fixture = laneFixture()
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.transient(id(1))
-    fixture.requests.start(resolvedChatId, 'c1')
-    await vi.advanceTimersByTimeAsync(75)
-    fixture.requests.resolveDrafts(() => resolvedChatId)
-    saveSent(fixture, 'c1', resolvedChatId)
-    await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['d1', 'c1'])
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(bodies(fixture)).toEqual(['d1', 'c1', 'd1'])
-  })
-
-  it('keeps an old chat request backoff when its draft sends move to another chat', async () => {
-    const fixture = laneFixture()
-    const replacementChatId = id(50003)
-    fixture.requests.resolveDrafts(() => resolvedChatId)
-    fixture.requests.start(resolvedChatId, 'x1')
-    fixture.requests.transient(id(1))
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.resolveDrafts(() => resolvedChatId)
-    fixture.requests.resolveDrafts(() => replacementChatId)
-    await vi.advanceTimersByTimeAsync(100)
-    expect(bodies(fixture)).toEqual(['x1', 'd1'])
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(bodies(fixture)).toEqual(['x1', 'd1', 'x1'])
-  })
-
-  it('removes a resolved draft lane with its chat and keeps other chats moving', async () => {
-    const fixture = laneFixture()
-    fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.start(draftChatId, 'd2')
-    saveSent(fixture, 'd1', resolvedChatId)
-    fixture.requests.forget(resolvedChatId)
+    fixture.requests.start(resolvedChatId, 'c3', undefined, undefined, recipientId)
+    fixture.requests.forget(resolvedChatId, recipientId)
     fixture.requests.start(otherChatId, 'b1')
     await vi.advanceTimersByTimeAsync(1000)
     expect(bodies(fixture)).toEqual(['d1', 'b1'])

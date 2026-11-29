@@ -76,8 +76,7 @@ export function useMessengerSends({
   const sendMessage = useCallback(
     (chatId: string, body: string, replyToMessageId?: string, forward?: ForwardSource) => {
       const peer = chatId.startsWith('draft:') ? undefined : directPeer(chatId)
-      if (peer) requests.resolveDrafts((recipientId) => (recipientId === peer ? chatId : undefined))
-      const result = requests.start(chatId, body, replyToMessageId, forward)
+      const result = requests.start(chatId, body, replyToMessageId, forward, peer)
       if (result.error) setError(result.error)
       else if (result.ok) setError(null)
       return result.ok

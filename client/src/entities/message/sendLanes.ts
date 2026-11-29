@@ -15,7 +15,8 @@ export interface SendBackoff {
 }
 
 export function laneOf(send: PendingSend): string {
-  return send.resolvedChatId ?? send.chatId
+  const peerId = send.recipientId ?? send.peerId
+  return peerId ? `direct:${peerId}` : send.chatId
 }
 
 export function sendLanes(sends: PendingSend[]): Map<string, PendingSend[]> {

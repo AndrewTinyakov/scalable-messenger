@@ -32,7 +32,7 @@ The publisher sent one bodyless or preview-bearing `sidebar_activity` per group 
 
 Delivery cost per watched group is bounded by the window instead of the message rate, and authorization runs once per new channel, after gaps and every 10 minutes. A removed member receives values published before the removal and nothing after it. A conflated item can report skipped values, so a burst costs one later row fetch instead of one per message. Previews no longer carry an exact unread count when values were skipped; the estimate is labelled as such until the exact count arrives.
 
-A node pauses and reauthorizes all watchers of a channel after an epoch reset, including the reset that follows a quiet group's idle history TTL. Values published while a subscription is paused but before its reauthorization are delivered after the account is confirmed again.
+A node pauses and reauthorizes all watchers of a channel after an epoch reset, including the reset that follows a quiet group's idle history TTL. Once the account is confirmed again, the subscription receives a stale item in place of the values published while it was paused, and the client repairs the row from the summary API. A subscription's first authorization sends nothing, so a value or stale marker published after the client read a row but before the channel's feed became ready is missed until the next value, the focus refresh or the 30-second directory refresh.
 
 ## Rollout
 

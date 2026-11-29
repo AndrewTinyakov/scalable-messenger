@@ -16,6 +16,7 @@ import com.andrewtinyakov.messenger.chat.web.payload.ChatSummariesResponse
 import com.andrewtinyakov.messenger.chat.web.payload.CreateGroupChatRequest
 import com.andrewtinyakov.messenger.chat.web.payload.DirectChatResponse
 import com.andrewtinyakov.messenger.chat.web.payload.GroupMemberPageResponse
+import com.andrewtinyakov.messenger.chat.web.payload.toSummaryResponse
 import com.andrewtinyakov.messenger.deletion.model.DeletionScope
 import com.andrewtinyakov.messenger.deletion.service.DeletionService
 import com.andrewtinyakov.messenger.message.model.RequestId
@@ -69,7 +70,9 @@ class ChatController(
     fun summaries(
         session: AuthenticatedSession,
         @Valid @RequestBody request: ChatSummariesRequest,
-    ): ChatSummariesResponse = chatService.summaries(userId = session.userId, chatIds = request.chatIds.map(ChatId::parse))
+    ): ChatSummariesResponse = ChatSummariesResponse(
+        chatService.summaries(userId = session.userId, chatIds = request.chatIds.map(ChatId::parse)).map { it.toSummaryResponse() },
+    )
 
     @GetMapping("/direct/{userId}")
     fun direct(

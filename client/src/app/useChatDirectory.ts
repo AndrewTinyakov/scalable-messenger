@@ -475,6 +475,9 @@ export function useChatDirectory({
     },
     [sessionApi, installSummaries],
   )
+  const discardSummaryResponses = useCallback((chatId: string) => {
+    appliedSummaryGenerationsRef.current.set(chatId, ++requestGenerationRef.current)
+  }, [])
   const refreshChatSummaries = useCallback(
     async (chatIds: string[]): Promise<SupersededSummary[]> => {
       if (chatIds.length === 0) return []
@@ -686,6 +689,7 @@ export function useChatDirectory({
     applyMembership,
     refreshChatSummary,
     refreshChatSummaries,
+    discardSummaryResponses,
     applyActivity,
     fencePreviews,
     applyPreferences,

@@ -43,6 +43,7 @@ let holdChatRequests: boolean
 let holdSummaryRequests: boolean
 let summaryRequests: (() => void)[]
 let summaryBatches: string[][]
+let failSummaries: number
 let chatRequests: ((value: Response) => void)[]
 let sessionRequests: ((value: Response) => void)[]
 let logoutRequests: ((value: Response) => void)[]
@@ -162,6 +163,7 @@ beforeEach(() => {
   holdSummaryRequests = false
   summaryRequests = []
   summaryBatches = []
+  failSummaries = 0
   chatRequests = []
   sessionRequests = []
   logoutRequests = []
@@ -351,6 +353,10 @@ beforeEach(() => {
       })
     }
     if (path.endsWith('/chats/summaries')) {
+      if (failSummaries > 0) {
+        failSummaries -= 1
+        return Response.json({ message: 'Unavailable' }, { status: 503 })
+      }
       const { chatIds } = JSON.parse(String(options?.body)) as { chatIds: string[] }
       summaryBatches.push(chatIds)
       const summaries = chatIds
@@ -1071,6 +1077,12 @@ describe('messenger request coordination', () => {
     expect(summaryRequests).toHaveLength(1)
     await act(async () => {
       summaryRequests[0]()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview).not.toBe(
+      'First edit',
+    )
+    await act(async () => {
       await vi.advanceTimersByTimeAsync(2100)
     })
     expect(summaryRequests).toHaveLength(2)
@@ -1080,6 +1092,85 @@ describe('messenger request coordination', () => {
     })
     expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage).toEqual(edited)
     expect(summaryBatches).toEqual([[chatId], [chatId]])
+  })
+
+  it('discards a repair in flight when the latest channel is revoked', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    await act(async () => sockets[0].event(latestItem('1')))
+    holdSummaryRequests = true
+    lastSummary = edited
+    await act(async () => {
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(summaryRequests).toHaveLength(1)
+    holdChatRequests = true
+    await act(async () => {
+      sockets[0].event({
+        type: 'unsubscribed',
+        version: 1,
+        channel: `group:${chatId}:latest`,
+        reason: 'revoked',
+      })
+      summaryRequests[0]()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(chatRequests.length).toBeGreaterThan(0)
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview).toBe(
+      'Хорошо',
+    )
+  })
+
+  it('retries a failed repair without another socket event', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    failSummaries = 5
+    lastSummary = edited
+    await act(async () => {
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(20000)
+    })
+    expect(failSummaries).toBe(0)
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage).toEqual(edited)
+  })
+
+  it('refreshes the directory once the repair queue is full', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    const channels = Array.from(
+      { length: 101 },
+      (_, index) => `group:01BX5ZZKBKACTAV9WEVGEM${String(index).padStart(4, '0')}:latest`,
+    )
+    paths = []
+    await act(async () => {
+      sockets[0].event({
+        type: 'latest',
+        version: 1,
+        items: channels.slice(0, 100).map((channel) => ({ channel, stale: true, skipped: 0 })),
+      })
+      expect(paths.filter((path) => path.endsWith('/chats'))).toHaveLength(0)
+      sockets[0].event({
+        type: 'latest',
+        version: 1,
+        items: [{ channel: channels[100], stale: true, skipped: 0 }],
+      })
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(paths.filter((path) => path.endsWith('/chats'))).toHaveLength(1)
   })
 
   it('does not let a repair requested before removal restore the row or its preview', async () => {

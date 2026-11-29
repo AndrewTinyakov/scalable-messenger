@@ -213,7 +213,9 @@ async function request<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const retryBudget =
-    !options.method || (options.method === 'POST' && /\/deletions$/.test(path)) ? 3 : 0
+    !options.method || (options.method === 'POST' && /\/(deletions|chats\/summaries)$/.test(path))
+      ? 3
+      : 0
   for (let failures = 0; ; failures++) {
     options.signal?.throwIfAborted()
     try {

@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.chat.model.MemberChatDetails
 import com.andrewtinyakov.messenger.chat.repository.ChatRepository
 import com.andrewtinyakov.messenger.chat.repository.directory.ChatDirectoryRepository
 import com.andrewtinyakov.messenger.chat.repository.membership.GroupMembershipRepository
+import com.andrewtinyakov.messenger.chat.web.payload.toResponse
 import com.andrewtinyakov.messenger.generated.messaging.event.SendRejectionReason
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
@@ -208,12 +209,12 @@ class ChatServiceTests
             db.update(CHATS).set(CHATS.DELETED_AT, DSL.currentOffsetDateTime()).where(CHATS.ID.eq(closed.id)).execute()
 
             fun summary(viewer: String) =
-                chatService.summaries(UserId(viewer), listOf(ChatId(chat.id), ChatId(closed.id), ChatId(newId()))).summaries
-            assertEquals(listOf(chat.id), summary(owner).map { it.id })
+                chatService.summaries(UserId(viewer), listOf(ChatId(chat.id), ChatId(closed.id), ChatId(newId())))
+            assertEquals(listOf(chat.id), summary(owner).map { it.id.value })
 
             fun matchesGet(viewer: String) {
                 val single = chatService.get(ChatId(chat.id), UserId(viewer))
-                val batched = summary(viewer).single()
+                val batched = summary(viewer).single().toResponse(members = emptyList())
                 assertEquals(single.lastSequence, batched.lastSequence)
                 assertEquals(single.lastMessage, batched.lastMessage)
                 assertEquals(single.unreadCount, batched.unreadCount)
@@ -224,7 +225,7 @@ class ChatServiceTests
             assertEquals(2, summary(owner).single().unreadCount)
             hideMessages(chat.id, owner, 1L, 2L)
             matchesGet(owner)
-            assertEquals("1", summary(owner).single().lastMessage!!.sequence)
+            assertEquals(1L, summary(owner).single().lastMessage!!.sequence)
             db.update(CHAT_MEMBERS).set(CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE, 2L)
                 .where(CHAT_MEMBERS.CHAT_ID.eq(chat.id), CHAT_MEMBERS.USER_ID.eq(member)).execute()
             matchesGet(member)

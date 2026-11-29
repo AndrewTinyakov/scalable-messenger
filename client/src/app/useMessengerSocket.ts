@@ -37,6 +37,7 @@ interface MessengerSocketOptions {
   refreshChats(full?: boolean, invalidated?: boolean): Promise<Chat[]>
   listChats(): Chat[]
   refreshChatSummaries(chatIds: string[]): Promise<SupersededSummary[]>
+  discardSummaryResponses(chatId: string): void
   applyActivity(
     chatId: string,
     sequence: string,
@@ -113,6 +114,7 @@ export function useMessengerSocket({
   refreshChats,
   listChats,
   refreshChatSummaries,
+  discardSummaryResponses,
   applyActivity,
   fencePreviews,
   catchUp,
@@ -137,6 +139,7 @@ export function useMessengerSocket({
         } = { phase: 'idle' }
     const disposed = () => summary.phase === 'closed'
     const summaryChats = new Map<string, string | null>()
+    let summaryFailures = 0
     const refreshSummaries = async () => {
       if (disposed() || summary.phase === 'refreshing') return
       summary = { phase: 'refreshing' }
@@ -149,19 +152,36 @@ export function useMessengerSocket({
           return row && (sequence === null || BigInt(row.lastSequence) < BigInt(sequence))
         })
         .map(([id]) => id)
-      const superseded = await refreshChatSummaries(ids).catch(() => [])
+      let superseded: SupersededSummary[] = []
+      try {
+        superseded = await refreshChatSummaries(ids)
+        summaryFailures = 0
+      } catch {
+        if (disposed()) return
+        summaryFailures += 1
+        const requested = new Set(ids)
+        for (const [id, sequence] of batch)
+          if (requested.has(id)) invalidateSummary(id, false, sequence)
+      }
       if (disposed()) return
       for (const { chatId, lastSequence } of superseded)
         invalidateSummary(chatId, false, lastSequence)
       summary = summaryChats.size
         ? {
             phase: 'scheduled',
-            timer: setTimeout(() => void refreshSummaries(), 500 + Math.random() * 1500),
+            timer: setTimeout(
+              () => void refreshSummaries(),
+              summaryFailures > 0 ? reconnectDelay(summaryFailures) : 500 + Math.random() * 1500,
+            ),
           }
         : { phase: 'idle' }
     }
     const invalidateSummary = (id: string, jitter = false, sequence: string | null = null) => {
-      if (disposed() || (summaryChats.size >= 100 && !summaryChats.has(id))) return
+      if (disposed()) return
+      if (summaryChats.size >= SUMMARY_BATCH && !summaryChats.has(id)) {
+        void refreshChats(false, true)
+        return
+      }
       const queued = summaryChats.get(id)
       if (queued === undefined) summaryChats.set(id, sequence)
       else if (queued === null || sequence === null) summaryChats.set(id, null)
@@ -200,6 +220,7 @@ export function useMessengerSocket({
           for (const item of frame.items) {
             const chatId = latestChannelChat(item.channel)
             if (chatId && item.stale) {
+              discardSummaryResponses(chatId)
               invalidateSummary(chatId, true)
               continue
             }
@@ -214,6 +235,11 @@ export function useMessengerSocket({
           return
         }
         if (frame.type === EventType.UNSUBSCRIBED) {
+          const chatId = latestChannelChat(frame.channel)
+          if (chatId) {
+            summaryChats.delete(chatId)
+            discardSummaryResponses(chatId)
+          }
           void refreshChats(false, true)
           return
         }
@@ -392,6 +418,7 @@ export function useMessengerSocket({
     userId,
     listChats,
     refreshChatSummaries,
+    discardSummaryResponses,
     applyActivity,
     fencePreviews,
     removeChat,

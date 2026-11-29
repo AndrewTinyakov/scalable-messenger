@@ -31,11 +31,9 @@ allOf:
       required: [data, stale]
   - not:
       required: [control, stale]
-  - not:
-      properties:
-        stale:
-          const: false
-      required: [stale]
+  - properties:
+      stale:
+        const: true
   - if:
       properties:
         control:

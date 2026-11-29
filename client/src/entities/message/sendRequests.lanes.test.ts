@@ -275,6 +275,31 @@ describe('per-conversation send lanes', () => {
     expect(resent.indexOf('d2')).toBeLessThan(resent.indexOf('c3'))
   })
 
+  it('moves stored sends without a peer into the peer lane before a new send to that chat', async () => {
+    const fixture = laneFixture([pending(id(100), 'queued', resolvedChatId)])
+    await fixture.requests.reconcile(true)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100)])
+    fixture.requests.start(resolvedChatId, 'c2', undefined, undefined, recipientId)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100)])
+    expect(fixture.requests.list()[0]).toMatchObject({ requestId: id(100), peerId: recipientId })
+    expect(fixture.sent[0]).not.toHaveProperty('peerId')
+    fixture.requests.saved(id(100), resolvedChatId, messageId)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['Hello', 'c2'])
+  })
+
+  it('spaces dispatches across chats by the pacing gap', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(chatId, 'a1')
+    fixture.requests.start(otherChatId, 'b1')
+    await vi.advanceTimersByTimeAsync(74)
+    expect(bodies(fixture)).toEqual(['a1'])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(bodies(fixture)).toEqual(['a1', 'b1'])
+  })
+
   it('holds a draft successor behind an already sent chat head for the same peer', async () => {
     const fixture = laneFixture()
     fixture.requests.start(resolvedChatId, 'c1', undefined, undefined, recipientId)

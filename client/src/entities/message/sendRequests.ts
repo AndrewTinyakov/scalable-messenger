@@ -125,7 +125,15 @@ export class SendRequests {
       createdAt: new Date(this.adapters.now()).toISOString(),
       status: 'sending',
     }
-    this.commit([...this.sends, send])
+    const known =
+      !recipientId && peerId
+        ? this.sends.map((item) =>
+            item.chatId === chatId && !item.peerId && isUnresolved(item)
+              ? { ...item, peerId }
+              : item,
+          )
+        : this.sends
+    this.commit([...known, send])
     this.pump()
     return { ok: true }
   }

@@ -28,10 +28,8 @@ type gatedCommands struct {
 	abandon chan struct{}
 }
 
-func newGatedCommands(t *testing.T) *gatedCommands {
-	g := &gatedCommands{started: make(chan string, 256), gates: make(map[string]chan struct{}), abandon: make(chan struct{})}
-	t.Cleanup(func() { close(g.abandon) })
-	return g
+func newGatedCommands() *gatedCommands {
+	return &gatedCommands{started: make(chan string, 256), gates: make(map[string]chan struct{}), abandon: make(chan struct{})}
 }
 
 func (g *gatedCommands) gate(name string) chan struct{} {
@@ -112,7 +110,7 @@ type schedulerFixture struct {
 
 func newSchedulerFixture(t *testing.T, cfg config.Config) *schedulerFixture {
 	t.Helper()
-	commands := newGatedCommands(t)
+	commands := newGatedCommands()
 	dependencies := testDependencies(&raceRooms{})
 	dependencies.Publisher, dependencies.Watchers = commands, commands
 	cfg.MaxGroupAuths, cfg.QueueItems, cfg.QueueBytes = 8, 64, 65536
@@ -123,7 +121,9 @@ func newSchedulerFixture(t *testing.T, cfg config.Config) *schedulerFixture {
 	if cfg.SubscriptionWorkers == 0 {
 		cfg.SubscriptionWorkers = 1
 	}
-	return &schedulerFixture{server: newTestServer(t, cfg, dependencies), commands: commands}
+	server := newTestServer(t, cfg, dependencies)
+	t.Cleanup(func() { close(commands.abandon) })
+	return &schedulerFixture{server: server, commands: commands}
 }
 
 func (f *schedulerFixture) socket(t *testing.T, user string) *Connection {
@@ -357,10 +357,11 @@ func TestServerCloseJoinsBusyWorkers(t *testing.T) {
 
 func TestServerRejectsCommandLimitsWithoutRoomForBothPools(t *testing.T) {
 	for name, cfg := range map[string]config.Config{
-		"one socket item":  {ConnectionCommandItems: 1},
-		"one gateway byte": {CommandQueueBytes: 1},
-		"negative workers": {SendWorkers: -1},
-		"negative inbound": {InboundByteRate: -1},
+		"one socket item":            {ConnectionCommandItems: 1},
+		"one gateway byte":           {CommandQueueBytes: 1},
+		"socket bytes below a frame": {ConnectionCommandBytes: 2, MaxFrameBytes: 32768},
+		"negative workers":           {SendWorkers: -1},
+		"negative inbound":           {InboundByteRate: -1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg.MaxGroupAuths, cfg.QueueItems, cfg.QueueBytes = 1, 1, 1

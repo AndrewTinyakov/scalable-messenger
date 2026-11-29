@@ -144,9 +144,14 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 	if cfg.MaxGroupAuths <= 0 || cfg.QueueItems <= 0 || cfg.QueueBytes <= 0 {
 		return nil, fmt.Errorf("group authorization and outbound queue limits must be positive")
 	}
-	for _, limit := range []int{cfg.CommandQueueItems, cfg.CommandQueueBytes, cfg.ConnectionCommandItems, cfg.ConnectionCommandBytes} {
+	for _, limit := range []int{cfg.CommandQueueItems, cfg.ConnectionCommandItems} {
 		if limit < 0 || limit == 1 {
-			return nil, fmt.Errorf("command limits must leave capacity for sends and subscriptions")
+			return nil, fmt.Errorf("command item limits must leave an item for sends and subscriptions")
+		}
+	}
+	for _, limit := range []int{cfg.CommandQueueBytes, cfg.ConnectionCommandBytes} {
+		if limit < 0 || (limit > 0 && int64(limit/2) < max(cfg.MaxFrameBytes, 1)) {
+			return nil, fmt.Errorf("command byte limits must fit one frame for sends and subscriptions")
 		}
 	}
 	if cfg.SendWorkers < 0 || cfg.SubscriptionWorkers < 0 || cfg.InboundFrameRate < 0 || cfg.InboundByteRate < 0 {

@@ -31,17 +31,17 @@ async function directConversation(prefix, t) {
   return { sender, recipient, recipientSocket, chat };
 }
 
-async function connectWithoutReceipts(cookie) {
+async function connectWithoutReceipts(cookie, t) {
   const ticket = await api('/auth/ws-ticket', { cookie, method: 'POST' });
   const socket = new WebSocket(wsUrl, ['messenger', `messenger-ticket.${ticket.token}`]);
   await new Promise((resolve, reject) => {
     socket.addEventListener('open', resolve, { once: true });
     socket.addEventListener('error', () => reject(new Error('WebSocket open failed')), { once: true });
   });
-  return {
-    send: (frame) => socket.send(JSON.stringify({ version: 1, ...frame })),
-    close: () => new Promise((resolve) => { socket.addEventListener('close', resolve, { once: true }); socket.close(); }),
-  };
+  const closed = new Promise((resolve) => socket.addEventListener('close', resolve, { once: true }));
+  const close = () => { socket.close(); return closed; };
+  t.after(close);
+  return { send: (frame) => socket.send(JSON.stringify({ version: 1, ...frame })), close };
 }
 
 const sendStatus = (sender, requestId) => api(`/sends/${requestId}`, { cookie: sender.cookie });
@@ -73,7 +73,7 @@ test('a send RabbitMQ accepted is saved once after its socket missed queued and 
 
   const requestId = ulid();
   const body = 'Accepted by the broker, queued never seen';
-  const lost = await connectWithoutReceipts(sender.cookie);
+  const lost = await connectWithoutReceipts(sender.cookie, t);
   lost.send({ type: 'send', chatId: chat.id, requestId, body });
   await until('broker acceptance', pendingSendCommands, (depth) => depth === 1);
   await lost.close();
@@ -99,7 +99,7 @@ test('a committed send its socket never confirmed resolves by status and a same-
 
   const requestId = ulid();
   const body = 'Committed while the socket was gone';
-  const lost = await connectWithoutReceipts(sender.cookie);
+  const lost = await connectWithoutReceipts(sender.cookie, t);
   lost.send({ type: 'send', chatId: chat.id, requestId, body });
   const committed = await until('committed status', () => sendStatus(sender, requestId), (value) => value.status === 'SAVED');
   await lost.close();

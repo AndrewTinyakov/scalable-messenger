@@ -15,6 +15,10 @@ export const ESTIMATE_QUIET_MS = 5000
 
 export type PreviewFence = { through?: string; cleared?: string; messageIds?: string[] }
 
+function raiseGeneration(generations: Map<string, number>, chatId: string, generation: number) {
+  generations.set(chatId, Math.max(generations.get(chatId) ?? 0, generation))
+}
+
 type Fence = { through: bigint; cleared: bigint; messageIds: Set<string>; generation: number }
 
 interface ChatDirectoryOptions {
@@ -144,6 +148,8 @@ export function useChatDirectory({
           if (cursor) cursors.add(cursor)
         } while (cursor && list.length < target)
         const current = chatsRef.current.find((chat) => chat.id === selectedIdRef.current)
+        const cachedRows = new Set<string>()
+        const cachedMembership = new Set<string>()
         let removedSelected = false
         if (current && (current.kind === ChatKind.GROUP || !seen.has(current.id))) {
           const index = list.findIndex((chat) => chat.id === current.id)
@@ -159,9 +165,11 @@ export function useChatDirectory({
               seen.delete(current.id)
             } else if (index >= 0) {
               list[index] = { ...list[index], members: current.members }
+              cachedMembership.add(current.id)
             } else {
               list.push(current)
               seen.add(current.id)
+              cachedRows.add(current.id)
             }
           }
         }
@@ -202,11 +210,12 @@ export function useChatDirectory({
             ]
         merged.sort(compareChats)
         appliedDirectoryGenerationRef.current = requestGeneration
-        for (const id of installedFromPage)
-          appliedSummaryGenerationsRef.current.set(
-            id,
-            Math.max(appliedSummaryGenerationsRef.current.get(id) ?? 0, requestGeneration),
-          )
+        for (const chat of fresh) {
+          if (!installedFromPage.has(chat.id) || cachedRows.has(chat.id)) continue
+          raiseGeneration(appliedSummaryGenerationsRef.current, chat.id, requestGeneration)
+          if (!cachedMembership.has(chat.id))
+            raiseGeneration(membershipGenerationsRef.current, chat.id, requestGeneration)
+        }
         chatsRef.current = merged
         refreshSuccessRef.current += 1
         setChats(merged)
@@ -295,6 +304,7 @@ export function useChatDirectory({
         const updated = applyOptimisticRead(kept)
         byId.set(chat.id, updated)
         appliedSummaryGenerationsRef.current.set(chat.id, requestGeneration)
+        raiseGeneration(membershipGenerationsRef.current, chat.id, requestGeneration)
         applied.push(updated)
       }
       const merged = [...byId.values()].sort(compareChats)
@@ -364,6 +374,7 @@ export function useChatDirectory({
         generation,
         existing,
       )
+      raiseGeneration(membershipGenerationsRef.current, chat.id, generation)
       if (!superseded)
         appliedSummaryGenerationsRef.current.set(chat.id, Math.max(applied, generation))
       const next = [
@@ -377,12 +388,14 @@ export function useChatDirectory({
     [recordLatest, applyOptimisticRead, withoutFencedPreview],
   )
   const applyMembership = useCallback(
-    (chat: Chat) => {
+    (chat: Chat, requestGeneration?: number) => {
       if (!chatsRef.current.some((item) => item.id === chat.id)) {
-        rememberChat(chat)
+        rememberChat(chat, requestGeneration)
         return
       }
-      membershipGenerationsRef.current.set(chat.id, ++requestGenerationRef.current)
+      const generation = requestGeneration ?? ++requestGenerationRef.current
+      if ((membershipGenerationsRef.current.get(chat.id) ?? 0) > generation) return
+      membershipGenerationsRef.current.set(chat.id, generation)
       const next = chatsRef.current.map((item) =>
         item.id === chat.id
           ? {

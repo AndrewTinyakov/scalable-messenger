@@ -1321,6 +1321,21 @@ describe('messenger request coordination', () => {
     expect(messenger.chats.find((chat) => chat.id === chatId)).toMatchObject({ memberCount: 3 })
   })
 
+  it('ignores a members dialog response that started before a newer directory refresh', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => sockets[0].open())
+    const row = messenger.chats.find((chat) => chat.id === chatId)!
+    const dialogGeneration = messenger.beginChatUpdate()
+    groupMemberCount = 3
+    await act(async () => {
+      await messenger.refreshChats(false)
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.memberCount).toBe(3)
+    await act(async () => messenger.updateChat({ ...row, memberCount: 2 }, dialogGeneration))
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.memberCount).toBe(3)
+  })
+
   it('refreshes the directory when the gateway removes a latest subscription', async () => {
     vi.useFakeTimers()
     await renderMessenger()

@@ -249,6 +249,7 @@ export function MessengerPage({ session, onSignOut, onSessionRevoked }: Props) {
               session={session}
               onClose={closeMembers}
               onUpdated={messenger.updateChat}
+              beginUpdate={messenger.beginChatUpdate}
             />
           )}
         </main>

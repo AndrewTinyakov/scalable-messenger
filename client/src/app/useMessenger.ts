@@ -657,6 +657,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     createGroup,
     refreshChats,
     updateChat: applyMembership,
+    beginChatUpdate: beginRowRequest,
     lookupUser: sessionApi.user,
     loadMoreChats,
     loadOlder,

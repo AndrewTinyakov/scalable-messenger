@@ -12,10 +12,11 @@ interface Props {
   chat: Chat
   session: Session
   onClose(): void
-  onUpdated(chat: Chat): void
+  onUpdated(chat: Chat, requestGeneration?: number): void
+  beginUpdate?(): number
 }
 
-export function GroupMembersDialog({ chat, session, onClose, onUpdated }: Props) {
+export function GroupMembersDialog({ chat, session, onClose, onUpdated, beginUpdate }: Props) {
   const sessionApi = useMemo(() => api.forSession(session), [session.user.id, session.deviceId])
   const [details, setDetails] = useState(chat)
   const [members, setMembers] = useState<User[]>([])
@@ -44,6 +45,7 @@ export function GroupMembersDialog({ chat, session, onClose, onUpdated }: Props)
 
   const reload = useCallback(async () => {
     const current = ++revision.current
+    const requestGeneration = beginUpdate?.()
     setLoading(true)
     setLoadingMore(false)
     try {
@@ -56,7 +58,7 @@ export function GroupMembersDialog({ chat, session, onClose, onUpdated }: Props)
       setMembers(page.members)
       setNextCursor(page.nextCursor ?? null)
       setError(null)
-      onUpdated(opened)
+      onUpdated(opened, requestGeneration)
     } catch (cause) {
       if (active.current && current === revision.current)
         setError(cause instanceof Error ? cause.message : 'Could not load members')
@@ -64,7 +66,7 @@ export function GroupMembersDialog({ chat, session, onClose, onUpdated }: Props)
     } finally {
       if (active.current && current === revision.current) setLoading(false)
     }
-  }, [chat.id, sessionApi, onUpdated])
+  }, [chat.id, sessionApi, onUpdated, beginUpdate])
 
   useEffect(() => {
     active.current = true

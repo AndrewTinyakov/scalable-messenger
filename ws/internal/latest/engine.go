@@ -236,7 +236,6 @@ func (e *Engine) Watch(sink Subscriber, requested time.Duration, channels []stri
 		e.addLocked(s, name, window)
 	}
 	if len(s.subscriptions) == 0 {
-		e.releaseIdleLocked(s)
 		return nil
 	}
 	e.subscribers[sink] = s
@@ -299,15 +298,6 @@ func (e *Engine) removeLocked(sub *subscription, reason Reason) {
 	if len(ch.subscriptions) == 0 && e.channels[ch.name] == ch {
 		delete(e.channels, ch.name)
 		e.runtime.StopFeed(ch.name, ch.feed)
-	}
-	if len(s.subscriptions) == 0 {
-		e.releaseIdleLocked(s)
-	}
-}
-
-func (e *Engine) releaseIdleLocked(s *subscriber) {
-	if len(s.subscriptions) == 0 && s.inFlight == 0 && e.subscribers[s.sink] == s {
-		delete(e.subscribers, s.sink)
 	}
 }
 

@@ -867,6 +867,22 @@ describe('messenger request coordination', () => {
     expect(messenger.chats.find((chat) => chat.id === chatId)?.unreadEstimated).toBeFalsy()
   })
 
+  it('adds skipped values to a server-capped row as an estimate', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    const row = messenger.chats.find((chat) => chat.id === chatId)!
+    await act(async () => messenger.updateChat({ ...row, unreadCount: 0, unreadCountCapped: true }))
+    await act(async () => sockets[0].event(latestItem(String(BigInt(row.lastSequence) + 3n), 2)))
+    expect(messenger.chats.find((chat) => chat.id === chatId)).toMatchObject({
+      unreadCount: 3,
+      unreadEstimated: true,
+    })
+  })
+
   it('fetches the exact unread count when an estimated row opens', async () => {
     vi.useFakeTimers()
     await renderMessenger()
@@ -994,6 +1010,53 @@ describe('messenger request coordination', () => {
       await vi.advanceTimersByTimeAsync(3000)
     })
     expect(shown()).not.toBe('Deleted for me')
+  })
+
+  it('strips a fenced preview from a directory response requested before the cutoff', async () => {
+    vi.useFakeTimers()
+    holdChatRequests = true
+    await renderMessenger()
+    await act(async () => sockets[0].open())
+    await act(async () =>
+      sockets[0].event({
+        type: 'history_changed',
+        version: 1,
+        eventId: '01BX5ZZKBKACTAV9WEVGEMMVS7',
+        room: `user:${userId}`,
+        epoch: 'epoch',
+        streamId: '7-0',
+        chatId,
+        sequence: '9',
+        memberSeq: '2',
+      }),
+    )
+    lastSummary = null
+    await act(async () => {
+      chatRequests.shift()!(
+        Response.json({
+          chats: [
+            {
+              ...group,
+              lastSequence: '9',
+              lastMessage: {
+                id: '01BX5ZZKBKACTAV9WEVGEMMVR2',
+                sequence: '9',
+                senderId: recipient.id,
+                senderUsername: 'katya',
+                createdAt: '2026-11-19T10:00:00Z',
+                bodyPreview: 'cleared body',
+                deleted: false,
+              },
+            },
+          ],
+          nextCursor: null,
+        }),
+      )
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage?.bodyPreview).not.toBe(
+      'cleared body',
+    )
   })
 
   it('refreshes the directory when the gateway removes a latest subscription', async () => {

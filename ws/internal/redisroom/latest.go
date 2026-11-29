@@ -38,7 +38,7 @@ func decodeLatest(payload string) (Live, error) {
 		Epoch                 string                   `json:"epoch"`
 		StreamID              string                   `json:"streamId"`
 		PreviousStreamID      *string                  `json:"previousStreamId"`
-		GroupPublicationOrder string                   `json:"groupPublicationOrder"`
+		GroupPublicationOrder *string                  `json:"groupPublicationOrder"`
 		Data                  json.RawMessage          `json:"data"`
 		Control               *messaging.LatestControl `json:"control"`
 		UserIDs               []string                 `json:"userIds"`
@@ -48,7 +48,7 @@ func decodeLatest(payload string) (Live, error) {
 	}
 	if envelope.Epoch == "" || !streamIDPattern.MatchString(envelope.StreamID) || envelope.PreviousStreamID == nil ||
 		(*envelope.PreviousStreamID != "" && !streamIDPattern.MatchString(*envelope.PreviousStreamID)) ||
-		(envelope.GroupPublicationOrder != "" && !publicationOrderPattern.MatchString(envelope.GroupPublicationOrder)) {
+		(envelope.GroupPublicationOrder != nil && !publicationOrderPattern.MatchString(*envelope.GroupPublicationOrder)) {
 		return Live{}, errors.New("incomplete latest envelope")
 	}
 	update := latest.Update{Epoch: envelope.Epoch, StreamID: envelope.StreamID, PreviousStreamID: *envelope.PreviousStreamID}

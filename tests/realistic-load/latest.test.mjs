@@ -78,3 +78,32 @@ test('the latest watch is resent only when the watched groups change', () => {
   assert.deepEqual(sent.map(frame => frame.channels), [[`group:${group}:latest`], [`group:${group}:latest`, `group:${other}:latest`].sort()]);
   controller.abort();
 });
+
+test('a rejected watch set is retried with a fresh request ID and other errors are not', async () => {
+  const { device: d, sent, controller } = device();
+  d.phase = 'open';
+  d.sidebar();
+  const first = sent.at(-1);
+  d.onFrame({ type: 'error', version: 1, requestId: first.requestId, code: 'RATE_LIMITED' });
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  const retry = sent.at(-1);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(retry.channels, first.channels);
+  assert.notEqual(retry.requestId, first.requestId);
+  d.onFrame({ type: 'error', version: 1, requestId: retry.requestId, code: 'INVALID_FRAME' });
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal(sent.length, 2);
+  controller.abort();
+});
+
+test('an expired lingering stream is forgotten instead of reused', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { device: d, sent, controller } = device();
+  d.onFrame({ type: 'subscribed', version: 1, chatId: group, room: `group:${group}` });
+  d.leaveStream({ id: group, kind: 'GROUP' });
+  d.onFrame({ type: 'subscription_expired', version: 1, chatId: group });
+  assert.equal(d.resumeStream(group), false);
+  d.leaveStream({ id: group, kind: 'GROUP' });
+  assert.deepEqual(sent.at(-1), { type: 'unsubscribe', chatId: group });
+  controller.abort();
+});

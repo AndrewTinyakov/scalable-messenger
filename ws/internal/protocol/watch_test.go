@@ -45,6 +45,7 @@ func TestWatchFrameRejectsInvalidSets(t *testing.T) {
 		"too many":         {"type": "watch", "version": 1, "mode": "latest", "channels": many},
 		"foreign field":    {"type": "watch", "version": 1, "mode": "latest", "channels": []string{channel}, "chatIds": []string{}},
 		"bad request ID":   {"type": "watch", "version": 1, "mode": "latest", "channels": []string{channel}, "requestId": "request"},
+		"empty request ID": {"type": "watch", "version": 1, "mode": "latest", "channels": []string{channel}, "requestId": ""},
 	} {
 		data, _ := json.Marshal(frame)
 		if _, err := DecodeFrame(data); err == nil {

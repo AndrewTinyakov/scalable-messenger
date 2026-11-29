@@ -275,8 +275,22 @@ export class RecoveryState {
     this.roomCursors = readRoomCursors(storage, `${prefix}.room-cursor.v2`)
   }
 
-  clearHistoryBuffer(chatId: string): void {
-    delete this.historyBuffered[chatId]
+  private continuingBuffer(
+    chatId: string,
+    through: string,
+  ): { continuing: Message[]; retained: Message[] } {
+    const continuing: Message[] = []
+    const retained: Message[] = []
+    let next = BigInt(through) + 1n
+    for (const message of mergeMessages([], this.historyBuffered[chatId] ?? [])) {
+      const sequence = BigInt(message.sequence)
+      if (sequence < next) continue
+      if (sequence === next && !retained.length) {
+        continuing.push(message)
+        next = sequence + 1n
+      } else retained.push(message)
+    }
+    return { continuing, retained }
   }
   hasHistoryGap(chatId: string): boolean {
     return Boolean(this.historyBuffered[chatId]?.length) && !this.hasDeferredGap(chatId)
@@ -511,10 +525,18 @@ export class RecoveryState {
     const fetchedLatest = incoming.at(-1)?.sequence
     const currentLatest = current.at(-1)?.sequence
     const pageThrough = snapshot?.snapshotSequence ?? fetchedLatest
-    const newerLive =
-      pageThrough !== undefined && (moveViewport || initialize)
-        ? current.filter((message) => BigInt(message.sequence) > BigInt(pageThrough))
-        : []
+    const opening = pageThrough !== undefined && (moveViewport || initialize)
+    const { continuing, retained: stillBuffered } = opening
+      ? this.continuingBuffer(chatId, pageThrough)
+      : { continuing: [], retained: [] }
+    if (stillBuffered.length) this.historyBuffered[chatId] = stillBuffered
+    else delete this.historyBuffered[chatId]
+    const newerLive = opening
+      ? mergeMessages(
+          current.filter((message) => BigInt(message.sequence) > BigInt(pageThrough)),
+          continuing,
+        )
+      : []
     const replayed = newerLive.length ? mergeMessages(visible, newerLive) : null
     const keepNewerCurrent =
       replayed === null &&

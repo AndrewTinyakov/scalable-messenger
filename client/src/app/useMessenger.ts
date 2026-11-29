@@ -322,8 +322,11 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
         withSnapshot(chatId, sessionApi.messages(chatId, sequence, HISTORY_PAGE_SIZE)),
       older: (chatId, sequence) =>
         withSnapshot(chatId, sessionApi.olderMessages(chatId, sequence, HISTORY_PAGE_SIZE)),
-      around: (chatId, messageId, sequence) =>
-        sessionApi.aroundMessage(chatId, messageId, sequence),
+      around: async (chatId, messageId, sequence) => {
+        const page = await sessionApi.aroundMessage(chatId, messageId, sequence)
+        fenceKnownCutoffs(chatId, page)
+        return page
+      },
       visibility: async (chatId) => {
         const request = features.stateRequest(chatId)
         const state = await sessionApi.chatState(chatId, request.floors)
@@ -338,7 +341,11 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
           hidden: state.hidden,
         }
       },
-      resolve: sessionApi.resolveMessages,
+      resolve: async (chatId, messageIds) => {
+        const resolved = await sessionApi.resolveMessages(chatId, messageIds)
+        fenceKnownCutoffs(chatId, resolved)
+        return resolved
+      },
     },
     context: (chatId) => ({
       selected: selectedRef.current === chatId,

@@ -71,7 +71,6 @@ func (e *Engine) CompleteAuthorization(id uint64, authorized map[string]bool, er
 	if s.inFlight == id {
 		s.inFlight = 0
 	}
-	defer e.releaseIdleLocked(s)
 	if err != nil && !errors.Is(err, ErrDenied) {
 		for _, entry := range request.entries {
 			if entry.sub.authRequest == id && entry.sub.state != subscriptionRemoved {

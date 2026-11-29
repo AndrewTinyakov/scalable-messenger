@@ -54,6 +54,7 @@ func TestLatestEnvelopeRejectsMalformedPublications(t *testing.T) {
 		"unknown field":        `{` + cursor + `,"event":{}}`,
 		"null data":            `{` + cursor + `,"data":null}`,
 		"zero order":           `{` + cursor + `,"groupPublicationOrder":"0"}`,
+		"empty order":          `{` + cursor + `,"groupPublicationOrder":""}`,
 		"text order":           `{` + cursor + `,"groupPublicationOrder":"next"}`,
 		"repeated user":        `{` + cursor + `,"control":"REVOKE","userIds":["01BX5ZZKBKACTAV9WEVGEMMVS0","01BX5ZZKBKACTAV9WEVGEMMVS0"]}`,
 	} {

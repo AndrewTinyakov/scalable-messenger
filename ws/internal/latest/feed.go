@@ -134,14 +134,19 @@ func (e *Engine) Publish(name string, feed uint64, update Update, now time.Time)
 	ch.data = update.Data
 	previous := ch.publishedAt
 	ch.publishedAt = now
-	if len(ch.unscheduled) == 0 {
-		return
+	candidates := ch.unscheduled
+	if previous.IsZero() || now.Sub(previous) >= e.config.MinWindow {
+		candidates = ch.subscriptions
 	}
 	ready := make(map[*subscriber][]*subscription)
-	for sub := range ch.unscheduled {
+	for sub := range candidates {
+		if sub.state != subscriptionActive {
+			continue
+		}
 		if sub.sentAt.IsZero() || previous.IsZero() || now.Sub(previous) >= sub.window {
+			e.setDueLocked(sub, 0)
 			ready[sub.subscriber] = append(ready[sub.subscriber], sub)
-		} else {
+		} else if sub.due == 0 {
 			e.scheduleLocked(sub, now)
 		}
 	}

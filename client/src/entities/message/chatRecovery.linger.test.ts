@@ -143,6 +143,22 @@ describe('ChatRecovery stream linger', () => {
     recovery.dispose()
   })
 
+  it('does not trust a late confirmation after cancelling an unconfirmed stream', () => {
+    vi.useFakeTimers()
+    const { recovery, select, unsubscribed } = selectableRecovery()
+    recovery.onSocketOpened(null)
+    select('a', false)
+    select('b')
+    select('a', false)
+    recovery.onSubscribed('a')
+    select('b')
+    expect(unsubscribed()).toEqual([
+      ['unsubscribe', 'a'],
+      ['unsubscribe', 'a'],
+    ])
+    recovery.dispose()
+  })
+
   it('unsubscribes direct chats at once and forgets lingering streams with the socket', () => {
     vi.useFakeTimers()
     const { recovery, select, sent } = selectableRecovery(emptyHistory, { direct: 'DIRECT' })

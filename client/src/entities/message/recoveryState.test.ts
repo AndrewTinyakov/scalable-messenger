@@ -57,3 +57,22 @@ it.each([
     ])
   },
 )
+
+it('an opening page replays buffered live messages above its snapshot', () => {
+  const state = openingState()
+  state.receive('chat', [row('1')], true, false)
+  state.receive('chat', [row('3')], true, false)
+  const page = ['1', '2'].map(row)
+  state.latestPage('chat', page, true, true, 'group:chat', true, snapshot('2', page))
+  expect(state.window('chat').map((message) => message.sequence)).toEqual(['1', '2', '3'])
+})
+
+it('an opening page keeps buffered messages that still follow a gap', () => {
+  const state = openingState()
+  state.receive('chat', [row('1')], true, false)
+  state.receive('chat', [row('5')], true, false)
+  const page = ['1', '2'].map(row)
+  state.latestPage('chat', page, true, true, 'group:chat', true, snapshot('2', page))
+  expect(state.window('chat').map((message) => message.sequence)).toEqual(['1', '2'])
+  expect(state.hasHistoryGap('chat')).toBe(true)
+})

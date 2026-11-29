@@ -167,8 +167,8 @@ func (p *latestCoordinator) run() {
 		select {
 		case <-p.server.ctx.Done():
 			return
-		case now := <-ticker.C:
-			p.engine.Tick(now)
+		case <-ticker.C:
+			p.engine.Tick(time.Now())
 		}
 	}
 }

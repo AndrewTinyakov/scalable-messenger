@@ -632,8 +632,14 @@ func TestAQuietChannelDeliversAtOnceEvenAfterALateTrailingFlush(t *testing.T) {
 	if pending := len(h.engine.channels[channelName(1)].unscheduled); pending != 0 {
 		t.Fatalf("a scheduled watcher stayed in the publication fan-out set: %d", pending)
 	}
-	for len(sink.frames) < 2 {
+	for range 40 {
+		if len(sink.frames) == 2 {
+			break
+		}
 		h.advance(h.engine.config.Tick)
+	}
+	if len(sink.frames) != 2 {
+		t.Fatalf("trailing flush never arrived: %d frames", len(sink.frames))
 	}
 	sink.take(t)
 	h.advance(100 * time.Millisecond)
@@ -685,5 +691,49 @@ func TestEmptyReplacementKeepsTheInFlightAuthorization(t *testing.T) {
 	h.engine.CompleteAuthorization(first[0].ID, map[string]bool{channelName(1): true}, nil, h.now)
 	if requests := h.runtime.takeRequests(); len(requests) != 1 {
 		t.Fatalf("follow-up requests = %+v", requests)
+	}
+}
+
+func TestAQuietChannelPullsAPendingFlushForward(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1))
+	h.publish(channelName(1), 1)
+	h.advance(10 * time.Millisecond)
+	h.publish(channelName(1), 2)
+	sink.take(t)
+	h.advance(1090 * time.Millisecond)
+	if frames := sink.take(t); len(frames) != 0 {
+		t.Fatalf("trailing flush landed before the quiet window ended: %+v", frames)
+	}
+	h.publish(channelName(1), 3)
+	frames := sink.take(t)
+	if len(frames) != 1 || sequenceOf(t, frames[0].Items[0]) != 3 || frames[0].Items[0].Skipped != 1 {
+		t.Fatalf("publication after a quiet window = %+v, want immediate delivery skipping the pending value", frames)
+	}
+	h.advance(2 * time.Second)
+	if frames := sink.take(t); len(frames) != 0 {
+		t.Fatalf("the pulled-forward flush still fired: %+v", frames)
+	}
+}
+
+func TestEmptyReplacementKeepsTheSocketFrameLimit(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.active(sink, channelName(1))
+	h.active(&fakeSink{user: "v"}, channelName(2))
+	h.publish(channelName(1), 1)
+	if err := h.engine.Watch(sink, 0, nil, h.now); err != nil {
+		t.Fatal(err)
+	}
+	h.watch(sink, channelName(2))
+	h.authorizeAll()
+	h.publish(channelName(2), 1)
+	if frames := sink.take(t); len(frames) != 1 {
+		t.Fatalf("frames in one tick across an empty replacement = %d, want 1", len(frames))
+	}
+	h.advance(h.engine.config.Tick)
+	if frames := sink.take(t); len(frames) != 1 || frames[0].Items[0].Channel != channelName(2) {
+		t.Fatalf("deferred frame = %+v", frames)
 	}
 }

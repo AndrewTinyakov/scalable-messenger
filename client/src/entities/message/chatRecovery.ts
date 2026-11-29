@@ -85,6 +85,7 @@ export class ChatRecovery {
   private subscribedChatId: string | null = null
   private readonly linger = new StreamLinger((chatId) => this.unsubscribe(chatId))
   private readonly confirmedStreams = new Set<string>()
+  private readonly untrustedConfirmations = new Set<string>()
   private socketGeneration = 0
   private disposed = false
   private lifecycleGeneration = 0
@@ -157,14 +158,17 @@ export class ChatRecovery {
   }
 
   onSubscribed(chatId: string): void {
-    this.confirmedStreams.add(chatId)
+    if (!this.untrustedConfirmations.has(chatId)) this.confirmedStreams.add(chatId)
   }
 
   private leaveStream(chatId: string): void {
     const context = this.runtime!.context(chatId)
     if (context.kind === ChatKind.GROUP && !context.removed && this.confirmedStreams.has(chatId))
       this.linger.linger(chatId)
-    else this.unsubscribe(chatId)
+    else {
+      if (!this.confirmedStreams.has(chatId)) this.untrustedConfirmations.add(chatId)
+      this.unsubscribe(chatId)
+    }
   }
 
   private unsubscribe(chatId: string): void {
@@ -182,6 +186,7 @@ export class ChatRecovery {
     this.subscribedChatId = null
     this.linger.clear()
     this.confirmedStreams.clear()
+    this.untrustedConfirmations.clear()
     if (chatId && !chatId.startsWith('draft:') && this.sendSubscription(chatId)) {
       this.subscribedChatId = chatId
       if (this.locations.get(chatId)?.atLatest === false) void this.open(chatId)
@@ -195,6 +200,7 @@ export class ChatRecovery {
     this.subscribedChatId = null
     this.linger.clear()
     this.confirmedStreams.clear()
+    this.untrustedConfirmations.clear()
     this.cancelRetry()
   }
 
@@ -203,6 +209,7 @@ export class ChatRecovery {
     this.disposed = true
     this.linger.clear()
     this.confirmedStreams.clear()
+    this.untrustedConfirmations.clear()
     this.lifecycleGeneration += 1
     this.socketGeneration += 1
     this.cancelRetry()
@@ -280,7 +287,6 @@ export class ChatRecovery {
             runtime.context(chatId).selected,
             result,
           )
-          this.state.clearHistoryBuffer(chatId)
           runtime.changed()
           if (socketGeneration === this.socketGeneration) runtime.sendFrame(page.dismissal)
           if (moveViewport && navigation === this.navigationRevision) runtime.jumped()

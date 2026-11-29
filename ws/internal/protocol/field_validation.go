@@ -15,6 +15,9 @@ func validateFrameFields(frame Frame, fields messagecodec.Fields) error {
 	if !known || !fields.Match(shape.Required, shape.Optional) {
 		return errors.New("invalid frame fields")
 	}
+	if fields.Has("requestId") && !ValidULID(frame.RequestID) {
+		return errors.New("invalid request ID")
+	}
 	if fields.Has("replyToMessageId") && !ValidULID(frame.ReplyToMessageID) {
 		return errors.New("invalid reply target")
 	}

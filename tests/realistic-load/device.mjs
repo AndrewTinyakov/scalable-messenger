@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_PRESENCE_TARGETS } from '../features-load/presence.mjs';
+import { ulid } from '../support/fixtures.mjs';
 import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
 
 const LINGER_MS = 120_000;
@@ -50,6 +51,9 @@ export class Device {
   lingering = new Map();
   confirmedStreams = new Set();
   watchedChannels = null;
+  watchRequest = null;
+  attemptedChannels = null;
+  watchRetries = 0;
   connection = 0;
   selection = 0;
   selectionEndedAt = new Map();
@@ -280,8 +284,22 @@ export class Device {
     const channels = this.directory.slice(0, 14).filter(chat => chat.kind === 'GROUP').map(chat => `group:${chat.id}:latest`).sort();
     const key = channels.join(',');
     if (key === this.watchedChannels) return;
+    if (key !== this.attemptedChannels) this.watchRetries = 0;
     this.watchedChannels = key;
-    this.offerWatch({ type: 'watch', mode: 'latest', window: 1000, channels });
+    this.attemptedChannels = key;
+    this.watchRequest = ulid();
+    this.offerWatch({ type: 'watch', requestId: this.watchRequest, mode: 'latest', window: 1000, channels });
+  }
+
+  watchRejected(code) {
+    this.watchRequest = null;
+    this.watchedChannels = null;
+    if (!['RATE_LIMITED', 'ROOM_LIMIT', 'DEPENDENCY_UNAVAILABLE'].includes(code)) return;
+    const wait = Math.min(1000 * 2 ** this.watchRetries++, 30_000);
+    this.backgroundTask('watch.retry', async () => {
+      await delay(wait, undefined, { signal: this.state.signal });
+      if (this.phase === 'open') this.sidebar();
+    });
   }
 
   fencePreviews(id, through) {
@@ -751,6 +769,14 @@ export class Device {
       return;
     }
     if (type === 'subscribed') this.confirmedStreams.add(chatId);
+    if (type === 'subscription_expired') {
+      this.resumeStream(chatId);
+      this.confirmedStreams.delete(chatId);
+    }
+    if (type === 'error' && frame.requestId && frame.requestId === this.watchRequest) {
+      this.watchRejected(frame.code);
+      return;
+    }
     if (type === 'history_changed' && frame.memberSeq !== undefined) this.fencePreviews(chatId, frame.sequence);
     if (type === 'message_saved') {
       this.observeLingering(chatId);

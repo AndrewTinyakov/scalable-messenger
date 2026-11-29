@@ -182,7 +182,7 @@ func Load() (Config, error) {
 	if c.SendWorkers, err = intEnv("WS_SEND_WORKERS", 32); err != nil {
 		return c, err
 	}
-	if c.SubscriptionWorkers, err = intEnv("WS_SUBSCRIPTION_WORKERS", 12); err != nil {
+	if c.SubscriptionWorkers, err = intEnv("WS_SUBSCRIPTION_WORKERS", min(12, c.MaxGroupAuths)); err != nil {
 		return c, err
 	}
 	if c.CommandQueueItems, err = intEnv("WS_COMMAND_QUEUE_ITEMS", 4096); err != nil {

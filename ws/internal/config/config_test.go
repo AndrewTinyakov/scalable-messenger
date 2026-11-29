@@ -131,6 +131,17 @@ func TestLoadSizesCommandPoolsWithinSharedDependencies(t *testing.T) {
 	}
 }
 
+func TestLoadFitsDefaultSubscriptionWorkersToGroupSlots(t *testing.T) {
+	t.Setenv("WS_MAX_GROUP_AUTHS", "8")
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.SubscriptionWorkers != 8 {
+		t.Fatalf("subscription workers=%d, want the 8 group authorization slots", loaded.SubscriptionWorkers)
+	}
+}
+
 func TestLoadAcceptsGatewayBudgetsSmallerThanOneSocket(t *testing.T) {
 	t.Setenv("WS_COMMAND_QUEUE_ITEMS", "16")
 	t.Setenv("WS_CONNECTION_COMMAND_ITEMS", "32")

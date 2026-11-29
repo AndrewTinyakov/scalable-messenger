@@ -75,7 +75,7 @@ The defaults are admission bounds, not measured capacity targets:
 | `WS_MAX_ROOMS_PER_CONNECTION` | 200 |
 | `WS_QUEUE_ITEMS` / `WS_QUEUE_BYTES` | 128 / 262,144 per socket |
 | `WS_PENDING_ACK_LIMIT` | 256 per socket |
-| `WS_SEND_WORKERS` / `WS_SUBSCRIPTION_WORKERS` | 32 / 12 per node |
+| `WS_SEND_WORKERS` / `WS_SUBSCRIPTION_WORKERS` | 32 / 12 per node, or `WS_MAX_GROUP_AUTHS` if lower |
 | `WS_COMMAND_QUEUE_ITEMS` / `WS_COMMAND_QUEUE_BYTES` | 4,096 / 16,777,216 per node, half for each pool |
 | `WS_CONNECTION_COMMAND_ITEMS` / `WS_CONNECTION_COMMAND_BYTES` | 32 / 131,072 per socket, half for each pool |
 | `WS_INBOUND_FRAME_RATE` / `WS_INBOUND_BYTE_RATE` | 100 frames / 262,144 bytes per second per socket, with one second of burst |

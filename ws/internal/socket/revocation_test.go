@@ -205,6 +205,9 @@ func TestRevocationEndsCommandAuthorityWithoutWaitingForStalledWriter(t *testing
 				t.Fatalf("revocation caller waited on the stalled writer (write timeout %v)", fixture.server.config.WriteTimeout)
 			}
 
+			if _, released := fixture.admission.counts(); released != 0 || !fixture.registered() {
+				t.Fatalf("admission released before the stalled transport closed: releases=%d registered=%v", released, fixture.registered())
+			}
 			if !errors.Is(running.Err(), context.Canceled) {
 				t.Fatalf("running send context after revocation = %v, want canceled", running.Err())
 			}
@@ -237,6 +240,11 @@ func TestRevocationEndsCommandAuthorityWithoutWaitingForStalledWriter(t *testing
 			case <-fixture.transport.release:
 			case <-time.After(2 * closeFrameTimeout):
 				t.Fatal("stalled transport was not closed after the close frame deadline")
+			}
+			select {
+			case <-fixture.admission.release:
+			case <-time.After(closeFrameTimeout):
+				t.Fatal("admission was not released after the transport closed")
 			}
 			if _, released := fixture.admission.counts(); released != 1 {
 				t.Fatalf("admission releases = %d, want 1", released)

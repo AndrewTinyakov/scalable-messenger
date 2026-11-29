@@ -112,11 +112,11 @@ func (c *Connection) closeWith(frame closeFrame) bool {
 		if c.expiry != nil {
 			c.expiry.Stop()
 		}
-		if frame.code != 0 {
-			c.closeCode, c.closeReason = frame.code, frame.reason
-		} else if c.closeReason == "" {
-			c.closeCode = 1006
-			c.closeReason = "transport_closed"
+		if c.closeReason == "" {
+			c.closeCode, c.closeReason = 1006, "transport_closed"
+			if frame.code != 0 {
+				c.closeCode, c.closeReason = frame.code, frame.reason
+			}
 		}
 		c.server.metrics.Closes.WithLabelValues(monitoring.CloseCode(c.closeCode), c.closeReason).Inc()
 		if !c.opened.IsZero() {
@@ -137,30 +137,35 @@ func (c *Connection) closeWith(frame closeFrame) bool {
 		if c.server.sidebar != nil {
 			c.server.sidebar.remove(c)
 		}
-		c.releaseSocket(frame)
 		c.server.rooms.LeaveAll(c)
 		for _, grant := range grants {
 			c.server.rooms.LeaveAll(grant)
 		}
-		c.server.remove(c)
-		c.server.admission.Release(c.session.UserID)
+		c.releaseSocket(frame)
 	})
 	return closed
 }
 
 func (c *Connection) releaseSocket(frame closeFrame) {
-	switch {
-	case c.socket == nil:
-	case frame.code == 0:
-		_ = c.socket.Close()
-	default:
-		c.server.wg.Add(1)
-		go func() {
-			defer c.server.wg.Done()
-			_ = c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(frame.code, frame.reason), time.Now().Add(min(c.server.config.WriteTimeout, closeFrameTimeout)))
+	if c.socket == nil || frame.code == 0 {
+		if c.socket != nil {
 			_ = c.socket.Close()
-		}()
+		}
+		c.releaseAdmission()
+		return
 	}
+	c.server.wg.Add(1)
+	go func() {
+		defer c.server.wg.Done()
+		_ = c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(frame.code, frame.reason), time.Now().Add(min(c.server.config.WriteTimeout, closeFrameTimeout)))
+		_ = c.socket.Close()
+		c.releaseAdmission()
+	}()
+}
+
+func (c *Connection) releaseAdmission() {
+	c.server.remove(c)
+	c.server.admission.Release(c.session.UserID)
 }
 
 func (c *Connection) readLoop() {

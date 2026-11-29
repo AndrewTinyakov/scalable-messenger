@@ -5,10 +5,16 @@ import type { Message } from '../entities/message/model'
 import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
 import { EventType } from '../shared/api/generated/socket-vocabulary'
 import type { api } from '../shared/api/http'
-import type { ActivityMessage, SocketEvent } from '../shared/api/socket'
+import {
+  decodeChatActivity,
+  latestChannelChat,
+  type ActivityMessage,
+  type SocketEvent,
+} from '../shared/api/socket'
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
 import { reconnectDelay } from '../shared/lib/reconnect'
+import type { PreviewFence } from './useChatDirectory'
 
 interface MessengerSocketOptions {
   onFeatureEvent(event: SocketEvent): boolean
@@ -31,7 +37,13 @@ interface MessengerSocketOptions {
   refreshChats(full?: boolean, invalidated?: boolean): Promise<Chat[]>
   listChats(): Chat[]
   refreshChatSummary(chatId: string): Promise<void>
-  applyActivity(chatId: string, sequence: string, message: ActivityMessage): boolean
+  applyActivity(
+    chatId: string,
+    sequence: string,
+    message: ActivityMessage,
+    skipped?: number,
+  ): boolean
+  fencePreviews(chatId: string, cutoff: PreviewFence): void
   catchUp(chatId: string, fromStart?: boolean, fresh?: boolean): Promise<void>
   selectResolvedDraft(saved: SavedSend): boolean
   removeChat(chatId: string): Chat[]
@@ -44,15 +56,9 @@ interface MessengerSocketOptions {
 const PREVIEW_LENGTH = 160
 
 function activityMessage(
-  frame: Extract<SocketEvent, { type: 'sidebar_activity' | typeof EventType.MESSAGE_SAVED }>,
+  frame: Extract<SocketEvent, { type: typeof EventType.MESSAGE_SAVED }>,
   chats: Chat[],
 ): ActivityMessage | null {
-  if (frame.type === 'sidebar_activity') {
-    const { messageId, senderId, senderUsername, createdAt, preview } = frame
-    return messageId && senderId && senderUsername && createdAt && preview
-      ? { messageId, senderId, senderUsername, createdAt, preview }
-      : null
-  }
   const sender = chats
     .find((chat) => chat.id === frame.chatId)
     ?.members.find((member) => member.id === frame.senderId)
@@ -107,6 +113,7 @@ export function useMessengerSocket({
   listChats,
   refreshChatSummary,
   applyActivity,
+  fencePreviews,
   catchUp,
   selectResolvedDraft,
   removeChat,
@@ -188,10 +195,29 @@ export function useMessengerSocket({
             void refreshChats(true, true)
           if (userSeq > userSeqRef.current) userSeqRef.current = userSeq
         }
-        if (frame.type === EventType.MESSAGE_SAVED || frame.type === 'sidebar_activity') {
+        if (frame.type === EventType.LATEST) {
+          for (const item of frame.items) {
+            const chatId = latestChannelChat(item.channel)
+            const activity = chatId ? decodeChatActivity(chatId, item.data) : null
+            if (!chatId || !activity) continue
+            if (
+              !activity.message ||
+              !applyActivity(chatId, activity.sequence, activity.message, item.skipped)
+            )
+              invalidateSummary(chatId, true, activity.sequence)
+          }
+          return
+        }
+        if (frame.type === EventType.UNSUBSCRIBED) {
+          void refreshChats(false, true)
+          return
+        }
+        if (frame.type === 'history_changed' && frame.memberSeq !== undefined)
+          fencePreviews(frame.chatId, { through: frame.sequence })
+        if (frame.type === EventType.MESSAGE_SAVED) {
           const message = activityMessage(frame, listChats())
           if (!message || !applyActivity(frame.chatId, frame.sequence, message))
-            invalidateSummary(frame.chatId, frame.type === 'sidebar_activity', frame.sequence)
+            invalidateSummary(frame.chatId, false, frame.sequence)
         } else if (
           frame.type === 'message_changed' ||
           frame.type === 'history_changed' ||
@@ -360,6 +386,8 @@ export function useMessengerSocket({
     userId,
     listChats,
     refreshChatSummary,
+    applyActivity,
+    fencePreviews,
     removeChat,
     leaveHistory,
     closeChat,

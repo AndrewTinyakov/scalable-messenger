@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { decodeSocketEvent, sendSocketFrame } from './socket'
+import { decodeChatActivity, decodeSocketEvent, latestChannelChat, sendSocketFrame } from './socket'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -291,36 +291,73 @@ describe('socket event decoding', () => {
   })
 })
 
-describe('shared sidebar contracts', () => {
+describe('shared latest and presence contracts', () => {
+  const read = (name: string) =>
+    readFileSync(
+      new URL(`../../../../contracts/fixtures/valid/${name}.json`, import.meta.url),
+      'utf8',
+    )
+
   it('decodes bodyless observations and rejects extra content', () => {
-    for (const name of ['sidebar-activity', 'socket-presence', 'online-count', 'presence-config']) {
-      const raw = readFileSync(
-        new URL(`../../../../contracts/fixtures/valid/${name}.json`, import.meta.url),
-        'utf8',
-      )
+    for (const name of [
+      'latest',
+      'unsubscribed',
+      'socket-presence',
+      'online-count',
+      'presence-config',
+    ]) {
+      const raw = read(name)
       const value = JSON.parse(raw)
       expect(decodeSocketEvent(raw)).toEqual(value)
       expect(decodeSocketEvent(JSON.stringify({ ...value, body: 'forbidden' }))).toBeNull()
     }
   })
-  it('decodes a complete activity preview and rejects a partial one', () => {
-    const raw = readFileSync(
-      new URL(
-        '../../../../contracts/fixtures/valid/sidebar-activity-message.json',
-        import.meta.url,
-      ),
-      'utf8',
-    )
-    const value = JSON.parse(raw)
-    expect(decodeSocketEvent(raw)).toEqual(value)
-    const { preview: _, ...partial } = value
-    expect(decodeSocketEvent(JSON.stringify(partial))).toBeNull()
-    expect(decodeSocketEvent(JSON.stringify({ ...value, preview: 'x'.repeat(161) }))).toBeNull()
-    expect(
-      decodeSocketEvent(JSON.stringify({ ...value, preview: '😀'.repeat(160) })),
-    ).not.toBeNull()
-    expect(decodeSocketEvent(JSON.stringify({ ...value, senderUsername: 'Not Valid' }))).toBeNull()
-    expect(decodeSocketEvent(JSON.stringify({ ...value, createdAt: 'yesterday' }))).toBeNull()
+
+  it('rejects malformed latest items and removal reasons', () => {
+    const value = JSON.parse(read('latest'))
+    const item = value.items[0]
+    for (const items of [
+      [],
+      [{ ...item, skipped: -1 }],
+      [{ ...item, skipped: 1.5 }],
+      [{ ...item, data: 'text' }],
+      [{ ...item, channel: `group:${id}:live` }],
+      [{ ...item, extra: true }],
+      [item, item],
+    ])
+      expect(decodeSocketEvent(JSON.stringify({ ...value, items }))).toBeNull()
+    const removal = JSON.parse(read('unsubscribed'))
+    expect(decodeSocketEvent(JSON.stringify({ ...removal, reason: 'expired' }))).toBeNull()
+  })
+
+  it('decodes a complete latest chat preview and rejects a partial one', () => {
+    const data = JSON.parse(read('latest')).items[0].data
+    const chat = data.chatId
+    expect(latestChannelChat(`group:${chat}:latest`)).toBe(chat)
+    expect(latestChannelChat(`user:${chat}:latest`)).toBeNull()
+    expect(decodeChatActivity(chat, data)).toEqual({
+      chatId: chat,
+      sequence: data.sequence,
+      message: {
+        messageId: data.messageId,
+        senderId: data.senderId,
+        senderUsername: data.senderUsername,
+        createdAt: data.createdAt,
+        preview: data.preview,
+      },
+    })
+    expect(decodeChatActivity(chat, { chatId: chat, sequence: data.sequence })).toEqual({
+      chatId: chat,
+      sequence: data.sequence,
+    })
+    const { preview: _, ...partial } = data
+    expect(decodeChatActivity(chat, partial)).toBeNull()
+    expect(decodeChatActivity(chat, { ...data, preview: 'x'.repeat(161) })).toBeNull()
+    expect(decodeChatActivity(chat, { ...data, preview: '😀'.repeat(160) })).not.toBeNull()
+    expect(decodeChatActivity(chat, { ...data, senderUsername: 'Not Valid' })).toBeNull()
+    expect(decodeChatActivity(chat, { ...data, createdAt: 'yesterday' })).toBeNull()
+    expect(decodeChatActivity(chat, { ...data, body: 'forbidden' })).toBeNull()
+    expect(decodeChatActivity('01ARZ3NDEKTSV4RRFFQ69G5FB1', data)).toBeNull()
   })
 })
 

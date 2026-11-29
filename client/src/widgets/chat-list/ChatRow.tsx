@@ -186,7 +186,7 @@ export const ChatRow = memo(function ChatRow({
               className={`unread-badge ${muted ? 'muted' : ''}`}
               aria-label={`${unread} unread messages`}
             >
-              {formatUnread(unread, chat.unreadCountCapped)}
+              {formatUnread(unread, chat.unreadCountCapped || chat.unreadEstimated)}
             </span>
           )}
           {marked && (

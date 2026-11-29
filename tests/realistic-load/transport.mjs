@@ -218,10 +218,10 @@ export class Http {
 
 const chatEvents = new Set([
   'message_saved', 'message_changed', 'reads_changed', 'history_changed', 'chat_preferences_changed',
-  'pins_changed', 'sidebar_activity', 'subscribed', 'chat_created', 'membership_changed',
+  'pins_changed', 'subscribed', 'chat_created', 'membership_changed',
   'member_removed', 'recovery_failed', 'subscription_expired', 'chat_deleted',
 ]);
-const knownEvents = new Set([...chatEvents, 'queued', 'send_rejected', 'error', 'presence', 'online_count', 'presence_config', 'session_revoked']);
+const knownEvents = new Set([...chatEvents, 'queued', 'send_rejected', 'error', 'presence', 'online_count', 'presence_config', 'session_revoked', 'latest', 'unsubscribed']);
 
 export class Socket {
   closed = false;

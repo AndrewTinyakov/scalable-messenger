@@ -10,7 +10,7 @@ import { useConversationFeatures } from '../features/conversation/useConversatio
 import { useMessagePins } from '../features/message-pins/useMessagePins'
 import { watchActivity, type Activity } from '../features/presence/activity'
 import { PresenceStore } from '../features/presence/presenceStore'
-import { ChatKind } from '../shared/api/generated/socket-vocabulary'
+import { ChatKind, FrameType } from '../shared/api/generated/socket-vocabulary'
 import { api } from '../shared/api/http'
 import {
   groupRoom,
@@ -149,7 +149,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     (frame: OutgoingSocketFrame | null) => {
       const socket = socketRef.current
       if (!frame || socket?.readyState !== WebSocket.OPEN) return
-      if (frame.type === 'watch_sidebar') {
+      if (frame.type === FrameType.WATCH) {
         watchPacer.offer(frame)
         return
       }
@@ -196,6 +196,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     rememberChat,
     refreshChatSummary,
     applyActivity,
+    fencePreviews,
     applyPreferences,
     applyPinnedOrder,
     markRead,
@@ -270,6 +271,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     onReadPending: markRead,
     onReadCommitted: settleRead,
     onReadFailed: settleRead,
+    onPreviewCutoff: fencePreviews,
     fail: setError,
   })
   const pins = useMessagePins(
@@ -514,6 +516,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     listChats,
     refreshChatSummary,
     applyActivity,
+    fencePreviews,
     catchUp,
     selectResolvedDraft,
     removeChat,

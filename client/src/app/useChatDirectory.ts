@@ -11,6 +11,9 @@ import type { ActivityMessage } from '../shared/api/socket'
 
 type SessionApi = ReturnType<typeof api.forSession>
 const UNREAD_WINDOW = 256
+export const ESTIMATE_QUIET_MS = 5000
+
+export type PreviewFence = { through?: string; messageIds?: string[] }
 
 interface ChatDirectoryOptions {
   sessionApi: SessionApi
@@ -56,7 +59,7 @@ export function useChatDirectory({
       return read &&
         (BigInt(read.through) >= BigInt(chat.lastSequence) ||
           (read.pending && selectedIdRef.current === chat.id))
-        ? { ...chat, unreadCount: 0, unreadCountCapped: false }
+        ? { ...chat, unreadCount: 0, unreadCountCapped: false, unreadEstimated: undefined }
         : { unreadCount: 0, unreadCountCapped: false, ...chat }
     },
     [selectedIdRef],
@@ -293,6 +296,7 @@ export function useChatDirectory({
         lastSequence: chat.lastSequence,
         unreadCount: chat.unreadCount,
         unreadCountCapped: chat.unreadCountCapped,
+        unreadEstimated: undefined,
         activityAt: chat.activityAt,
         pinnedRank: chat.pinnedRank,
         mutedUntil: chat.mutedUntil,
@@ -337,21 +341,80 @@ export function useChatDirectory({
     },
     [refreshChatSummary],
   )
+  const previewFences = useRef(new Map<string, { through: bigint; messageIds: Set<string> }>())
+  const estimateTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const timers = estimateTimers.current
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer)
+      timers.clear()
+    }
+  }, [sessionApi])
+  const fenced = useCallback((chatId: string, sequence: string, messageId?: string) => {
+    const fence = previewFences.current.get(chatId)
+    return Boolean(
+      fence &&
+      (BigInt(sequence) <= fence.through ||
+        (messageId !== undefined && fence.messageIds.has(messageId))),
+    )
+  }, [])
+  const fencePreviews = useCallback(
+    (chatId: string, cutoff: PreviewFence) => {
+      const fence = previewFences.current.get(chatId) ?? {
+        through: 0n,
+        messageIds: new Set<string>(),
+      }
+      if (cutoff.through !== undefined && BigInt(cutoff.through) > fence.through)
+        fence.through = BigInt(cutoff.through)
+      for (const id of cutoff.messageIds ?? []) fence.messageIds.add(id)
+      while (fence.messageIds.size > 500)
+        fence.messageIds.delete(fence.messageIds.values().next().value!)
+      previewFences.current.delete(chatId)
+      previewFences.current.set(chatId, fence)
+      if (previewFences.current.size > 1000)
+        previewFences.current.delete(previewFences.current.keys().next().value!)
+      const shown = chatsRef.current.find((chat) => chat.id === chatId)?.lastMessage
+      if (shown && fenced(chatId, shown.sequence, shown.id))
+        void refreshChatSummary(chatId).catch(() => {})
+    },
+    [fenced, refreshChatSummary],
+  )
+  const settleEstimateLater = useCallback(
+    (chatId: string) => {
+      clearTimeout(estimateTimers.current.get(chatId))
+      estimateTimers.current.set(
+        chatId,
+        setTimeout(() => {
+          estimateTimers.current.delete(chatId)
+          if (activeRef.current) void refreshChatSummary(chatId).catch(() => {})
+        }, ESTIMATE_QUIET_MS),
+      )
+    },
+    [refreshChatSummary],
+  )
   const applyActivity = useCallback(
-    (chatId: string, sequence: string, message: ActivityMessage): boolean => {
+    (chatId: string, sequence: string, message: ActivityMessage, skipped?: number): boolean => {
       const existing = chatsRef.current.find((chat) => chat.id === chatId)
       if (!existing || removedChatRef.current.has(chatId)) return true
       if (BigInt(existing.lastSequence) >= BigInt(sequence)) return true
-      if (BigInt(existing.lastSequence) + 1n !== BigInt(sequence)) return false
+      if (fenced(chatId, sequence, message.messageId)) return false
+      if (skipped === undefined && BigInt(existing.lastSequence) + 1n !== BigInt(sequence))
+        return false
       const unread = existing.unreadCount ?? 0
       const fromOther = message.senderId !== userId
-      if (fromOther && !existing.unreadCountCapped && unread + 1 >= UNREAD_WINDOW) return false
+      const estimated = Boolean(existing.unreadEstimated) || (skipped ?? 0) > 0
+      const counted = existing.unreadCountCapped
+        ? unread
+        : unread + (fromOther ? 1 : 0) + (skipped ?? 0)
+      if (!estimated && fromOther && !existing.unreadCountCapped && counted >= UNREAD_WINDOW)
+        return false
       appliedSummaryGenerationsRef.current.set(chatId, ++requestGenerationRef.current)
       const updated = applyOptimisticRead({
         ...existing,
         lastSequence: sequence,
         activityAt: message.createdAt,
-        unreadCount: fromOther && !existing.unreadCountCapped ? unread + 1 : unread,
+        unreadCount: Math.min(counted, UNREAD_WINDOW),
+        unreadEstimated: estimated || undefined,
         lastMessage: {
           id: message.messageId,
           sequence,
@@ -368,10 +431,29 @@ export function useChatDirectory({
       chatsRef.current = next
       setChats(next)
       recordLatest(chatId, sequence)
+      if (updated.unreadEstimated) {
+        if (selectedIdRef.current === chatId) void refreshChatSummary(chatId).catch(() => {})
+        else settleEstimateLater(chatId)
+      }
       return true
     },
-    [userId, recordLatest, applyOptimisticRead],
+    [
+      userId,
+      recordLatest,
+      applyOptimisticRead,
+      fenced,
+      selectedIdRef,
+      refreshChatSummary,
+      settleEstimateLater,
+    ],
   )
+  useEffect(() => {
+    if (!selectedId || !chatsRef.current.find((chat) => chat.id === selectedId)?.unreadEstimated)
+      return
+    clearTimeout(estimateTimers.current.get(selectedId))
+    estimateTimers.current.delete(selectedId)
+    void refreshChatSummary(selectedId).catch(() => {})
+  }, [selectedId, refreshChatSummary])
   const applyPreferences = useCallback((chatId: string, preferences: ChatPreferences) => {
     appliedSummaryGenerationsRef.current.set(chatId, ++requestGenerationRef.current)
     const next = chatsRef.current
@@ -411,6 +493,7 @@ export function useChatDirectory({
     rememberChat,
     refreshChatSummary,
     applyActivity,
+    fencePreviews,
     applyPreferences,
     applyPinnedOrder,
     markRead,

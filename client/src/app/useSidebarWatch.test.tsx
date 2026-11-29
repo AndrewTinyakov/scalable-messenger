@@ -55,13 +55,38 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-it('follows activity for the selected chat and presence for every loaded direct peer', async () => {
+const group: Chat = {
+  id: '01ARZ3NDEKTSV4RRFFQ69G5FAY',
+  kind: ChatKind.GROUP,
+  members: [alice],
+  memberCount: 3,
+  lastSequence: '1',
+  name: 'Team',
+}
+
+it('watches latest channels for loaded groups once, without renewal', async () => {
+  await act(async () => root.render(<Harness selectedChat={group} loaded={[direct, group]} />))
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000)
+  })
+  expect(sent).toEqual([
+    {
+      type: 'watch',
+      version: 1,
+      mode: 'latest',
+      window: 1000,
+      channels: [`group:${group.id}:latest`],
+    },
+  ])
+})
+
+it('follows presence for every loaded direct peer without watching direct chats', async () => {
   const watched: OutgoingSocketFrame[] = []
   presence.connect((frame) => watched.push(frame))
   await act(async () => root.render(<Harness selectedChat={direct} loaded={[direct]} />))
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1300)
   })
-  expect(sent).toEqual([{ type: 'watch_sidebar', version: 1, chatIds: [direct.id] }])
+  expect(sent).toEqual([{ type: 'watch', version: 1, mode: 'latest', window: 1000, channels: [] }])
   expect(watched.at(-1)).toEqual({ type: 'watch_presence', version: 1, add: [bob.id], remove: [] })
 })

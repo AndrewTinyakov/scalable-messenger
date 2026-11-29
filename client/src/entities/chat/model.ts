@@ -1,7 +1,7 @@
 import type { components } from '../../shared/api/generated/schema'
 import { ChatKind } from '../../shared/api/generated/socket-vocabulary'
 
-export type Chat = components['schemas']['ChatResponse']
+export type Chat = components['schemas']['ChatResponse'] & { unreadEstimated?: boolean }
 
 export function chatTitle(chat: Chat, myId: string): string {
   if (chat.kind === ChatKind.GROUP) return chat.name || 'Untitled group'

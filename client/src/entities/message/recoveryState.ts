@@ -513,10 +513,19 @@ export class RecoveryState {
     const keepNewerCurrent = Boolean(
       currentLatest && fetchedLatest && BigInt(currentLatest) > BigInt(fetchedLatest),
     )
-    const shown = keepNewerCurrent ? current : visible
-    const replaced = (moveViewport || current.length === 0) && !keepNewerCurrent
+    const pageThrough = snapshot?.snapshotSequence ?? fetchedLatest ?? '0'
+    const replayed =
+      keepNewerCurrent && (moveViewport || initialize)
+        ? mergeMessages(
+            visible,
+            current.filter((message) => BigInt(message.sequence) > BigInt(pageThrough)),
+          )
+        : null
+    const shown = replayed ?? (keepNewerCurrent ? current : visible)
+    const replaced =
+      replayed !== null || ((moveViewport || current.length === 0) && !keepNewerCurrent)
     if (replaced) {
-      this.windows = { ...this.windows, [chatId]: visible }
+      this.windows = { ...this.windows, [chatId]: shown }
       this.detachedWindows.delete(chatId)
     }
     const latest = keepNewerCurrent ? currentLatest : fetchedLatest

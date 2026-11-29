@@ -23,6 +23,7 @@ interface Options {
   onReadPending?(chatId: string, through: string): void
   onReadCommitted?(chatId: string, through: string): void
   onReadFailed?(chatId: string): void
+  onPreviewCutoff?(chatId: string, cutoff: { through?: string; messageIds?: string[] }): void
   fail(message: string): void
 }
 
@@ -385,6 +386,10 @@ export function useConversationFeatures(options: Options) {
           throw cause
         })
       deletionRequests.current.delete(key)
+      current.onPreviewCutoff?.(
+        id,
+        target === 'MESSAGES' ? { messageIds: ids } : { through: result.clearedThroughSequence },
+      )
       current.recovery.observe(id, {
         ...(scope === 'EVERYONE' ? { mutationSeq: result.seq } : {}),
         visibilitySeq: result.visibilitySeq,

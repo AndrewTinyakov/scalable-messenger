@@ -19,6 +19,18 @@ export function groupRoom(chatId: string): string {
   return `group:${chatId}`
 }
 
+const LATEST_CHANNEL = /^([a-z]{1,32}):([0-7][0-9A-HJKMNP-TV-Z]{25}):latest$/
+export const LATEST_WINDOW_MS = 1000
+
+export function latestChannel(chatId: string): string {
+  return `group:${chatId}:latest`
+}
+
+export function latestChannelChat(channel: string): string | null {
+  const match = LATEST_CHANNEL.exec(channel)
+  return match && match[1] === 'group' ? match[2] : null
+}
+
 export type RecoveryFrame =
   | { type: typeof FrameType.DISMISSED; version: 1; chatId: string; sequence: string }
   | {
@@ -62,7 +74,7 @@ export type PresenceConfig = {
   releaseAfterHiddenMs: number
 }
 export type OutgoingSocketFrame =
-  | { type: 'watch_sidebar'; version: 1; chatIds: string[] }
+  | { type: typeof FrameType.WATCH; version: 1; mode: 'latest'; window: number; channels: string[] }
   | { type: 'watch_presence'; version: 1; reset?: boolean; add?: string[]; remove?: string[] }
   | { type: 'watch_online_count'; version: 1; chatId?: string }
   | { type: 'activity'; version: 1; active: boolean; visible: boolean }
@@ -100,8 +112,11 @@ const activityMessageFields = [
   'preview',
 ] as const
 const USERNAME = /^[a-z0-9_]{3,40}$/
+export type LatestItem = { channel: string; data: Record<string, unknown>; skipped: number }
+export type ChatActivity = { chatId: string; sequence: string; message?: ActivityMessage }
 export type SocketEvent = { version: 1 } & (
-  | ({ type: 'sidebar_activity'; chatId: string; sequence: string } & Partial<ActivityMessage>)
+  | { type: typeof EventType.LATEST; items: LatestItem[] }
+  | { type: typeof EventType.UNSUBSCRIBED; channel: string; reason: 'revoked' | 'closed' }
   | ({
       type: 'history_changed'
       chatId: string
@@ -179,7 +194,8 @@ const messageFields = [
   'replyVersion',
 ]
 const eventFields = {
-  sidebar_activity: ['chatId', 'sequence', ...activityMessageFields],
+  [EventType.LATEST]: ['items'],
+  [EventType.UNSUBSCRIBED]: ['channel', 'reason'],
   history_changed: [...liveFields, 'chatId', 'sequence', 'seq', 'memberSeq'],
   message_changed: [...liveFields, ...messageFields, 'seq'],
   chat_deleted: [...liveFields, 'chatId', 'seq'],
@@ -235,6 +251,51 @@ function isRoom(value: unknown): value is string {
   )
 }
 
+function isLatestItem(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    Object.keys(item).length === 3 &&
+    typeof item.channel === 'string' &&
+    LATEST_CHANNEL.test(item.channel) &&
+    isRecord(item.data) &&
+    isCount(item.skipped)
+  )
+}
+
+export function decodeChatActivity(
+  chatId: string,
+  data: Record<string, unknown>,
+): ChatActivity | null {
+  const allowed = ['chatId', 'sequence', ...activityMessageFields]
+  if (Object.keys(data).some((key) => !allowed.includes(key))) return null
+  if (data.chatId !== chatId || !isSequence(data.sequence) || data.sequence === '0') return null
+  const present = activityMessageFields.filter((key) => key in data).length
+  if (present === 0) return { chatId, sequence: data.sequence as string }
+  if (
+    present !== activityMessageFields.length ||
+    !isId(data.messageId) ||
+    !isId(data.senderId) ||
+    typeof data.senderUsername !== 'string' ||
+    !USERNAME.test(data.senderUsername) ||
+    !isDateTime(data.createdAt) ||
+    typeof data.preview !== 'string' ||
+    data.preview.length === 0 ||
+    [...data.preview].length > 160
+  )
+    return null
+  return {
+    chatId,
+    sequence: data.sequence as string,
+    message: {
+      messageId: data.messageId as string,
+      senderId: data.senderId as string,
+      senderUsername: data.senderUsername,
+      createdAt: data.createdAt as string,
+      preview: data.preview,
+    },
+  }
+}
+
 export function decodeSocketEvent(data: unknown): SocketEvent | null {
   if (typeof data !== 'string' || data.length > 65536) return null
   let frame: unknown
@@ -274,22 +335,20 @@ export function decodeSocketEvent(data: unknown): SocketEvent | null {
     case 'history_changed':
       valid = live && isId(frame.chatId) && isSequence(frame.sequence)
       break
-    case 'sidebar_activity': {
-      const present = activityMessageFields.filter((key) => key in frame).length
+    case EventType.LATEST:
       valid =
-        isId(frame.chatId) &&
-        isSequence(frame.sequence) &&
-        frame.sequence !== '0' &&
-        (present === 0 ||
-          (present === activityMessageFields.length &&
-            typeof frame.senderUsername === 'string' &&
-            USERNAME.test(frame.senderUsername) &&
-            isDateTime(frame.createdAt) &&
-            typeof frame.preview === 'string' &&
-            frame.preview.length > 0 &&
-            [...frame.preview].length <= 160))
+        Array.isArray(frame.items) &&
+        frame.items.length > 0 &&
+        frame.items.length <= 100 &&
+        frame.items.every(isLatestItem) &&
+        new Set(frame.items.map((item) => (item as LatestItem).channel)).size === frame.items.length
       break
-    }
+    case EventType.UNSUBSCRIBED:
+      valid =
+        typeof frame.channel === 'string' &&
+        LATEST_CHANNEL.test(frame.channel) &&
+        (frame.reason === 'revoked' || frame.reason === 'closed')
+      break
     case 'presence':
       valid =
         Array.isArray(frame.statuses) &&

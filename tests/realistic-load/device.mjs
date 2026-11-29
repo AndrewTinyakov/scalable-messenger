@@ -41,6 +41,7 @@ export class Device {
   views = new Map();
   roomCursors = new Map();
   summaries = new Map();
+  estimates = new Map();
   connection = 0;
   selection = 0;
   selectionEndedAt = new Map();
@@ -157,22 +158,33 @@ export class Device {
     });
   }
 
+  estimateLater(id) {
+    clearTimeout(this.estimates.get(id));
+    this.estimates.set(id, setTimeout(() => {
+      this.estimates.delete(id);
+      if (this.phase !== 'closed') this.summaryLater(id, false);
+    }, 5000));
+  }
+
   replaceRow(chat) {
     check(isId(chat?.id) && isSeq(chat.lastSequence), 'invalidChat');
     this.directory = this.directory.map(row => row.id === chat.id ? { ...row, ...chat } : row);
   }
 
-  applyActivity(id, sequence, message) {
+  applyActivity(id, sequence, message, skipped) {
     const row = this.directory.find(item => item.id === id);
     if (!row || !greater(sequence, row.lastSequence)) return true;
-    if (BigInt(row.lastSequence) + 1n !== BigInt(sequence)) return false;
+    if (skipped === undefined && BigInt(row.lastSequence) + 1n !== BigInt(sequence)) return false;
     const fromOther = message.senderId !== this.credentials.userId;
     const unread = row.unreadCount ?? 0;
-    if (fromOther && !row.unreadCountCapped && unread + 1 >= 256) return false;
-    this.state.metrics.count('sidebar.appliedLocally');
+    const estimated = Boolean(row.unreadEstimated) || (skipped ?? 0) > 0;
+    const counted = row.unreadCountCapped ? unread : unread + (fromOther ? 1 : 0) + (skipped ?? 0);
+    if (!estimated && fromOther && !row.unreadCountCapped && counted >= 256) return false;
+    this.state.metrics.count(estimated ? 'sidebar.estimatedLocally' : 'sidebar.appliedLocally');
+    if (estimated) this.estimateLater(id);
     this.replaceRow({
-      ...row, lastSequence: sequence, activityAt: message.createdAt,
-      unreadCount: fromOther && !row.unreadCountCapped ? unread + 1 : unread,
+      ...row, lastSequence: sequence, activityAt: message.createdAt, unreadEstimated: estimated || undefined,
+      unreadCount: Math.min(counted, 256),
       lastMessage: {
         id: message.messageId, sequence, senderId: message.senderId, senderUsername: message.senderUsername,
         createdAt: message.createdAt, bodyPreview: message.preview, deleted: false,
@@ -182,7 +194,6 @@ export class Device {
   }
 
   activityMessage(frame) {
-    if (frame.type === 'sidebar_activity') return frame.messageId ? frame : null;
     const sender = this.directory.find(row => row.id === frame.chatId)?.members?.find(member => member.id === frame.senderId);
     return sender ? { ...frame, senderUsername: sender.username, preview: [...frame.body].slice(0, 160).join('') } : null;
   }
@@ -252,7 +263,8 @@ export class Device {
   }
 
   sidebar() {
-    this.offerWatch({ type: 'watch_sidebar', chatIds: this.directory.slice(0, 14).map(chat => chat.id).sort() });
+    const channels = this.directory.slice(0, 14).filter(chat => chat.kind === 'GROUP').map(chat => `group:${chat.id}:latest`).sort();
+    this.offerWatch({ type: 'watch', mode: 'latest', window: 1000, channels });
   }
 
   session(work) {
@@ -329,6 +341,8 @@ export class Device {
 
   async close() {
     this.phase = 'closed';
+    for (const timer of this.estimates.values()) clearTimeout(timer);
+    this.estimates.clear();
     this.selected = null;
     this.watch.clear();
     this.summaries.clear();
@@ -657,9 +671,22 @@ export class Device {
     const { metrics } = this.state;
     const { type, chatId } = frame;
     metrics.count('frame.' + type);
-    if (type === 'message_saved' || type === 'sidebar_activity') {
+    if (type === 'latest') {
+      for (const item of frame.items) {
+        const latestChat = /^group:([0-7][0-9A-HJKMNP-TV-Z]{25}):latest$/.exec(item.channel)?.[1];
+        const data = item.data;
+        if (!latestChat || data?.chatId !== latestChat || !isSeq(data.sequence)) continue;
+        if (!data.messageId || !this.applyActivity(latestChat, data.sequence, data, item.skipped)) this.summaryLater(latestChat, true, data.sequence);
+      }
+      return;
+    }
+    if (type === 'unsubscribed') {
+      this.backgroundTask('sidebar.directory', () => this.refreshDirectory());
+      return;
+    }
+    if (type === 'message_saved') {
       const message = this.activityMessage(frame);
-      if (!message || !this.applyActivity(chatId, frame.sequence, message)) this.summaryLater(chatId, type === 'sidebar_activity', frame.sequence);
+      if (!message || !this.applyActivity(chatId, frame.sequence, message)) this.summaryLater(chatId, false, frame.sequence);
     } else if (type === 'message_changed' || type === 'history_changed' ||
         (type === 'reads_changed' && frame.memberSeq !== undefined)) {
       this.summaryLater(chatId, false);

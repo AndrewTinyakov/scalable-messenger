@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Chat } from '../entities/chat/model'
 import type { PresenceStore } from '../features/presence/presenceStore'
 import { useWatch } from '../features/presence/usePresence'
-import { ChatKind } from '../shared/api/generated/socket-vocabulary'
-import type { OutgoingSocketFrame } from '../shared/api/socket'
+import { ChatKind, FrameType } from '../shared/api/generated/socket-vocabulary'
+import { LATEST_WINDOW_MS, latestChannel, type OutgoingSocketFrame } from '../shared/api/socket'
 import { isId } from '../shared/lib/validation'
 
 interface Options {
@@ -22,27 +22,32 @@ export function useSidebarWatch(options: Options) {
   const [visible, setVisible] = useState<string[]>([])
   const watchSidebarPeers = useCallback((chatIds: string[]) => setVisible(chatIds), [])
   const selected = options.selectedChat?.id
-  const key = useMemo(
-    () =>
-      [...new Set([...(selected ? [selected] : []), ...visible].filter(isId))]
-        .slice(0, 100)
-        .sort()
-        .join(','),
-    [selected, visible],
+  const loaded = options.listChats()
+  const groups = new Set(
+    loaded.filter((chat) => chat.kind === ChatKind.GROUP).map((chat) => chat.id),
   )
+  const key = [...new Set([...(selected ? [selected] : []), ...visible])]
+    .filter((id) => isId(id) && groups.has(id))
+    .slice(0, 100)
+    .sort()
+    .join(',')
   useEffect(() => {
     if (!options.connected) return
-    const ids = key ? key.split(',') : []
-    const send = () => current.current.send({ type: 'watch_sidebar', version: 1, chatIds: ids })
-    const debounce = setTimeout(send, 250)
-    const renewal = setInterval(send, 20000 + Math.random() * 3000)
-    return () => {
-      clearTimeout(debounce)
-      clearInterval(renewal)
-    }
+    const channels = key ? key.split(',').map(latestChannel) : []
+    const debounce = setTimeout(
+      () =>
+        current.current.send({
+          type: FrameType.WATCH,
+          version: 1,
+          mode: 'latest',
+          window: LATEST_WINDOW_MS,
+          channels,
+        }),
+      250,
+    )
+    return () => clearTimeout(debounce)
   }, [key, options.connected, options.connectionGeneration])
   const visibleSet = new Set(visible)
-  const loaded = options.listChats()
   const peers = [
     ...loaded.filter((chat) => visibleSet.has(chat.id)),
     ...loaded.filter((chat) => !visibleSet.has(chat.id)),

@@ -2,8 +2,8 @@ import type { components } from '../../shared/api/generated/schema'
 import { advanceSend, type ForwardSource, type PendingSend, type SendState } from './model'
 import {
   backOff,
+  dispatchable,
   laneOf,
-  LEGACY_SEND_LANE,
   SEND_GAP_MS,
   SEND_WINDOW,
   sendLanes,
@@ -112,7 +112,11 @@ export class SendRequests {
     const send: PendingSend = {
       chatId,
       recipientId,
-      lane: recipientId || peerId ? `direct:${recipientId ?? peerId}` : chatId,
+      lane:
+        recipientId || peerId
+          ? `direct:${recipientId ?? peerId}`
+          : ([...this.sends].reverse().find((item) => item.chatId === chatId && item.lane)?.lane ??
+            chatId),
       requestId: this.adapters.createId(),
       body: trimmed,
       ...(replyToMessageId ? { replyToMessageId } : {}),
@@ -276,7 +280,7 @@ export class SendRequests {
   private step(): void {
     if (!this.adapters.isConnected()) return this.armPacer(Infinity)
     const now = this.adapters.now()
-    const lanes = sendLanes(this.sends)
+    const lanes = sendLanes(dispatchable(this.sends))
     for (const [key, lane] of this.lanes)
       if (!lanes.has(key) && now - lane.lastDispatchAt > CONFIRMATION_CHECK_MS)
         this.lanes.delete(key)
@@ -284,8 +288,7 @@ export class SendRequests {
     for (const flight of this.flights.values()) if (flight.phase === 'awaiting-answer') answering++
     let next: { send: PendingSend; lane: LaneState } | undefined
     let wakeAt = Infinity
-    const legacy = lanes.get(LEGACY_SEND_LANE)
-    for (const [key, queue] of legacy ? [[LEGACY_SEND_LANE, legacy] as const] : lanes) {
+    for (const [key, queue] of lanes) {
       const head = queue[0]
       if (
         this.unverified.has(head.requestId) ||

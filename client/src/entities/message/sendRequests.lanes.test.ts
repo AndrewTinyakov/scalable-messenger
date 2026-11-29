@@ -279,7 +279,7 @@ describe('per-conversation send lanes', () => {
   it('sends stored requests without a lane in their stored order before any newer request', async () => {
     const fixture = laneFixture([
       { ...legacy(id(100), 'queued', draftChatId), recipientId },
-      legacy(id(101), 'sending', resolvedChatId),
+      { ...legacy(id(99), 'sending', resolvedChatId), createdAt: '2026-09-28T09:00:00Z' },
       legacy(id(102), 'sending', otherChatId),
     ])
     await fixture.requests.reconcile(true)
@@ -297,12 +297,39 @@ describe('per-conversation send lanes', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(fixture.sent.slice(1, 4).map((send) => send.requestId)).toEqual([
       id(100),
-      id(101),
+      id(99),
       id(102),
     ])
     expect(bodies(fixture).slice(4).sort()).toEqual(['c1', 'd1', 'g1'])
     expect(bodies(fixture).indexOf('d1')).toBeLessThan(bodies(fixture).indexOf('c1'))
     expect(fixture.sent[1]).not.toHaveProperty('lane')
+  })
+
+  it('treats each stored request without a lane as a barrier at its stored position', async () => {
+    const fixture = laneFixture([
+      pending(id(100), 'sending', resolvedChatId),
+      { ...legacy(id(101), 'sending', draftChatId), recipientId },
+      pending(id(102), 'sending', otherChatId),
+    ])
+    fixture.adapters.send = (send) => fixture.sent.push(send)
+    await fixture.requests.reconcile(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100)])
+    fixture.requests.saved(id(100), resolvedChatId, messageId)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100), id(101)])
+    fixture.requests.saved(id(101), resolvedChatId, messageId)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100), id(101), id(102)])
+  })
+
+  it('reuses the lane of earlier sends to a chat whose peer is not known at send time', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(resolvedChatId, 'c1', undefined, undefined, recipientId)
+    fixture.requests.start(resolvedChatId, 'f2')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['c1'])
+    expect(fixture.requests.list()[1].lane).toBe(`direct:${recipientId}`)
   })
 
   it('spaces dispatches across chats by the pacing gap', async () => {

@@ -31,6 +31,12 @@ export function sendLanes(sends: PendingSend[]): Map<string, PendingSend[]> {
   return lanes
 }
 
+export function dispatchable(sends: PendingSend[]): PendingSend[] {
+  const unresolved = sends.filter(isUnresolved)
+  const barrier = unresolved.findIndex((send) => !send.lane)
+  return barrier < 0 ? unresolved : unresolved.slice(0, Math.max(barrier, 1))
+}
+
 export function backOff(previous: SendBackoff | undefined, now: number): SendBackoff {
   const failures = Math.min((previous?.failures ?? 0) + 1, MAX_SEND_FAILURES)
   return {

@@ -42,8 +42,11 @@
 - **Last message summary** is the latest viewer-visible message among a chat's newest 256 stored candidates, with its identity, sequence, sender ID and current username, creation time, and a preview of at most 160 Unicode characters. A null summary means no candidate in that window is visible; older visible history can still exist. Summary reads do not advance human reads or device recovery.
 - **Window unread count** counts visible messages by other authors above the account's read-through in the newest 256 stored candidates. A saturated window makes the count a lower bound, including when that bound is zero; it does not measure a sequence difference.
 - **Chat activity** is the time of the most recent accepted send in a chat. Empty chats use the viewer's membership join time when ordered in the directory.
-- **Sidebar watch** is a bounded selection of chat rows whose group activity is observed separately from the selected conversation. Presence is observed through the presence watch.
-- **Sidebar activity hint** is a bodyless indication that a watched group has accepted a message. It requests an authoritative summary refresh and proves neither application nor human reading.
+- **Latest subscription** is a connection's conflated subscription to a channel's newest compact value, such as a group's newest message preview. While its channel is busy it delivers at most one value per window; a value published after a quiet window is eligible at once, subject to the connection's one frame per tick and frame size limit. Each delivery reports how many values it skipped. It never proves application or human reading. Presence is observed through the presence watch.
+- **Latest channel** is a room's compact companion, published with the room's live event and cursor. It carries the newest value, or a revocation or closure that applies in room order.
+- **Skipped values** are publications a latest subscription did not deliver because a newer value replaced them or a feed gap hid them. Skipped values turn a chat row's unread count into an estimate until the exact row is fetched.
+- **Preview fence** is a device's knowledge of a personal deletion, clear or personal history change in one chat. Previews at or below it are never applied locally.
+- **Lingering stream** is a group stream subscription kept briefly after the chat closes, so returning to it reuses the subscription.
 
 - **Pinned chat** is an account's ordered sidebar shortcut, at most ten per account. Pinned chats lead the first directory page; activity keysets cover only unpinned chats. Hiding a chat for yourself unpins it.
 - **Mute** silences an account's alerts for one chat until a time or forever. An expired mute reads as unmuted without cleanup.

@@ -5,7 +5,8 @@ socketFrames:
     membership authorization and renewal. queued follows a RabbitMQ publisher confirm; message_saved and send_rejected follow a committed
     SQL result. received_message releases one live notification without advancing recovery. applied records device application; dismissed
     advances the recovery baseline without claiming application. Clients catch up from SQL history after recovery_failed or a slow-client
-    disconnect.
+    disconnect. watch replaces the connection's latest subscriptions; latest carries at most one conflated value per channel per frame,
+    and unsubscribed reports a revoked or closed channel after every value authorized before it.
   messages:
     SocketSendV1:
       $ref: ../messages.yaml#/messages/SocketSendV1
@@ -65,7 +66,9 @@ socketFrames:
       $ref: ../messages.yaml#/messages/SocketPresenceV1
     SocketHistoryChangedV1:
       $ref: ../messages.yaml#/messages/SocketHistoryChangedV1
-    SocketWatchSidebarV1:
-      $ref: ../messages.yaml#/messages/SocketWatchSidebarV1
-    SocketSidebarActivityV1:
-      $ref: ../messages.yaml#/messages/SocketSidebarActivityV1
+    SocketWatchV1:
+      $ref: ../messages.yaml#/messages/SocketWatchV1
+    SocketLatestV1:
+      $ref: ../messages.yaml#/messages/SocketLatestV1
+    SocketUnsubscribedV1:
+      $ref: ../messages.yaml#/messages/SocketUnsubscribedV1

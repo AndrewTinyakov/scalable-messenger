@@ -39,6 +39,8 @@ type authorizationServer struct {
 	sessionID string
 	revoked   bool
 	batches   []int
+
+	channelResponse []string
 }
 
 func (s *authorizationServer) validate(ctx context.Context, sessionID string) error {
@@ -91,6 +93,16 @@ func (s *authorizationServer) AuthorizeGroups(ctx context.Context, request *auth
 		return nil, err
 	}
 	return &authorization.AuthorizeGroupsResponse{AuthorizedChatIds: request.GetChatIds()}, nil
+}
+
+func (s *authorizationServer) AuthorizeChannels(ctx context.Context, request *authorization.AuthorizeChannelsRequest) (*authorization.AuthorizeChannelsResponse, error) {
+	if err := s.validate(ctx, request.GetSessionId()); err != nil {
+		return nil, err
+	}
+	if s.channelResponse != nil {
+		return &authorization.AuthorizeChannelsResponse{AuthorizedChannels: s.channelResponse}, nil
+	}
+	return &authorization.AuthorizeChannelsResponse{AuthorizedChannels: request.GetChannels()[:1]}, nil
 }
 
 const maxPresenceRequestBytes = 8192
@@ -238,18 +250,43 @@ func TestClientUsesMutualTLSAndSessionIDs(t *testing.T) {
 			room, groupErr := client.AuthorizeGroup(ctx, service.sessionID, "chat")
 			allowed, batchErr := client.AuthorizeGroups(ctx, service.sessionID, []string{"chat", "other"})
 			live, liveErr := client.ValidateSessions(ctx, []string{service.sessionID})
+			channels, channelErr := client.AuthorizeChannels(ctx, service.sessionID, []string{"group:a:latest", "group:b:latest"})
 			want := grpcauth.Session{UserID: "user", DeviceID: "device", SessionID: service.sessionID, ExpiresAt: time.Unix(testSessionExpiry, 0)}
 			if revoked {
 				if liveErr == nil || errors.Is(liveErr, grpcauth.ErrUnauthorized) {
 					t.Errorf("failed batch validation error = %v, want a dependency error", liveErr)
 				}
-				for _, err := range []error{sessionErr, groupErr, batchErr} {
+				for _, err := range []error{sessionErr, groupErr, batchErr, channelErr} {
 					if !errors.Is(err, grpcauth.ErrUnauthorized) {
 						t.Errorf("revoked authorization error = %v", err)
 					}
 				}
+			} else if channelErr != nil || !reflect.DeepEqual(channels, map[string]bool{"group:a:latest": true}) {
+				t.Fatalf("channel authorization = %v/%v", channels, channelErr)
 			} else if sessionErr != nil || groupErr != nil || batchErr != nil || liveErr != nil || session != want || !reflect.DeepEqual(live, map[string]grpcauth.Session{service.sessionID: want}) || room != "group:chat" || !reflect.DeepEqual(allowed, map[string]bool{"chat": true, "other": true}) {
 				t.Fatalf("mutual TLS RPCs: session=%+v/%v room=%q/%v allowed=%v/%v", session, sessionErr, room, groupErr, allowed, batchErr)
+			}
+		})
+	}
+}
+
+func TestChannelAuthorizationRejectsUnrequestedOrRepeatedChannels(t *testing.T) {
+	for name, response := range map[string][]string{
+		"unrequested": {"group:c:latest"},
+		"repeated":    {"group:a:latest", "group:a:latest"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service := &authorizationServer{t: t, sessionID: strings.Repeat("a", 64), channelResponse: response}
+			address, config := startAuthorizationServer(t, newCA(t), service)
+			client, err := grpcauth.New(address, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if authorized, err := client.AuthorizeChannels(ctx, service.sessionID, []string{"group:a:latest", "group:b:latest"}); err == nil || errors.Is(err, grpcauth.ErrUnauthorized) {
+				t.Fatalf("AuthorizeChannels = %v/%v, want a malformed response error", authorized, err)
 			}
 		})
 	}

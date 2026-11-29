@@ -17,6 +17,8 @@ const (
 type Listener struct {
 	group       *subscriptionGroup
 	room        string
+	channel     string
+	decode      func(string) (Live, error)
 	inlineEvent [1]Live
 	pending     []Live
 	head        int
@@ -30,9 +32,9 @@ type Listener struct {
 	terminalErr error
 }
 
-func newListener(group *subscriptionGroup, room string) *Listener {
+func newListener(group *subscriptionGroup, feed feed) *Listener {
 	listener := &Listener{
-		group: group, room: room,
+		group: group, room: feed.room, channel: feed.channel, decode: feed.decode,
 		wake: make(chan struct{}, 1), ready: make(chan struct{}), done: make(chan struct{}),
 	}
 	listener.pending = listener.inlineEvent[:]

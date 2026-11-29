@@ -20,7 +20,8 @@ interface Options {
   setSelectedId: Dispatch<SetStateAction<string | null>>
   setDraftChat: Dispatch<SetStateAction<Chat | undefined>>
   listChats(): Chat[]
-  rememberChat(chat: Chat): void
+  rememberChat(chat: Chat, requestGeneration?: number): void
+  beginRowRequest(): number
   refreshChats(full?: boolean, invalidated?: boolean): Promise<Chat[]>
   leaveHistory(chatId: string): void
   catchUp(chatId: string, fromStart?: boolean): Promise<void>
@@ -35,6 +36,7 @@ export function useChatNavigation({
   setDraftChat,
   listChats,
   rememberChat,
+  beginRowRequest,
   refreshChats,
   setError,
 }: Options) {
@@ -120,17 +122,18 @@ export function useChatNavigation({
     setError(null)
     void (async () => {
       try {
+        const requestGeneration = beginRowRequest()
         if (target.kind === 'group') {
           const chat = await sessionApi.chat(target.id)
           if (!active) return
           if (chat.kind !== ChatKind.GROUP) throw new Error('This group could not be found.')
-          rememberChat(chat)
+          rememberChat(chat, requestGeneration)
           selectChat(chat.id, true)
         } else {
           const result = await sessionApi.directChat(target.id)
           if (!active) return
           if (result.chat) {
-            rememberChat(result.chat)
+            rememberChat(result.chat, requestGeneration)
             selectChat(result.chat.id, true)
           } else {
             const draft: Chat = {
@@ -155,7 +158,7 @@ export function useChatNavigation({
     return () => {
       active = false
     }
-  }, [path, sessionApi, session.user, rememberChat, listChats, selectChat])
+  }, [path, sessionApi, session.user, rememberChat, beginRowRequest, listChats, selectChat])
 
   return {
     selectChat,

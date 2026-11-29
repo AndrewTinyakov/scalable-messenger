@@ -20,4 +20,4 @@ The writer schedules a PostgreSQL `NOTIFY` after commit. This keeps the notifica
 
 When a room finishes, the publisher commits its completion with any others already waiting. Rooms still publishing can finish independently. If a shared completion commit fails, the publisher retries each room individually so a lost lease only retains that room's outbox rows.
 
-The publisher looks up sender names once per batch to build live sidebar activity. It publishes activity previews over Redis Pub/Sub and keeps them out of the replay stream.
+The publisher looks up sender names once per batch to build each group's compact latest value. The room script publishes it on the group's latest channel in the same call as the live event and keeps it out of the replay stream; see [ADR 0006](0006-latest-subscriptions.md).

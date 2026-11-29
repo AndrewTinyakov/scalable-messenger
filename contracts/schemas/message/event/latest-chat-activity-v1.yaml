@@ -1,0 +1,40 @@
+$schema: http://json-schema.org/draft-07/schema#
+title: LatestChatActivityV1
+type: object
+additionalProperties: false
+required: [chatId, sequence]
+properties:
+  chatId:
+    type: string
+    pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+  sequence:
+    type: string
+    pattern: ^[1-9][0-9]{0,18}$
+  messageId: &id
+    type: string
+    pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+  senderId: *id
+  senderUsername:
+    type: string
+    pattern: ^[a-z0-9_]{3,40}$
+  createdAt:
+    type: string
+    format: date-time
+  preview:
+    type: string
+    minLength: 1
+    maxLength: 160
+    description: First 160 code points of the saved message body, as the chat list shows it.
+description: >-
+  Compact value of a group's latest channel after a saved message. Without the message fields the message
+  was no longer visible to the publisher, and a client refreshes the row instead.
+allOf:
+  - if:
+      anyOf:
+        - required: [messageId]
+        - required: [senderId]
+        - required: [senderUsername]
+        - required: [createdAt]
+        - required: [preview]
+    then:
+      required: [messageId, senderId, senderUsername, createdAt, preview]

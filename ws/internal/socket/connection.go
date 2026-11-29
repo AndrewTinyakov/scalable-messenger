@@ -45,7 +45,6 @@ type Connection struct {
 	commandBytes     int
 	commandState     commandState
 	nextSessionCheck time.Time
-	sidebarSerial    atomic.Uint64
 	presence         connectionPresence
 }
 
@@ -133,9 +132,8 @@ func (c *Connection) closeWith(frame closeFrame) bool {
 		c.mu.Unlock()
 		c.acks.close()
 		c.stopPresence()
-		c.sidebarSerial.Add(1)
-		if c.server.sidebar != nil {
-			c.server.sidebar.remove(c)
+		if c.server.latest != nil {
+			c.server.latest.engine.RemoveSubscriber(c)
 		}
 		c.server.rooms.LeaveAll(c)
 		for _, grant := range grants {
@@ -228,7 +226,7 @@ func (c *Connection) handleError(err error, requestID string) {
 	if errors.Is(err, errRoomLimit) || errors.Is(err, roomregistry.ErrCapacity) {
 		code = protocol.ErrorRoomLimit
 	}
-	if errors.Is(err, errInvalidACK) {
+	if errors.Is(err, errInvalidACK) || errors.Is(err, errInvalidWatch) {
 		code = protocol.ErrorInvalidFrame
 	}
 	c.error(code, requestID)

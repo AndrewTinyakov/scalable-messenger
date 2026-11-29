@@ -1,7 +1,9 @@
 package com.andrewtinyakov.messenger.infrastructure.redis
 
+import com.andrewtinyakov.messenger.generated.messaging.event.LatestChatActivityV1
+import com.andrewtinyakov.messenger.generated.messaging.event.LatestControl
+import com.andrewtinyakov.messenger.generated.messaging.event.LatestPublicationV1
 import com.andrewtinyakov.messenger.generated.messaging.event.RoomEventType
-import com.andrewtinyakov.messenger.generated.messaging.event.SidebarActivityEventV1
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import org.springframework.core.io.ClassPathResource
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
@@ -33,8 +35,8 @@ internal class RoomPublicationScript(
 
     fun publish(message: OutboxMessage): Mono<String> {
         require(message.room.length <= MAX_ROOM_LENGTH && message.room.none { it.isWhitespace() || it == '{' || it == '}' })
-        return appendAndPublish(message, publicationOptions(message)).flatMap { streamId ->
-            publishLiveSidebarActivity(message).then(publishPresenceRevocation(message)).thenReturn(streamId)
+        return appendAndPublish(message, publicationOptions(message), latestPublication(message)).flatMap { streamId ->
+            publishPresenceRevocation(message).thenReturn(streamId)
         }
     }
 
@@ -50,23 +52,36 @@ internal class RoomPublicationScript(
         groupPublicationOrder = message.groupPublicationOrder?.also { require(it > 0) }?.toString(),
     )
 
-    private fun appendAndPublish(message: OutboxMessage, options: RoomPublicationOptions): Mono<String> {
+    private fun appendAndPublish(message: OutboxMessage, options: RoomPublicationOptions, latest: String?): Mono<String> {
         val prefix = "messenger:{${message.room}}"
+        val keys = listOf("$prefix:stream", "$prefix:epoch", "$prefix:live", "$prefix:history-bytes")
+        val arguments = listOf(message.payload, mapper.writeValueAsString(options), message.replayPayload ?: message.payload)
         return redis.execute(
             script,
-            listOf("$prefix:stream", "$prefix:epoch", "$prefix:live", "$prefix:history-bytes"),
-            listOf(message.payload, mapper.writeValueAsString(options), message.replayPayload ?: message.payload),
+            if (latest == null) keys else keys + "$prefix:latest",
+            if (latest == null) arguments else arguments + latest,
         ).single().doOnNext { check(streamIdPattern.matches(it)) { "Redis returned an invalid stream ID" } }
     }
 
-    private fun publishLiveSidebarActivity(message: OutboxMessage): Mono<Long> {
-        if (!RoomAddress.isGroup(message.room)) return Mono.empty()
+    private fun latestPublication(message: OutboxMessage): String? {
+        if (!RoomAddress.isGroup(message.room)) return null
+        message.latestPayload?.let { return it }
         val event = mapper.readTree(message.payload)
-        if (event.path("type").asText() != RoomEventType.MESSAGE_SAVED.value) return Mono.empty()
-        val chatId = event.path("chatId").asText()
-        val activity = message.activityPayload
-            ?: mapper.writeValueAsString(SidebarActivityEventV1.create(chatId, event.path("sequence").asText()))
-        return redis.execute(livePublishScript, listOf("messenger:{activity:$chatId}:live"), listOf(activity)).single()
+        val publication = when (event.path("type").asText()) {
+            RoomEventType.MESSAGE_SAVED.value -> LatestPublicationV1(
+                data = LatestChatActivityV1(chatId = event.path("chatId").asText(), sequence = event.path("sequence").asText()),
+            )
+
+            RoomEventType.MEMBER_REMOVED.value -> LatestPublicationV1(
+                control = LatestControl.REVOKE,
+                userIds = listOf(event.path("memberId").asText()),
+            )
+
+            RoomEventType.CHAT_DELETED.value -> LatestPublicationV1(control = LatestControl.CLOSE)
+
+            else -> LatestPublicationV1()
+        }
+        return mapper.writeValueAsString(publication)
     }
 
     private fun publishPresenceRevocation(message: OutboxMessage): Mono<Void> = revokedUsers(message).flatMapMany { users ->

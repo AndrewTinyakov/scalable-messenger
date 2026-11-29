@@ -1,0 +1,19 @@
+$schema: http://json-schema.org/draft-07/schema#
+title: SocketUnsubscribedV1
+x-messenger-direction: server
+type: object
+additionalProperties: false
+required: [type, version, channel, reason]
+properties:
+  type:
+    const: unsubscribed
+  version:
+    type: integer
+    const: 1
+  channel:
+    type: string
+    pattern: ^[a-z]{1,32}:[0-7][0-9A-HJKMNP-TV-Z]{25}:latest$
+  reason:
+    enum: [revoked, closed]
+    description: revoked means the account may no longer read the channel; closed means the channel ended.
+description: The gateway removed a latest subscription. Values queued before it were authorized when published.

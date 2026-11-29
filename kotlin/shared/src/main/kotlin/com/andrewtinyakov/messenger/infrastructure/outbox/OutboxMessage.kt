@@ -9,5 +9,5 @@ data class OutboxMessage(
     val groupPublicationOrder: Long? = null,
     val createdAt: OffsetDateTime? = null,
     val replayPayload: String? = null,
-    val activityPayload: String? = null,
+    val latestPayload: String? = null,
 )

@@ -11,6 +11,7 @@ import {
   historyBoundaryBefore,
   isContiguous,
   MAX_CATCH_UP_MESSAGES,
+  MAX_VISIBLE_MESSAGES,
   pageWindow,
   replaceWindow,
 } from './historyWindow'
@@ -217,8 +218,17 @@ export class RecoveryState {
     if (BigInt(page.coverageThroughSequence) <= BigInt(this.baseline(chatId))) return
     this.resolved = { ...this.resolved, [chatId]: page.coverageThroughSequence }
     this.batch.persist(`${this.prefix}.resolved-cursor.v2`, this.resolved)
+    this.pruneBuffer(chatId)
     if (BigInt(this.baseline(chatId)) >= BigInt(this.latestSequence(chatId)))
       this.deferredGaps.delete(chatId)
+  }
+
+  private pruneBuffer(chatId: string): void {
+    const pending = this.historyBuffered[chatId]?.filter(
+      (message) => BigInt(message.sequence) > BigInt(this.baseline(chatId)),
+    )
+    if (pending?.length) this.historyBuffered[chatId] = pending
+    else delete this.historyBuffered[chatId]
   }
 
   pageCursor(chatId: string, direction: 'older' | 'newer'): string | undefined {
@@ -275,8 +285,22 @@ export class RecoveryState {
     this.roomCursors = readRoomCursors(storage, `${prefix}.room-cursor.v2`)
   }
 
-  clearHistoryBuffer(chatId: string): void {
-    delete this.historyBuffered[chatId]
+  private continuingBuffer(
+    chatId: string,
+    through: string,
+  ): { continuing: Message[]; retained: Message[] } {
+    const continuing: Message[] = []
+    const retained: Message[] = []
+    let next = BigInt(through) + 1n
+    for (const message of mergeMessages([], this.historyBuffered[chatId] ?? [])) {
+      const sequence = BigInt(message.sequence)
+      if (sequence < next) continue
+      if (sequence === next && !retained.length) {
+        continuing.push(message)
+        next = sequence + 1n
+      } else retained.push(message)
+    }
+    return { continuing, retained }
   }
   hasHistoryGap(chatId: string): boolean {
     return Boolean(this.historyBuffered[chatId]?.length) && !this.hasDeferredGap(chatId)
@@ -406,6 +430,7 @@ export class RecoveryState {
     if (next === current) return
     this.resolved = { ...this.resolved, [chatId]: next }
     this.batch.persist(`${this.prefix}.resolved-cursor.v2`, this.resolved, batch)
+    this.pruneBuffer(chatId)
     if (BigInt(next) >= BigInt(this.latestSequence(chatId))) this.deferredGaps.delete(chatId)
   }
 
@@ -510,16 +535,41 @@ export class RecoveryState {
     const current = this.window(chatId)
     const fetchedLatest = incoming.at(-1)?.sequence
     const currentLatest = current.at(-1)?.sequence
-    const keepNewerCurrent = Boolean(
-      currentLatest && fetchedLatest && BigInt(currentLatest) > BigInt(fetchedLatest),
-    )
-    const shown = keepNewerCurrent ? current : visible
-    const replaced = (moveViewport || current.length === 0) && !keepNewerCurrent
+    const pageThrough = snapshot?.snapshotSequence ?? fetchedLatest
+    const opening =
+      pageThrough !== undefined &&
+      (moveViewport || (initialize && !this.detachedWindows.has(chatId)))
+    const { continuing, retained: stillBuffered } = opening
+      ? this.continuingBuffer(chatId, pageThrough)
+      : { continuing: [], retained: this.historyBuffered[chatId] ?? [] }
+    if (stillBuffered.length) this.historyBuffered[chatId] = stillBuffered
+    else delete this.historyBuffered[chatId]
+    const newerLive = opening
+      ? mergeMessages(
+          current.filter((message) => BigInt(message.sequence) > BigInt(pageThrough)),
+          continuing,
+        )
+      : []
+    const fullReplay = newerLive.length ? mergeMessages(visible, newerLive) : null
+    const replayed = fullReplay ? fullReplay.slice(-MAX_VISIBLE_MESSAGES) : null
+    const trimmed = Boolean(fullReplay && replayed && fullReplay.length > replayed.length)
+    if (replayed && selected)
+      this.pinned[chatId] = mergeMessages(this.pinned[chatId] ?? [], newerLive).slice(-50)
+    const keepNewerCurrent =
+      replayed === null &&
+      Boolean(currentLatest && fetchedLatest && BigInt(currentLatest) > BigInt(fetchedLatest))
+    const shown = replayed ?? (keepNewerCurrent ? current : visible)
+    const replaced =
+      replayed !== null || ((moveViewport || current.length === 0) && !keepNewerCurrent)
     if (replaced) {
-      this.windows = { ...this.windows, [chatId]: visible }
+      this.windows = { ...this.windows, [chatId]: shown }
       this.detachedWindows.delete(chatId)
     }
-    const latest = keepNewerCurrent ? currentLatest : fetchedLatest
+    const latest = replayed
+      ? shown.at(-1)?.sequence
+      : keepNewerCurrent
+        ? currentLatest
+        : fetchedLatest
     const latestChanged = latest ? this.recordLatest(chatId, latest) : false
     let dismissal: RecoveryFrame | null = null
     if (initialize && !this.hasBaseline(chatId) && shown.length) {
@@ -538,12 +588,16 @@ export class RecoveryState {
       this.certify(chatId, snapshot)
       if (replaced || this.visibility.bounds(chatId).older === undefined)
         this.visibility.setBounds(chatId, {
-          older: snapshot.nextSequence ?? shown[0]?.sequence,
-          newer: snapshot.coverageThroughSequence ?? shown.at(-1)?.sequence,
-          hasOlder: snapshot.hasMore,
+          older: trimmed ? shown[0]?.sequence : (snapshot.nextSequence ?? shown[0]?.sequence),
+          newer: replayed
+            ? shown.at(-1)?.sequence
+            : (snapshot.coverageThroughSequence ?? shown.at(-1)?.sequence),
+          hasOlder: trimmed || snapshot.hasMore,
           hasNewer: false,
         })
     }
+    if (fullReplay) this.apply(chatId, fullReplay)
+    this.pruneBuffer(chatId)
     if (latest && BigInt(latest) > BigInt(this.baseline(chatId))) this.deferGap(chatId)
     return { latest: shown.at(-1)?.sequence, messages: shown, replaced, latestChanged, dismissal }
   }
@@ -613,6 +667,7 @@ export class RecoveryState {
     this.resolved = { ...this.resolved, [chatId]: sequence }
     this.batch.persist(`${this.prefix}.dismissed-through.v2`, this.dismissedThrough)
     this.batch.persist(`${this.prefix}.resolved-cursor.v2`, this.resolved)
+    this.pruneBuffer(chatId)
     this.deferredGaps.delete(chatId)
     const { [room]: _discarded, ...remaining } = this.roomCursors
     this.roomCursors = remaining

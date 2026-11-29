@@ -264,7 +264,7 @@ func (grant *groupGrant) Enqueue(event protocol.Event) bool {
 }
 
 func (grant *groupGrant) EnqueueFrame(frame *protocol.EventFrame) bool {
-	return grant.connection.enqueueFrame(frame, frameGrants{group: grant})
+	return grant.connection.enqueueFrame(frame, grant)
 }
 
 func (grant *groupGrant) Close() {

@@ -13,6 +13,7 @@ type Metrics struct {
 	*GatewayMetrics
 	*PresenceMetrics
 	*FeatureMetrics
+	*LatestMetrics
 	capacity             *prometheus.GaugeVec
 	QueuedItems          prometheus.Gauge
 	CommandItems         prometheus.Gauge
@@ -54,6 +55,7 @@ func New(registry *prometheus.Registry) *Metrics {
 		GatewayMetrics:       newGatewayMetrics(registry),
 		PresenceMetrics:      newPresenceMetrics(registry),
 		FeatureMetrics:       newFeatureMetrics(registry),
+		LatestMetrics:        newLatestMetrics(registry),
 		capacity:             prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "messenger_ws_capacity", Help: "Configured node and per-socket resource bounds."}, []string{"resource"}),
 		QueuedItems:          prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_queued_items", Help: "Items in outbound socket queues."}),
 		CommandItems:         prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_command_items", Help: "Admitted socket commands waiting or running."}),

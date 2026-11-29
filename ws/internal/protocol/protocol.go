@@ -24,7 +24,7 @@ const (
 	FrameApplied         = messaging.FrameApplied
 	FrameDismissed       = messaging.FrameDismissed
 	FrameReceivedMessage = messaging.FrameReceivedMessage
-	FrameWatchSidebar    = messaging.FrameWatchSidebar
+	FrameWatch           = messaging.FrameWatch
 	FrameWatchPresence   = messaging.FrameWatchPresence
 	FrameWatchOnline     = messaging.FrameWatchOnlineCount
 	FrameActivity        = messaging.FrameActivity
@@ -40,7 +40,6 @@ const (
 	EventChatPreferences     = messaging.EventChatPreferencesChanged
 	EventPinsChanged         = messaging.EventPinsChanged
 	EventHistoryChanged      = messaging.EventHistoryChanged
-	EventSidebarActivity     = messaging.EventSidebarActivity
 	EventPresence            = messaging.EventPresence
 	EventPresenceConfig      = messaging.EventPresenceConfig
 	EventOnlineCount         = messaging.EventOnlineCount
@@ -53,6 +52,8 @@ const (
 	EventSubscribed          = messaging.EventSubscribed
 	EventRecoveryFailed      = messaging.EventRecoveryFailed
 	EventSubscriptionExpired = messaging.EventSubscriptionExpired
+	EventLatest              = messaging.EventLatest
+	EventUnsubscribed        = messaging.EventUnsubscribed
 	EventError               = messaging.EventError
 )
 
@@ -64,7 +65,6 @@ const (
 )
 
 type Frame struct {
-	ChatIDs             []string       `json:"chatIds,omitempty"`
 	Type                FrameType      `json:"type"`
 	Version             int            `json:"version"`
 	ChatID              string         `json:"chatId,omitempty"`
@@ -85,6 +85,9 @@ type Frame struct {
 	Reset               bool           `json:"reset,omitempty"`
 	Active              bool           `json:"active,omitempty"`
 	Visible             bool           `json:"visible,omitempty"`
+	Mode                WatchMode      `json:"mode,omitempty"`
+	Window              int            `json:"window,omitempty"`
+	Channels            []string       `json:"channels,omitempty"`
 }
 
 type Subscription struct {
@@ -132,8 +135,8 @@ func DecodeFrame(data []byte) (Frame, error) {
 	switch f.Type {
 	case FrameSend:
 		err = validateSendFrame(f)
-	case FrameWatchSidebar:
-		err = validateWatchSidebarFrame(f)
+	case FrameWatch:
+		err = validateWatchFrame(f)
 	case FrameWatchPresence, FrameWatchOnline, FrameActivity:
 	case FrameSubscribe:
 		err = validateSubscribeFrame(f)

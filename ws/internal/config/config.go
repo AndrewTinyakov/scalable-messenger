@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,11 @@ type Config struct {
 	MaxRoomsPerConnection  int
 	MaxRooms               int
 	MaxMemberships         int
+	LatestNamespaces       []string
+	LatestTick             time.Duration
+	LatestMinWindow        time.Duration
+	LatestPerConnection    int
+	LatestSubscriptions    int
 	CommandWorkers         int
 	CommandQueueItems      int
 	CommandQueueBytes      int
@@ -147,6 +153,29 @@ func Load() (Config, error) {
 	if c.MaxMemberships, err = intEnv("WS_MAX_MEMBERSHIPS", 1000000); err != nil {
 		return c, err
 	}
+	for _, namespace := range strings.Split(stringEnv("WS_LATEST_NAMESPACES", "group"), ",") {
+		namespace = strings.TrimSpace(namespace)
+		if !latestNamespacePattern.MatchString(namespace) {
+			return c, fmt.Errorf("WS_LATEST_NAMESPACES must list lowercase namespaces of 1 to 32 letters")
+		}
+		c.LatestNamespaces = append(c.LatestNamespaces, namespace)
+	}
+	if c.LatestTick, err = durationEnv("WS_LATEST_TICK", 50*time.Millisecond); err != nil {
+		return c, err
+	}
+	if c.LatestMinWindow, err = durationEnv("WS_LATEST_MIN_WINDOW", 250*time.Millisecond); err != nil {
+		return c, err
+	}
+	if c.LatestPerConnection, err = intEnv("WS_LATEST_PER_CONNECTION", 100); err != nil {
+		return c, err
+	}
+	if c.LatestSubscriptions, err = intEnv("WS_LATEST_SUBSCRIPTIONS", 100000); err != nil {
+		return c, err
+	}
+	if c.LatestTick <= 0 || time.Second%c.LatestTick != 0 || c.LatestMinWindow < c.LatestTick || c.LatestMinWindow > time.Second ||
+		c.LatestPerConnection <= 0 || c.LatestPerConnection > 100 || c.LatestSubscriptions < c.LatestPerConnection {
+		return c, fmt.Errorf("invalid latest subscription limits")
+	}
 	if c.CommandWorkers, err = intEnv("WS_COMMAND_WORKERS", 64); err != nil {
 		return c, err
 	}
@@ -225,6 +254,8 @@ func Load() (Config, error) {
 	}
 	return c, nil
 }
+
+var latestNamespacePattern = regexp.MustCompile(`^[a-z]{1,32}$`)
 
 func validOrigin(value string) bool {
 	origin, err := url.Parse(value)

@@ -10,7 +10,7 @@ import { useConversationFeatures } from '../features/conversation/useConversatio
 import { useMessagePins } from '../features/message-pins/useMessagePins'
 import { watchActivity, type Activity } from '../features/presence/activity'
 import { PresenceStore } from '../features/presence/presenceStore'
-import { ChatKind } from '../shared/api/generated/socket-vocabulary'
+import { ChatKind, EventType, FrameType } from '../shared/api/generated/socket-vocabulary'
 import { api } from '../shared/api/http'
 import {
   groupRoom,
@@ -149,7 +149,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     (frame: OutgoingSocketFrame | null) => {
       const socket = socketRef.current
       if (!frame || socket?.readyState !== WebSocket.OPEN) return
-      if (frame.type === 'watch_sidebar') {
+      if (frame.type === FrameType.WATCH) {
         watchPacer.offer(frame)
         return
       }
@@ -194,8 +194,11 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     loadMoreChats,
     listChats,
     rememberChat,
+    beginRowRequest,
+    applyMembership,
     refreshChatSummary,
     applyActivity,
+    fencePreviews,
     applyPreferences,
     applyPinnedOrder,
     markRead,
@@ -270,6 +273,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     onReadPending: markRead,
     onReadCommitted: settleRead,
     onReadFailed: settleRead,
+    onPreviewCutoff: fencePreviews,
     fail: setError,
   })
   const pins = useMessagePins(
@@ -282,16 +286,34 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   pinsEventRef.current = pins.onEvent
   const featuresEventRef = useRef(features.onEvent)
   featuresEventRef.current = features.onEvent
+  const watchErrorRef = useRef(sidebar.onWatchError)
+  watchErrorRef.current = sidebar.onWatchError
   const onFeatureEvent = useCallback((event: Parameters<typeof features.onEvent>[0]) => {
+    if (
+      event.type === EventType.ERROR &&
+      event.requestId &&
+      watchErrorRef.current(event.requestId, event.code)
+    )
+      return true
     const handledByPins = pinsEventRef.current(event)
     return featuresEventRef.current(event) || handledByPins
   }, [])
+  const fenceKnownCutoffs = (
+    chatId: string,
+    cutoffs: { clearedThroughSequence?: string; globalClearedThroughSequence?: string },
+  ) => {
+    const through = [cutoffs.clearedThroughSequence, cutoffs.globalClearedThroughSequence]
+      .filter((value): value is string => value !== undefined)
+      .reduce((highest, value) => (BigInt(value) > BigInt(highest) ? value : highest), '0')
+    if (through !== '0') fencePreviews(chatId, { cleared: through })
+  }
   const withSnapshot = async (
     chatId: string,
     request: ReturnType<typeof sessionApi.latestMessages>,
   ) => {
     const result = await request
     features.snapshot(chatId, result.mutationSeq ?? '0')
+    fenceKnownCutoffs(chatId, result)
     return result
   }
 
@@ -302,12 +324,16 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
         withSnapshot(chatId, sessionApi.messages(chatId, sequence, HISTORY_PAGE_SIZE)),
       older: (chatId, sequence) =>
         withSnapshot(chatId, sessionApi.olderMessages(chatId, sequence, HISTORY_PAGE_SIZE)),
-      around: (chatId, messageId, sequence) =>
-        sessionApi.aroundMessage(chatId, messageId, sequence),
+      around: async (chatId, messageId, sequence) => {
+        const page = await sessionApi.aroundMessage(chatId, messageId, sequence)
+        fenceKnownCutoffs(chatId, page)
+        return page
+      },
       visibility: async (chatId) => {
         const request = features.stateRequest(chatId)
         const state = await sessionApi.chatState(chatId, request.floors)
         features.observeState(chatId, state, request)
+        fenceKnownCutoffs(chatId, state)
         return {
           snapshotSequence: state.lastSeq,
           mutationSeq: state.mutationSeq,
@@ -317,7 +343,11 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
           hidden: state.hidden,
         }
       },
-      resolve: sessionApi.resolveMessages,
+      resolve: async (chatId, messageIds) => {
+        const resolved = await sessionApi.resolveMessages(chatId, messageIds)
+        fenceKnownCutoffs(chatId, resolved)
+        return resolved
+      },
     },
     context: (chatId) => ({
       selected: selectedRef.current === chatId,
@@ -514,6 +544,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     listChats,
     refreshChatSummary,
     applyActivity,
+    fencePreviews,
     catchUp,
     selectResolvedDraft,
     removeChat,
@@ -555,6 +586,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     setDraftChat,
     listChats,
     rememberChat,
+    beginRowRequest,
     refreshChats,
     leaveHistory,
     catchUp,
@@ -624,7 +656,8 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     createDirect,
     createGroup,
     refreshChats,
-    updateChat: rememberChat,
+    updateChat: applyMembership,
+    beginChatUpdate: beginRowRequest,
     lookupUser: sessionApi.user,
     loadMoreChats,
     loadOlder,

@@ -3,9 +3,10 @@ package com.andrewtinyakov.messenger.infrastructure.redis
 import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.auth.repository.UserRepository
 import com.andrewtinyakov.messenger.generated.messaging.event.HistoryChangedEventV1
+import com.andrewtinyakov.messenger.generated.messaging.event.LatestChatActivityV1
+import com.andrewtinyakov.messenger.generated.messaging.event.LatestPublicationV1
 import com.andrewtinyakov.messenger.generated.messaging.event.MessageSavedEventV1
 import com.andrewtinyakov.messenger.generated.messaging.event.RoomEventType
-import com.andrewtinyakov.messenger.generated.messaging.event.SidebarActivityEventV1
 import com.andrewtinyakov.messenger.infrastructure.outbox.EventId
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.redis.monitoring.PublicationHydrationMetrics
@@ -72,27 +73,33 @@ class PublicationHydration(
         val message = current?.takeIf { it.matches(reference) }
         if (message == null) {
             metrics.absent()
-            return row.copy(payload = hint, replayPayload = hint)
+            return row.copy(payload = hint, replayPayload = hint, latestPayload = latestActivity(row, reference, null, null))
         }
         metrics.saved()
-        val activity = usernames[message.senderId]
-            ?.takeIf { RoomAddress.isGroup(row.room) }
-            ?.let { sidebarActivity(reference, message, it) }
-        return row.copy(payload = liveMessage(row, reference, message), replayPayload = hint, activityPayload = activity)
+        return row.copy(
+            payload = liveMessage(row, reference, message),
+            replayPayload = hint,
+            latestPayload = latestActivity(row, reference, message, usernames[message.senderId]),
+        )
     }
 
-    private fun sidebarActivity(reference: PublicationReference, message: Message, senderUsername: String): String =
-        mapper.writeValueAsString(
-            SidebarActivityEventV1.create(
-                chatId = reference.chatId,
-                sequence = reference.sequence,
-                messageId = message.id.value,
-                senderId = message.senderId.value,
-                senderUsername = senderUsername,
-                createdAt = message.createdAt,
-                preview = message.preview,
+    private fun latestActivity(row: OutboxMessage, reference: PublicationReference, message: Message?, senderUsername: String?): String? {
+        if (!RoomAddress.isGroup(row.room)) return null
+        val visible = message?.takeIf { senderUsername != null }
+        return mapper.writeValueAsString(
+            LatestPublicationV1(
+                data = LatestChatActivityV1(
+                    chatId = reference.chatId,
+                    sequence = reference.sequence,
+                    messageId = visible?.id?.value,
+                    senderId = visible?.senderId?.value,
+                    senderUsername = visible?.let { senderUsername },
+                    createdAt = visible?.createdAt,
+                    preview = visible?.preview,
+                ),
             ),
         )
+    }
 
     private fun Message.matches(reference: PublicationReference): Boolean =
         chatId.value == reference.chatId && sequence.toString() == reference.sequence && deletedAt == null

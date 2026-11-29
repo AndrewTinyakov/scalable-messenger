@@ -142,3 +142,29 @@ test('presence checks fresh snapshots on reconnect and allows in-flight updates 
   assert.equal(metrics.counts['presence.snapshotPassed'], 1);
   assert.equal(metrics.failures['presence.snapshot/missing'], 1);
 });
+
+test('a watch retry from a replaced socket never reaches the replacement', { timeout: 8000 }, async () => {
+  await withPeer(true, async device => {
+    const sent = [];
+    const send = device.send.bind(device);
+    device.send = frame => {
+      sent.push({ connection: device.connection, frame });
+      send(frame);
+    };
+    device.state.background = new Set();
+    device.state.signal = device.state.http.controller.signal;
+    await device.connect();
+    device.phase = 'open';
+    device.directory = [{ id: '01ARZ3NDEKTSV4RRFFQ69G5FAW', kind: 'GROUP', lastSequence: '1', members: [] }];
+    device.sidebar();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const first = sent.find(entry => entry.frame.type === 'watch');
+    assert.ok(first);
+    device.onFrame({ type: 'error', version: 1, requestId: first.frame.requestId, code: 'ROOM_LIMIT' });
+    await device.connect();
+    await new Promise(resolve => setTimeout(resolve, 1300));
+    assert.deepEqual(sent.filter(entry => entry.frame.type === 'watch').map(entry => entry.connection), [first.connection]);
+    assert.equal(device.watchRetries, 0);
+    await device.close();
+  });
+});

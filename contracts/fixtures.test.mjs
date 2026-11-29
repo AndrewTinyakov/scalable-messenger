@@ -219,34 +219,6 @@ test('bodyless recovery hints and viewer-resolved live replies share strict fixt
   assert.equal(reference({ ...row, body: 'retained text' }), false);
 });
 
-test('sidebar watch and bodyless activity share strict bounded schemas', () => {
-  for (const name of ['watch-sidebar', 'sidebar-activity']) {
-    const schema = validate(`schemas/socket/frame/${name}-v1.yaml`);
-    const fixture = readJSON(`fixtures/valid/${name}.json`);
-    assert.equal(schema(fixture), true, JSON.stringify(schema.errors));
-    assert.equal(schema({ ...fixture, body: 'forbidden' }), false);
-  }
-  const watch = ajv.getSchema(new URL('schemas/socket/frame/watch-sidebar-v1.yaml', root).href);
-  const fixture = readJSON('fixtures/valid/watch-sidebar.json');
-  assert.equal(watch({ ...fixture, chatIds: [] }), true);
-  assert.equal(watch({ ...fixture, chatIds: null }), false);
-  assert.equal(watch({ ...fixture, chatIds: [fixture.chatIds[0], fixture.chatIds[0]] }), false);
-  assert.equal(watch({ ...fixture, chatIds: Array.from({length:101}, (_, i) => String(i).padStart(26, '0')) }), false);
-});
-
-test('sidebar activity carries a complete message preview or none of it', () => {
-  for (const path of ['schemas/socket/frame/sidebar-activity-v1.yaml', 'schemas/message/event/sidebar-activity-v1.yaml']) {
-    const activity = ajv.getSchema(new URL(path, root).href) ?? validate(path);
-    const message = readJSON('fixtures/valid/sidebar-activity-message.json');
-    assert.equal(activity(message), true, JSON.stringify(activity.errors));
-    const { preview, ...withoutPreview } = message;
-    assert.equal(activity(withoutPreview), false);
-    assert.equal(activity({ ...message, preview: 'x'.repeat(161) }), false);
-    assert.equal(activity({ ...message, preview: '😀'.repeat(160) }), true, 'preview length counts code points');
-    assert.equal(activity({ ...message, senderUsername: 'Not Valid' }), false);
-  }
-});
-
 test('personal chat preferences, message pins and forwards share strict wire fixtures', () => {
   const preferences = validate('schemas/message/event/chat-preferences-changed-v1.yaml');
   const socketPreferences = validate('schemas/socket/frame/chat-preferences-changed-v1.yaml');
@@ -315,4 +287,62 @@ test('hints carry the counter of the audience that saw the change', () => {
   assert.equal(compiled('schemas/message/event/pins-changed-v1.yaml')({ ...pins, seq: undefined, memberSeq: '9' }), true);
   const reads = readJSON('fixtures/valid/reads-changed.json');
   assert.equal(compiled('schemas/message/event/reads-changed-v1.yaml')({ ...reads, memberSeq: undefined }), true, 'shared read receipts take no number');
+});
+
+test('latest watch replaces a bounded set of namespaced channels', () => {
+  const watch = validate('schemas/socket/frame/watch-v1.yaml');
+  const fixture = readJSON('fixtures/valid/watch-latest.json');
+  assert.equal(watch(fixture), true, JSON.stringify(watch.errors));
+  const { window, ...withoutWindow } = fixture;
+  assert.equal(watch(withoutWindow), true);
+  assert.equal(watch({ ...fixture, channels: [] }), true);
+  assert.equal(watch({ ...fixture, window: 1001 }), false);
+  assert.equal(watch({ ...fixture, window: 0 }), false);
+  assert.equal(watch({ ...fixture, mode: 'stream' }), false);
+  assert.equal(watch({ ...fixture, requestId: 'request' }), false);
+  assert.equal(watch({ ...fixture, channels: [fixture.channels[0], fixture.channels[0]] }), false);
+  assert.equal(watch({ ...fixture, channels: ['group:01ARZ3NDEKTSV4RRFFQ69G5FAV:live'] }), false);
+  assert.equal(watch({ ...fixture, channels: ['group:01ARZ3NDEKTSV4RRFFQ69G5FAV'] }), false);
+  const many = Array.from({ length: 101 }, (_, i) => `group:${String(i).padStart(26, '0')}:latest`);
+  assert.equal(watch({ ...fixture, channels: many }), false);
+});
+
+test('latest and unsubscribed frames carry channel values and removal reasons', () => {
+  const latest = validate('schemas/socket/frame/latest-v1.yaml');
+  const unsubscribed = validate('schemas/socket/frame/unsubscribed-v1.yaml');
+  const frame = readJSON('fixtures/valid/latest.json');
+  assert.equal(latest(frame), true, JSON.stringify(latest.errors));
+  assert.equal(latest({ ...frame, items: [] }), false);
+  assert.equal(latest({ ...frame, items: [{ ...frame.items[0], skipped: -1 }] }), false);
+  assert.equal(latest({ ...frame, items: [{ ...frame.items[0], data: 'text' }] }), false);
+  const removal = readJSON('fixtures/valid/unsubscribed.json');
+  assert.equal(unsubscribed(removal), true, JSON.stringify(unsubscribed.errors));
+  assert.equal(unsubscribed({ ...removal, reason: 'closed' }), true);
+  assert.equal(unsubscribed({ ...removal, reason: 'expired' }), false);
+});
+
+test('latest envelopes carry the room cursor with data, a control or neither', () => {
+  const activity = validate('schemas/message/event/latest-chat-activity-v1.yaml');
+  const envelope = validate('schemas/message/event/latest-envelope-v1.yaml');
+  const publication = validate('schemas/message/event/latest-publication-v1.yaml');
+  const value = readJSON('fixtures/valid/latest-envelope.json');
+  const revoke = readJSON('fixtures/valid/latest-envelope-revoke.json');
+  assert.equal(envelope(value), true, JSON.stringify(envelope.errors));
+  assert.equal(envelope(revoke), true, JSON.stringify(envelope.errors));
+  const { data, ...cursor } = value;
+  assert.equal(envelope(cursor), true);
+  assert.equal(envelope({ ...cursor, previousStreamId: '' }), true);
+  assert.equal(envelope({ ...cursor, control: 'CLOSE' }), true);
+  assert.equal(envelope({ ...cursor, control: 'CLOSE', userIds: revoke.userIds }), false);
+  assert.equal(envelope({ ...cursor, control: 'REVOKE' }), false);
+  assert.equal(envelope({ ...value, control: 'CLOSE' }), false);
+  assert.equal(envelope({ ...value, body: 'forbidden' }), false);
+  assert.equal(publication({ data }), true, JSON.stringify(publication.errors));
+  assert.equal(publication({}), true);
+  assert.equal(publication({ control: 'REVOKE', userIds: revoke.userIds }), true);
+  assert.equal(publication({ data, epoch: 'not-publisher-owned' }), false);
+  const { preview, ...partial } = data;
+  assert.equal(activity(partial), false);
+  assert.equal(activity({ chatId: data.chatId, sequence: data.sequence }), true);
+  assert.equal(activity({ ...data, preview: 'x'.repeat(161) }), false);
 });

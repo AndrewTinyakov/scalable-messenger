@@ -11,6 +11,15 @@ import type { ActivityMessage } from '../shared/api/socket'
 
 type SessionApi = ReturnType<typeof api.forSession>
 const UNREAD_WINDOW = 256
+export const ESTIMATE_QUIET_MS = 5000
+
+export type PreviewFence = { through?: string; cleared?: string; messageIds?: string[] }
+
+function raiseGeneration(generations: Map<string, number>, chatId: string, generation: number) {
+  generations.set(chatId, Math.max(generations.get(chatId) ?? 0, generation))
+}
+
+type Fence = { through: bigint; cleared: bigint; messageIds: Set<string>; generation: number }
 
 interface ChatDirectoryOptions {
   sessionApi: SessionApi
@@ -56,12 +65,55 @@ export function useChatDirectory({
       return read &&
         (BigInt(read.through) >= BigInt(chat.lastSequence) ||
           (read.pending && selectedIdRef.current === chat.id))
-        ? { ...chat, unreadCount: 0, unreadCountCapped: false }
+        ? { ...chat, unreadCount: 0, unreadCountCapped: false, unreadEstimated: undefined }
         : { unreadCount: 0, unreadCountCapped: false, ...chat }
     },
     [selectedIdRef],
   )
 
+  const previewFences = useRef(new Map<string, Fence>())
+  const estimateTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const timers = estimateTimers.current
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer)
+      timers.clear()
+    }
+  }, [sessionApi])
+  const fenced = useCallback(
+    (chatId: string, sequence: string, messageId?: string, requestGeneration = 0) => {
+      const fence = previewFences.current.get(chatId)
+      if (!fence) return false
+      const through = requestGeneration < fence.generation ? fence.through : fence.cleared
+      return (
+        BigInt(sequence) <= through || (messageId !== undefined && fence.messageIds.has(messageId))
+      )
+    },
+    [],
+  )
+  const refetchFencedRef = useRef<(chatId: string) => void>(() => {})
+  const membershipGenerationsRef = useRef(new Map<string, number>())
+  const withCurrentMembership = useCallback(
+    (chat: Chat, requestGeneration: number, current?: Chat): Chat =>
+      current && (membershipGenerationsRef.current.get(chat.id) ?? 0) > requestGeneration
+        ? {
+            ...chat,
+            name: current.name,
+            ownerId: current.ownerId,
+            members: current.members,
+            memberCount: current.memberCount,
+          }
+        : chat,
+    [],
+  )
+  const withoutFencedPreview = useCallback(
+    (chat: Chat, requestGeneration: number): Chat =>
+      chat.lastMessage &&
+      fenced(chat.id, chat.lastMessage.sequence, chat.lastMessage.id, requestGeneration)
+        ? { ...chat, lastMessage: null }
+        : chat,
+    [fenced],
+  )
   useEffect(() => {
     activeRef.current = true
     return () => {
@@ -96,6 +148,7 @@ export function useChatDirectory({
           if (cursor) cursors.add(cursor)
         } while (cursor && list.length < target)
         const current = chatsRef.current.find((chat) => chat.id === selectedIdRef.current)
+        let fallback: { chatId: string; cached: 'row' | 'members' } | null = null
         let removedSelected = false
         if (current && (current.kind === ChatKind.GROUP || !seen.has(current.id))) {
           const index = list.findIndex((chat) => chat.id === current.id)
@@ -111,21 +164,31 @@ export function useChatDirectory({
               seen.delete(current.id)
             } else if (index >= 0) {
               list[index] = { ...list[index], members: current.members }
+              fallback = { chatId: current.id, cached: 'members' }
             } else {
               list.push(current)
               seen.add(current.id)
+              fallback = { chatId: current.id, cached: 'row' }
             }
           }
         }
         if (!activeRef.current || refreshGeneration !== refreshGenerationRef.current)
           return chatsRef.current
         const currentById = new Map(chatsRef.current.map((chat) => [chat.id, chat]))
+        const installedFromPage = new Set<string>()
         const fresh = list
-          .map((chat) =>
-            (appliedSummaryGenerationsRef.current.get(chat.id) ?? 0) > requestGeneration
-              ? (currentById.get(chat.id) ?? chat)
-              : chat,
-          )
+          .map((chat) => {
+            const current = currentById.get(chat.id)
+            if (
+              current &&
+              (appliedSummaryGenerationsRef.current.get(chat.id) ?? 0) > requestGeneration
+            )
+              return current
+            const kept = withoutFencedPreview(chat, requestGeneration)
+            if (kept !== chat) refetchFencedRef.current(chat.id)
+            installedFromPage.add(chat.id)
+            return withCurrentMembership(kept, requestGeneration, current)
+          })
           .map(applyOptimisticRead)
           .filter(
             (chat) =>
@@ -146,6 +209,13 @@ export function useChatDirectory({
             ]
         merged.sort(compareChats)
         appliedDirectoryGenerationRef.current = requestGeneration
+        for (const chat of fresh) {
+          const cached = fallback?.chatId === chat.id ? fallback.cached : null
+          if (!installedFromPage.has(chat.id) || cached === 'row') continue
+          raiseGeneration(appliedSummaryGenerationsRef.current, chat.id, requestGeneration)
+          if (cached !== 'members')
+            raiseGeneration(membershipGenerationsRef.current, chat.id, requestGeneration)
+        }
         chatsRef.current = merged
         refreshSuccessRef.current += 1
         setChats(merged)
@@ -163,7 +233,15 @@ export function useChatDirectory({
           setLoading(false)
       }
     },
-    [onRefreshed, recordLatest, selectedIdRef, sessionApi, setError, applyOptimisticRead],
+    [
+      onRefreshed,
+      recordLatest,
+      selectedIdRef,
+      sessionApi,
+      setError,
+      applyOptimisticRead,
+      withoutFencedPreview,
+    ],
   )
 
   const refreshChats = useCallback(
@@ -216,9 +294,17 @@ export function useChatDirectory({
         )
           continue
         const existing = byId.get(chat.id)
-        const updated = applyOptimisticRead({ ...chat, members: existing?.members ?? chat.members })
+        const merged = withCurrentMembership(
+          { ...chat, members: existing?.members ?? chat.members },
+          requestGeneration,
+          existing,
+        )
+        const kept = withoutFencedPreview(merged, requestGeneration)
+        if (kept !== merged) refetchFencedRef.current(chat.id)
+        const updated = applyOptimisticRead(kept)
         byId.set(chat.id, updated)
         appliedSummaryGenerationsRef.current.set(chat.id, requestGeneration)
+        if (!existing) raiseGeneration(membershipGenerationsRef.current, chat.id, requestGeneration)
         applied.push(updated)
       }
       const merged = [...byId.values()].sort(compareChats)
@@ -231,7 +317,15 @@ export function useChatDirectory({
     } finally {
       setLoadingMoreChats(false)
     }
-  }, [loadingMoreChats, nextChatCursor, recordLatest, sessionApi, setError, applyOptimisticRead])
+  }, [
+    loadingMoreChats,
+    nextChatCursor,
+    recordLatest,
+    sessionApi,
+    setError,
+    applyOptimisticRead,
+    withoutFencedPreview,
+  ])
 
   useEffect(() => {
     const chat = chats.find((item) => item.id === selectedId)
@@ -258,24 +352,73 @@ export function useChatDirectory({
   }, [refreshChats])
 
   const listChats = useCallback(() => chatsRef.current, [])
+  const beginRowRequest = useCallback(() => ++requestGenerationRef.current, [])
   const rememberChat = useCallback(
-    (chat: Chat) => {
-      appliedSummaryGenerationsRef.current.set(chat.id, ++requestGenerationRef.current)
+    (chat: Chat, requestGeneration?: number) => {
+      const generation = requestGeneration ?? ++requestGenerationRef.current
+      const existing = chatsRef.current.find((item) => item.id === chat.id)
+      const applied = appliedSummaryGenerationsRef.current.get(chat.id) ?? 0
+      const superseded = existing !== undefined && applied > generation
+      const remembered = withCurrentMembership(
+        existing && superseded
+          ? {
+              ...chat,
+              lastMessage: existing.lastMessage,
+              lastSequence: existing.lastSequence,
+              unreadCount: existing.unreadCount,
+              unreadCountCapped: existing.unreadCountCapped,
+              unreadEstimated: existing.unreadEstimated,
+              activityAt: existing.activityAt,
+            }
+          : withoutFencedPreview(chat, generation),
+        generation,
+        existing,
+      )
+      raiseGeneration(membershipGenerationsRef.current, chat.id, generation)
+      if (!superseded)
+        appliedSummaryGenerationsRef.current.set(chat.id, Math.max(applied, generation))
       const next = [
-        applyOptimisticRead(chat),
+        applyOptimisticRead(remembered),
         ...chatsRef.current.filter((item) => item.id !== chat.id),
       ].sort(compareChats)
       chatsRef.current = next
       setChats(next)
-      recordLatest(chat.id, chat.lastSequence)
+      recordLatest(chat.id, remembered.lastSequence)
     },
-    [recordLatest, applyOptimisticRead],
+    [recordLatest, applyOptimisticRead, withoutFencedPreview],
+  )
+  const applyMembership = useCallback(
+    (chat: Chat, requestGeneration?: number) => {
+      if (!chatsRef.current.some((item) => item.id === chat.id)) {
+        rememberChat(chat, requestGeneration)
+        return
+      }
+      const generation = requestGeneration ?? ++requestGenerationRef.current
+      if ((membershipGenerationsRef.current.get(chat.id) ?? 0) > generation) return
+      membershipGenerationsRef.current.set(chat.id, generation)
+      const next = chatsRef.current.map((item) =>
+        item.id === chat.id
+          ? {
+              ...item,
+              name: chat.name,
+              ownerId: chat.ownerId,
+              members: chat.members,
+              memberCount: chat.memberCount,
+            }
+          : item,
+      )
+      chatsRef.current = next
+      setChats(next)
+    },
+    [rememberChat],
   )
   const refreshChatSummary = useCallback(
     async (chatId: string) => {
       const generation = removalGenerationRef.current
       const requestGeneration = ++requestGenerationRef.current
-      const chat = applyOptimisticRead(await sessionApi.chat(chatId))
+      const chat = applyOptimisticRead(
+        withoutFencedPreview(await sessionApi.chat(chatId), requestGeneration),
+      )
       if (
         !activeRef.current ||
         generation !== removalGenerationRef.current ||
@@ -293,6 +436,7 @@ export function useChatDirectory({
         lastSequence: chat.lastSequence,
         unreadCount: chat.unreadCount,
         unreadCountCapped: chat.unreadCountCapped,
+        unreadEstimated: undefined,
         activityAt: chat.activityAt,
         pinnedRank: chat.pinnedRank,
         mutedUntil: chat.mutedUntil,
@@ -306,8 +450,9 @@ export function useChatDirectory({
       setChats(next)
       recordLatest(chatId, chat.lastSequence)
     },
-    [sessionApi, recordLatest, applyOptimisticRead],
+    [sessionApi, recordLatest, applyOptimisticRead, withoutFencedPreview],
   )
+  refetchFencedRef.current = (chatId) => void refreshChatSummary(chatId).catch(() => {})
   const markRead = useCallback(
     (chatId: string, through: string) => {
       const previous = optimisticReads.current.get(chatId)
@@ -337,21 +482,97 @@ export function useChatDirectory({
     },
     [refreshChatSummary],
   )
+  const fencePreviews = useCallback(
+    (chatId: string, cutoff: PreviewFence) => {
+      const fence = previewFences.current.get(chatId) ?? {
+        through: 0n,
+        cleared: 0n,
+        messageIds: new Set<string>(),
+        generation: 0,
+      }
+      let advanced = false
+      if (cutoff.cleared !== undefined && BigInt(cutoff.cleared) > fence.cleared) {
+        fence.cleared = BigInt(cutoff.cleared)
+        advanced = true
+      }
+      const through = [cutoff.through, cutoff.cleared]
+        .filter((value): value is string => value !== undefined)
+        .reduce(
+          (highest, value) => (BigInt(value) > highest ? BigInt(value) : highest),
+          fence.through,
+        )
+      if (through > fence.through) {
+        fence.through = through
+        advanced = true
+      }
+      for (const id of cutoff.messageIds ?? []) {
+        if (fence.messageIds.has(id)) continue
+        fence.messageIds.add(id)
+        advanced = true
+      }
+      while (fence.messageIds.size > 500)
+        fence.messageIds.delete(fence.messageIds.values().next().value!)
+      previewFences.current.delete(chatId)
+      previewFences.current.set(chatId, fence)
+      if (previewFences.current.size > 1000)
+        previewFences.current.delete(previewFences.current.keys().next().value!)
+      if (!advanced) return
+      fence.generation = ++requestGenerationRef.current
+      appliedSummaryGenerationsRef.current.set(chatId, fence.generation)
+      const shown = chatsRef.current.find((chat) => chat.id === chatId)?.lastMessage
+      if (shown && fenced(chatId, shown.sequence, shown.id)) {
+        const next = chatsRef.current.map((chat) =>
+          chat.id === chatId ? { ...chat, lastMessage: null } : chat,
+        )
+        chatsRef.current = next
+        setChats(next)
+      }
+      if (chatsRef.current.some((chat) => chat.id === chatId))
+        void refreshChatSummary(chatId).catch(() => {})
+    },
+    [fenced, refreshChatSummary],
+  )
+  const settleEstimateLater = useCallback(
+    (chatId: string) => {
+      clearTimeout(estimateTimers.current.get(chatId))
+      estimateTimers.current.set(
+        chatId,
+        setTimeout(() => {
+          estimateTimers.current.delete(chatId)
+          if (activeRef.current) void refreshChatSummary(chatId).catch(() => {})
+        }, ESTIMATE_QUIET_MS),
+      )
+    },
+    [refreshChatSummary],
+  )
   const applyActivity = useCallback(
-    (chatId: string, sequence: string, message: ActivityMessage): boolean => {
+    (chatId: string, sequence: string, message: ActivityMessage, skipped?: number): boolean => {
       const existing = chatsRef.current.find((chat) => chat.id === chatId)
       if (!existing || removedChatRef.current.has(chatId)) return true
       if (BigInt(existing.lastSequence) >= BigInt(sequence)) return true
-      if (BigInt(existing.lastSequence) + 1n !== BigInt(sequence)) return false
+      if (fenced(chatId, sequence, message.messageId)) return false
+      if (skipped === undefined && BigInt(existing.lastSequence) + 1n !== BigInt(sequence))
+        return false
       const unread = existing.unreadCount ?? 0
       const fromOther = message.senderId !== userId
-      if (fromOther && !existing.unreadCountCapped && unread + 1 >= UNREAD_WINDOW) return false
+      const continuous = BigInt(existing.lastSequence) + 1n === BigInt(sequence)
+      const estimated =
+        Boolean(existing.unreadEstimated) ||
+        (skipped ?? 0) > 0 ||
+        (skipped !== undefined && !continuous)
+      const counted =
+        existing.unreadCountCapped && !estimated
+          ? unread
+          : unread + (fromOther ? 1 : 0) + (skipped ?? 0)
+      if (!estimated && fromOther && !existing.unreadCountCapped && counted >= UNREAD_WINDOW)
+        return false
       appliedSummaryGenerationsRef.current.set(chatId, ++requestGenerationRef.current)
       const updated = applyOptimisticRead({
         ...existing,
         lastSequence: sequence,
         activityAt: message.createdAt,
-        unreadCount: fromOther && !existing.unreadCountCapped ? unread + 1 : unread,
+        unreadCount: Math.min(counted, UNREAD_WINDOW),
+        unreadEstimated: estimated || undefined,
         lastMessage: {
           id: message.messageId,
           sequence,
@@ -368,10 +589,29 @@ export function useChatDirectory({
       chatsRef.current = next
       setChats(next)
       recordLatest(chatId, sequence)
+      if (updated.unreadEstimated) {
+        if (selectedIdRef.current === chatId) void refreshChatSummary(chatId).catch(() => {})
+        else settleEstimateLater(chatId)
+      }
       return true
     },
-    [userId, recordLatest, applyOptimisticRead],
+    [
+      userId,
+      recordLatest,
+      applyOptimisticRead,
+      fenced,
+      selectedIdRef,
+      refreshChatSummary,
+      settleEstimateLater,
+    ],
   )
+  useEffect(() => {
+    if (!selectedId || !chatsRef.current.find((chat) => chat.id === selectedId)?.unreadEstimated)
+      return
+    clearTimeout(estimateTimers.current.get(selectedId))
+    estimateTimers.current.delete(selectedId)
+    void refreshChatSummary(selectedId).catch(() => {})
+  }, [selectedId, refreshChatSummary])
   const applyPreferences = useCallback((chatId: string, preferences: ChatPreferences) => {
     appliedSummaryGenerationsRef.current.set(chatId, ++requestGenerationRef.current)
     const next = chatsRef.current
@@ -409,8 +649,11 @@ export function useChatDirectory({
     loadMoreChats,
     listChats,
     rememberChat,
+    beginRowRequest,
+    applyMembership,
     refreshChatSummary,
     applyActivity,
+    fencePreviews,
     applyPreferences,
     applyPinnedOrder,
     markRead,

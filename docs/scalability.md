@@ -8,6 +8,16 @@ Transport close and grant revocation happen first; connection counts and presenc
 
 Send, handshake, subscription and presence watch limits are shared per user across gateways. Connection keys use the same SHA-256 hash tag to stay in one Redis slot and keep raw IDs out of keys. Handshake and subscription checks use independent Redis-time GCRA limits. A rejected attempt does not extend the window. The handshake checks its limit after authentication and before acquiring a fleet connection slot. Subscription attempts are charged before group authorization, with one token per requested chat in an atomic batch. The presence watch limit allows a burst of 30 and refills at three per second.
 
+## Latest subscriptions
+
+Chat rows outside the open conversation use latest subscriptions ([ADR 0006](adr/0006-latest-subscriptions.md)). Their cost follows watched channels and windows, not message rate. A node keeps one Redis feed, one value slot and one counter per watched channel, and a few words per subscription. A busy group costs each watching socket at most one item per window, and a quiet group's next value is eligible at once, subject to the per-tick frame limits. With the 1-second default, a socket watching 100 busy groups receives at most about 100 items a second at sustained load (late flushes that miss their phase lower it); a quiet group's leading value can briefly add one more. Items are batched into at most one frame per 50 ms tick and 32 KiB per frame. While a channel is busy, a publication touches only its subscriptions without a pending flush and schedules each of them at most once until its next flush; the first publication after a quiet interval visits every subscription on the channel. Subscribers of a channel flush on the same tick, and channels spread across the window by hash.
+
+Authorization runs once when a channel joins a socket's set, after a feed loss or cursor gap, and every 10 minutes. It uses one batched `AuthorizeChannels` call per socket, bounded by the group-authorization slots. The per-socket and per-node limits are 100 and 100,000 subscriptions; compact values above 1 KiB are dropped.
+
+Watch `messenger_ws_latest_total` by outcome (frames, leading and trailing items, skipped values, deferred items, oversize drops, revocations, closures, gaps, feed losses, lease expiries and authorization retries) and `messenger_ws_latest_subscriptions` by state. A steady rise in `paused` subscriptions or `auth_retry` means authorization is failing; `deferred` items moved to the next tick because their socket already received a frame in this tick or filled its 32 KiB frame.
+
+The realistic workload exercises latest subscriptions. They have not been measured under load in this change.
+
 ## Measured allocations
 
 These are local Go microbenchmarks on an Apple M3 Pro, comparing the saved initial working tree with the implementation. Each benchmark ran once for one second. They measure the named operation, not deployed requests per second or the maximum socket count.

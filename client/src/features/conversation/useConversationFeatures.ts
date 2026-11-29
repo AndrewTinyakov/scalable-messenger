@@ -23,6 +23,7 @@ interface Options {
   onReadPending?(chatId: string, through: string): void
   onReadCommitted?(chatId: string, through: string): void
   onReadFailed?(chatId: string): void
+  onPreviewCutoff?(chatId: string, cutoff: { cleared?: string; messageIds?: string[] }): void
   fail(message: string): void
 }
 
@@ -311,6 +312,10 @@ export function useConversationFeatures(options: Options) {
         id,
         () => current.sessionApi.aroundMessage(id, messageId),
         (page) => {
+          const cleared = [page.clearedThroughSequence, page.globalClearedThroughSequence]
+            .filter((value): value is string => value !== undefined)
+            .reduce((highest, value) => (BigInt(value) > BigInt(highest) ? value : highest), '0')
+          if (cleared !== '0') current.onPreviewCutoff?.(id, { cleared })
           if (generation !== scope.current || !page.anchorMessageId) return
           if (current.recovery.reveal(id, page.messages, revision, page))
             setReveal({ messageId: page.anchorMessageId, revision, focus })
@@ -385,6 +390,10 @@ export function useConversationFeatures(options: Options) {
           throw cause
         })
       deletionRequests.current.delete(key)
+      current.onPreviewCutoff?.(
+        id,
+        target === 'MESSAGES' ? { messageIds: ids } : { cleared: result.clearedThroughSequence },
+      )
       current.recovery.observe(id, {
         ...(scope === 'EVERYONE' ? { mutationSeq: result.seq } : {}),
         visibilitySeq: result.visibilitySeq,

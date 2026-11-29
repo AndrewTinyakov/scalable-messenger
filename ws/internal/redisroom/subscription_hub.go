@@ -33,13 +33,13 @@ func newSubscriptionHub(owner *Client) *subscriptionHub {
 	return &subscriptionHub{owner: owner, groups: make(map[string]*subscriptionGroup)}
 }
 
-func (h *subscriptionHub) Subscribe(ctx context.Context, room string) (*Listener, error) {
+func (h *subscriptionHub) Subscribe(ctx context.Context, feed feed) (*Listener, error) {
 	for attempt := 0; attempt < 2; attempt++ {
-		group, err := h.group(ctx, room)
+		group, err := h.group(ctx, feed.room)
 		if err != nil {
 			return nil, err
 		}
-		listener, err := group.add(ctx, room)
+		listener, err := group.add(ctx, feed)
 		if errors.Is(err, errSubscriptionClosed) {
 			select {
 			case <-group.removedFromHub:

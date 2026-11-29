@@ -60,7 +60,11 @@ components:
       name: SavedMessageReferenceV1
       payload:
         $ref: ./schemas/message/event/saved-message-reference-v1.yaml
-    SidebarActivityEventV1:
-      name: SidebarActivityEventV1
+    LatestChatActivityV1:
+      name: LatestChatActivityV1
       payload:
-        $ref: ./schemas/message/event/sidebar-activity-v1.yaml
+        $ref: ./schemas/message/event/latest-chat-activity-v1.yaml
+    LatestPublicationV1:
+      name: LatestPublicationV1
+      payload:
+        $ref: ./schemas/message/event/latest-publication-v1.yaml

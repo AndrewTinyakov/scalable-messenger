@@ -22,7 +22,7 @@ func TestIdleListenersUseOnlyInlineEventStorage(t *testing.T) {
 	group := &subscriptionGroup{}
 	listeners := make([]*Listener, 10_000)
 	for i := range listeners {
-		listeners[i] = newListener(group, fmt.Sprintf("group:%d", i))
+		listeners[i] = newListener(group, liveFeed(fmt.Sprintf("group:%d", i)))
 		if &listeners[i].pending[0] != &listeners[i].inlineEvent[0] {
 			t.Fatalf("idle listener %d allocated a separate event buffer", i)
 		}
@@ -42,7 +42,7 @@ func TestIdleListenersUseOnlyInlineEventStorage(t *testing.T) {
 
 func TestListenerEventBufferPreservesOrderAndBoundsBurst(t *testing.T) {
 	group := &subscriptionGroup{}
-	listener := newListener(group, "group:test")
+	listener := newListener(group, liveFeed("group:test"))
 	ctx := context.Background()
 	for i := range roomEventBufferLimit / 2 {
 		if !listener.enqueueLocked(Live{StreamID: fmt.Sprint(i)}, 1) {
@@ -81,7 +81,7 @@ func TestListenerEventBufferPreservesOrderAndBoundsBurst(t *testing.T) {
 }
 
 func TestListenerEventBufferLimitsBytes(t *testing.T) {
-	listener := newListener(&subscriptionGroup{}, "group:test")
+	listener := newListener(&subscriptionGroup{}, liveFeed("group:test"))
 	size := roomEventBufferByteLimit/2 + 1
 	if !listener.enqueueLocked(Live{StreamID: "1-0"}, size) {
 		t.Fatal("first event rejected")
@@ -99,7 +99,7 @@ func TestListenerEventBufferLimitsBytes(t *testing.T) {
 
 func TestListenerReceiveWakesAndStops(t *testing.T) {
 	group := &subscriptionGroup{}
-	listener := newListener(group, "group:test")
+	listener := newListener(group, liveFeed("group:test"))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	type result struct {

@@ -17,6 +17,7 @@ import { ReadingLocations, type ReadingLocation } from './readingLocation'
 import { RecoveryBatch } from './recoveryBatch'
 import type { RecoveryRuntime } from './recoveryRuntime'
 import { RecoveryState } from './recoveryState'
+import { StreamLinger } from './streamLinger'
 
 export type { RecoveryHistory, RecoveryRuntime } from './recoveryRuntime'
 
@@ -82,6 +83,9 @@ export class ChatRecovery {
   private retry: CatchUpRetry | null = null
   private catchUpError: { chatId: string; message: string } | null = null
   private subscribedChatId: string | null = null
+  private readonly linger = new StreamLinger((chatId) => this.unsubscribe(chatId))
+  private readonly confirmedStreams = new Set<string>()
+  private readonly untrustedConfirmations = new Set<string>()
   private socketGeneration = 0
   private disposed = false
   private lifecycleGeneration = 0
@@ -104,6 +108,7 @@ export class ChatRecovery {
     const runtime = this.runtime!
     const context = runtime.context(chatId)
     if (!context.connected || context.removed || !context.kind) return false
+    this.confirmedStreams.delete(chatId)
     runtime.sendFrame(this.state.dismissalFrame(chatId))
     runtime.sendFrame({
       type: FrameType.SUBSCRIBE_MANY,
@@ -135,19 +140,42 @@ export class ChatRecovery {
       if (chatId && !chatId.startsWith('draft:')) void this.open(chatId)
       return
     }
+    const resumed =
+      chatId !== null && this.subscribedChatId !== chatId && this.linger.resume(chatId)
     if (this.subscribedChatId && this.subscribedChatId !== chatId) {
-      runtime.sendFrame({ type: FrameType.UNSUBSCRIBE, version: 1, chatId: this.subscribedChatId })
+      this.leaveStream(this.subscribedChatId)
       this.subscribedChatId = null
     }
     if (
       chatId &&
       !chatId.startsWith('draft:') &&
       this.subscribedChatId !== chatId &&
-      this.sendSubscription(chatId)
+      (resumed || this.sendSubscription(chatId))
     ) {
       this.subscribedChatId = chatId
       void this.open(chatId)
     }
+  }
+
+  onSubscribed(chatId: string): void {
+    if (!this.untrustedConfirmations.has(chatId)) this.confirmedStreams.add(chatId)
+  }
+
+  private leaveStream(chatId: string): void {
+    const context = this.runtime!.context(chatId)
+    if (context.kind === ChatKind.GROUP && !context.removed && this.confirmedStreams.has(chatId))
+      this.linger.linger(chatId)
+    else {
+      if (!this.confirmedStreams.has(chatId)) this.untrustedConfirmations.add(chatId)
+      this.unsubscribe(chatId)
+    }
+  }
+
+  private unsubscribe(chatId: string): void {
+    this.confirmedStreams.delete(chatId)
+    const runtime = this.runtime
+    if (!runtime || this.disposed || !runtime.context(chatId).connected) return
+    runtime.sendFrame({ type: FrameType.UNSUBSCRIBE, version: 1, chatId })
   }
 
   onSocketOpened(chatId: string | null): void {
@@ -156,6 +184,9 @@ export class ChatRecovery {
     for (const key of this.pageFailures.keys()) resetPagingFailures(key.slice(key.indexOf(':') + 1))
     this.flush(false)
     this.subscribedChatId = null
+    this.linger.clear()
+    this.confirmedStreams.clear()
+    this.untrustedConfirmations.clear()
     if (chatId && !chatId.startsWith('draft:') && this.sendSubscription(chatId)) {
       this.subscribedChatId = chatId
       if (this.locations.get(chatId)?.atLatest === false) void this.open(chatId)
@@ -167,12 +198,18 @@ export class ChatRecovery {
     this.socketGeneration += 1
     this.flush(false)
     this.subscribedChatId = null
+    this.linger.clear()
+    this.confirmedStreams.clear()
+    this.untrustedConfirmations.clear()
     this.cancelRetry()
   }
 
   dispose(): void {
     this.cancelRestoreWaits()
     this.disposed = true
+    this.linger.clear()
+    this.confirmedStreams.clear()
+    this.untrustedConfirmations.clear()
     this.lifecycleGeneration += 1
     this.socketGeneration += 1
     this.cancelRetry()
@@ -189,6 +226,8 @@ export class ChatRecovery {
   }
 
   onSubscriptionExpired(chatId: string): void {
+    this.linger.forget(chatId)
+    this.confirmedStreams.delete(chatId)
     this.resubscribeSelected(chatId, true)
   }
 
@@ -248,7 +287,6 @@ export class ChatRecovery {
             runtime.context(chatId).selected,
             result,
           )
-          this.state.clearHistoryBuffer(chatId)
           runtime.changed()
           if (socketGeneration === this.socketGeneration) runtime.sendFrame(page.dismissal)
           if (moveViewport && navigation === this.navigationRevision) runtime.jumped()
@@ -714,6 +752,7 @@ export class ChatRecovery {
     streamId?: string,
   ): Promise<void> {
     if (this.disposed) return
+    this.linger.observeMessage(message.chatId)
     const generation = this.socketGeneration
     const ownsSocket = () =>
       !this.disposed && generation === this.socketGeneration && canAcknowledge()
@@ -1143,6 +1182,7 @@ export class ChatRecovery {
     this.navigationRevision += 1
     this.paging.delete(chatId)
     if (this.subscribedChatId === chatId) this.subscribedChatId = null
+    if (this.linger.resume(chatId)) this.unsubscribe(chatId)
     if (this.retry?.chatId === chatId) this.cancelRetry()
     if (this.catchUpError?.chatId === chatId) this.catchUpError = null
     this.historyRequests.cancel(chatId)

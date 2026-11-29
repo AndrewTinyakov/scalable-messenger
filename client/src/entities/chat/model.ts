@@ -1,7 +1,7 @@
 import type { components } from '../../shared/api/generated/schema'
 import { ChatKind } from '../../shared/api/generated/socket-vocabulary'
 
-export type Chat = components['schemas']['ChatResponse']
+export type Chat = components['schemas']['ChatResponse'] & { unreadEstimated?: boolean }
 
 export function chatTitle(chat: Chat, myId: string): string {
   if (chat.kind === ChatKind.GROUP) return chat.name || 'Untitled group'
@@ -55,7 +55,8 @@ export function withPinnedOrder(chats: Chat[], order: string[]): Chat[] {
     .sort(compareChats)
 }
 
-export function formatUnread(count: number, capped = false): string {
+export function formatUnread(count: number, capped = false, estimated = false): string {
+  if (estimated) return `~${Math.min(count, 99)}`
   if (count > 99) return '99+'
   return capped ? `${count}+` : String(count)
 }

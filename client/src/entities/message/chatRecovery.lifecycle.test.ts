@@ -254,7 +254,7 @@ describe('ChatRecovery lifecycle', () => {
     expect(frames.filter((frame) => frame.type === 'subscribe_many')).toHaveLength(3)
   })
 
-  it('unsubscribes the previous Chat before subscribing to a new selection', () => {
+  it('lingers on the previous group Chat instead of unsubscribing before a new selection', () => {
     const frames: OutgoingSocketFrame[] = []
     let selected = 'chat'
     const recovery = new ChatRecovery('device', memoryStorage())
@@ -282,16 +282,12 @@ describe('ChatRecovery lifecycle', () => {
     })
 
     recovery.onSocketOpened('chat')
+    recovery.onSubscribed('chat')
     selected = 'next-chat'
     recovery.onSelected(selected)
 
-    expect(frames.map((frame) => frame.type)).toEqual([
-      'subscribe_many',
-      'unsubscribe',
-      'subscribe_many',
-    ])
-    expect(frames[1]).toEqual({ type: 'unsubscribe', version: 1, chatId: 'chat' })
-    expect(frames[2]).toEqual({
+    expect(frames.map((frame) => frame.type)).toEqual(['subscribe_many', 'subscribe_many'])
+    expect(frames[1]).toEqual({
       type: 'subscribe_many',
       version: 1,
       subscriptions: [{ chatId: 'next-chat', kind: 'GROUP', lastAppliedSequence: '0' }],

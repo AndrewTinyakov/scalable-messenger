@@ -15,20 +15,6 @@ func validateSendFrame(f Frame) error {
 	return nil
 }
 
-func validateWatchSidebarFrame(f Frame) error {
-	if f.ChatIDs == nil || len(f.ChatIDs) > 100 {
-		return errors.New("invalid sidebar targets")
-	}
-	seen := make(map[string]bool, len(f.ChatIDs))
-	for _, id := range f.ChatIDs {
-		if !ValidULID(id) || seen[id] {
-			return errors.New("invalid sidebar target")
-		}
-		seen[id] = true
-	}
-	return nil
-}
-
 func validateSubscribeFrame(f Frame) error {
 	if f.RecipientID != "" || f.RequestID != "" || f.Body != "" || f.Sequence != "" {
 		return errors.New("invalid subscribe")

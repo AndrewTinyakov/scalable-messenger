@@ -278,6 +278,45 @@ describe('per-conversation send lanes', () => {
       expect(send).toMatchObject({ chatId: draftChatId, recipientId })
   })
 
+  it('keeps an already published chat head ahead of draft sends merged into its lane', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(draftChatId, 'd2')
+    fixture.requests.start(resolvedChatId, 'c1')
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['d1', 'c1'])
+    saveSent(fixture, 'd1', resolvedChatId)
+    fixture.requests.retryable(id(3), 'Could not queue this message. Try again.')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(bodies(fixture)).toEqual(['d1', 'c1'])
+    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    expect(reloaded.list().map((send) => send.body)).toEqual(['c1', 'd2'])
+    await fixture.requests.retry(id(3))
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['d1', 'c1', 'c1'])
+    saveSent(fixture, 'c1', resolvedChatId)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['d1', 'c1', 'c1', 'd2'])
+  })
+
+  it('links a draft lane to a chat the directory discovers before the first save arrives', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(draftChatId, 'd1')
+    fixture.requests.start(draftChatId, 'd2')
+    fixture.requests.resolveDrafts((recipient) =>
+      recipient === recipientId ? resolvedChatId : undefined,
+    )
+    fixture.requests.start(resolvedChatId, 'c1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(bodies(fixture)).toEqual(['d1'])
+    saveSent(fixture, 'd1', resolvedChatId)
+    await vi.advanceTimersByTimeAsync(75)
+    saveSent(fixture, 'd2', resolvedChatId)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['d1', 'd2', 'c1'])
+    expect(fixture.sent[1]).toMatchObject({ chatId: draftChatId, recipientId })
+  })
+
   it('removes a resolved draft lane with its chat and keeps other chats moving', async () => {
     const fixture = laneFixture()
     fixture.requests.start(draftChatId, 'd1')
@@ -289,6 +328,75 @@ describe('per-conversation send lanes', () => {
     expect(bodies(fixture)).toEqual(['d1', 'b1'])
     expect(fixture.requests.list().map((send) => send.body)).toEqual(['b1'])
     expect(fixture.requests.saved(id(2), resolvedChatId, messageId)).toBeUndefined()
+  })
+
+  it('services a reconnect that arrives while a failing status poll is in flight', async () => {
+    const fixture = laneFixture()
+    fixture.requests.start(chatId, 'a1')
+    await fixture.requests.reconcile(true)
+    let fail!: (reason: Error) => void
+    fixture.statuses.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject
+        }),
+    )
+    const polling = fixture.requests.reconcile()
+    fixture.disconnect()
+    fixture.requests.disconnected()
+    fixture.connect()
+    expect(await fixture.requests.reconcile(true)).toEqual([])
+    fail(new Error('status unavailable'))
+    await polling
+    await vi.advanceTimersByTimeAsync(75)
+    expect(bodies(fixture)).toEqual(['a1', 'a1'])
+  })
+
+  it('ignores a manual retry status from before a reconnect', async () => {
+    const fixture = laneFixture([pending(id(1), 'retryable')])
+    let manual!: (value: SendResult) => void
+    fixture.status.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          manual = resolve
+        }),
+    )
+    let batch!: (value: { requestId: string; result: SendResult }[]) => void
+    fixture.statuses.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          batch = resolve
+        }),
+    )
+    const retrying = fixture.requests.retry(id(1))
+    fixture.disconnect()
+    fixture.requests.disconnected()
+    fixture.connect()
+    const reconciling = fixture.requests.reconcile(true)
+    manual({ status: 'UNKNOWN' })
+    expect(await retrying).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fixture.sent).toEqual([])
+    batch([{ requestId: id(1), result: { status: 'SAVED', chatId, messageId, sequence: '5' } }])
+    await reconciling
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fixture.sent).toEqual([])
+    expect(fixture.requests.list()[0].status).toBe('saved')
+  })
+
+  it('keeps the confirmation bound when uncertain publication alternates with transient errors', async () => {
+    const fixture = laneFixture()
+    fixture.adapters.send = (send) => {
+      fixture.sent.push(send)
+      if (fixture.sent.length % 2) fixture.requests.unknown(send.requestId)
+      else fixture.requests.transient(send.requestId)
+    }
+    fixture.requests.start(chatId, 'a1')
+    fixture.requests.start(chatId, 'a2')
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(fixture.requests.list().map((send) => send.status)).toEqual(['retryable', 'sending'])
+    expect(bodies(fixture).every((body) => body === 'a1')).toBe(true)
+    expect(fixture.sent.length).toBeLessThanOrEqual(8)
   })
 
   it('ignores a manual retry whose status check loses to a reconnect resend', async () => {

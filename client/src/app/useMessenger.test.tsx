@@ -724,6 +724,66 @@ describe('messenger request coordination', () => {
     ])
   })
 
+  it('keeps draft sends ahead of the direct chat the directory reveals before the first save', async () => {
+    vi.useFakeTimers()
+    holdChatRequests = true
+    window.history.replaceState(null, '', `/users/${recipient.id}`)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      chatRequests[0](Response.json({ chats: [], nextCursor: null }))
+    })
+    await act(async () => {
+      messenger.sendMessage(`draft:${recipient.id}`, 'Draft first')
+      messenger.sendMessage(`draft:${recipient.id}`, 'Draft second')
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    await act(async () => {
+      sockets[0].event({
+        type: 'chat_created',
+        version: 1,
+        eventId: '01ARZ3NDEKTSV4RRFFQ69G5FC1',
+        room: `user:${userId}`,
+        epoch: 'epoch',
+        streamId: '1-0',
+        chatId: direct.id,
+        userSeq: String(++userSeq),
+      })
+    })
+    await act(async () => {
+      chatRequests[1](Response.json({ chats: [direct], nextCursor: null }))
+    })
+    expect(messenger.selectedId).toBe(direct.id)
+    await act(async () => {
+      messenger.sendMessage(direct.id, 'Chat third')
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    const sends = () =>
+      sockets[0].sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === 'send')
+    expect(sends().map((send) => send.body)).toEqual(['Draft first'])
+    await act(async () => {
+      sockets[0].event({
+        type: 'message_saved',
+        version: 1,
+        eventId: '01ARZ3NDEKTSV4RRFFQ69G5FC2',
+        room: `user:${userId}`,
+        epoch: 'epoch',
+        streamId: '2-0',
+        chatId: direct.id,
+        requestId: sends()[0].requestId,
+        messageId: '00000000000000000000000001',
+        sequence: '1',
+        senderId: userId,
+        body: 'Draft first',
+        createdAt: '2026-11-04T10:00:00Z',
+      })
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(sends().map((send) => send.body)).toEqual(['Draft first', 'Draft second'])
+    expect(sends()[1]).toMatchObject({ recipientId: recipient.id })
+    expect(sends()[1]).not.toHaveProperty('chatId')
+  })
+
   it('watches loaded direct peers once, applies transitions and restores the watch after reconnect', async () => {
     vi.useFakeTimers()
     window.history.replaceState(null, '', `/groups/${chatId}`)

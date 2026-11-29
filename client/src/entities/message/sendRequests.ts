@@ -48,6 +48,7 @@ type Flight =
 interface ConfirmationCycle {
   resends: number
   deadline: number
+  uncertain: boolean
 }
 
 type Timer =
@@ -154,18 +155,31 @@ export class SendRequests {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return undefined
     const recipientId = send.recipientId
-    this.commit(
-      this.sends.map((item) => {
-        if (item.requestId === requestId)
-          return advanceSend(item, 'saved', { chatId, messageId, sequence })
-        if (recipientId && item.recipientId === recipientId && isUnresolved(item))
-          return { ...item, resolvedChatId: chatId }
-        return item
-      }),
+    const next = this.sends.map((item) =>
+      item.requestId === requestId
+        ? advanceSend(item, 'saved', { chatId, messageId, sequence })
+        : item,
     )
-    if (recipientId) this.directChats.set(recipientId, chatId)
+    this.commit(recipientId ? this.joinDirectLane(next, recipientId, chatId) : next)
     this.settle(send)
     return { chatId, ...(recipientId ? { draftChatId: send.chatId } : {}) }
+  }
+
+  resolveDrafts(directChatFor: (recipientId: string) => string | undefined): void {
+    let next = this.sends
+    const recipients = new Set(
+      this.sends.flatMap((send) =>
+        send.recipientId && isUnresolved(send) ? [send.recipientId] : [],
+      ),
+    )
+    for (const recipientId of recipients) {
+      const chatId = directChatFor(recipientId)
+      if (chatId && this.directChats.get(recipientId) !== chatId)
+        next = this.joinDirectLane(next, recipientId, chatId)
+    }
+    if (next === this.sends) return
+    this.commit(next)
+    this.pump()
   }
 
   rejected(requestId: string, reason?: string): void {
@@ -179,6 +193,8 @@ export class SendRequests {
     const flight = this.flights.get(requestId)
     if (flight?.phase !== 'awaiting-answer') return
     this.flights.set(requestId, { phase: 'awaiting-result', checkAt: flight.checkAt })
+    const cycle = this.cycles.get(requestId)
+    if (cycle) cycle.uncertain = true
     this.pump()
   }
 
@@ -195,7 +211,7 @@ export class SendRequests {
     const send = this.find(requestId)
     if (!send || send.status !== 'sending' || !this.flights.has(requestId)) return
     this.flights.delete(requestId)
-    this.cycles.delete(requestId)
+    if (!this.cycles.get(requestId)?.uncertain) this.cycles.delete(requestId)
     backOffLane(this.lane(laneOf(send)), this.adapters.now())
     this.pump()
   }
@@ -219,6 +235,7 @@ export class SendRequests {
   async retry(requestId: string): Promise<SavedSend | undefined> {
     const send = this.find(requestId)
     if (!send || send.status !== 'retryable' || !this.adapters.isConnected()) return undefined
+    const generation = this.generation
     const result = await this.adapters.status(requestId)
     if (result.status === 'SAVED') {
       if (!result.messageId || !result.chatId)
@@ -230,7 +247,13 @@ export class SendRequests {
       return undefined
     }
     const current = this.find(requestId)
-    if (!current || current.status !== 'retryable' || !this.adapters.isConnected()) return undefined
+    if (
+      !current ||
+      current.status !== 'retryable' ||
+      generation !== this.generation ||
+      !this.adapters.isConnected()
+    )
+      return undefined
     this.flights.delete(requestId)
     this.cycles.delete(requestId)
     this.unverified.delete(requestId)
@@ -310,6 +333,11 @@ export class SendRequests {
         continue
       }
       if (head.status !== 'sending') continue
+      const cycle = this.cycles.get(head.requestId)
+      if (cycle?.uncertain && now >= cycle.deadline) {
+        this.expire(head.requestId)
+        continue
+      }
       const lane = this.lane(key)
       if (lane.notBefore > now) wakeAt = Math.min(wakeAt, lane.notBefore)
       else if (!next || lane.lastDispatchAt < next.lane.lastDispatchAt) next = { send: head, lane }
@@ -349,6 +377,8 @@ export class SendRequests {
       if (flight.phase === 'checking' || flight.checkAt > now) continue
       due.push(requestId)
       this.flights.set(requestId, { phase: 'checking' })
+      const cycle = this.cycles.get(requestId)
+      if (cycle) cycle.uncertain = true
     }
     this.pump()
     if (!due.length) return
@@ -422,7 +452,8 @@ export class SendRequests {
         failures,
         until: this.adapters.now() + Math.min(30000 * 2 ** (failures - 1), 120000),
       }
-      if (retry) this.resendUnverified(intent)
+      if (this.adapters.isConnected() && this.retryIntent > this.handledRetryIntent)
+        this.resendUnverified(this.retryIntent)
       return { saved, outcome: 'failed' }
     }
   }
@@ -481,7 +512,43 @@ export class SendRequests {
 
   private track(requestId: string, now: number): void {
     if (!this.cycles.has(requestId))
-      this.cycles.set(requestId, { resends: 0, deadline: now + CONFIRMATION_WINDOW_MS })
+      this.cycles.set(requestId, {
+        resends: 0,
+        deadline: now + CONFIRMATION_WINDOW_MS,
+        uncertain: false,
+      })
+  }
+
+  private joinDirectLane(sends: PendingSend[], recipientId: string, chatId: string): PendingSend[] {
+    this.directChats.set(recipientId, chatId)
+    const next = sends.map((send) =>
+      send.recipientId === recipientId && isUnresolved(send) && send.resolvedChatId !== chatId
+        ? { ...send, resolvedChatId: chatId }
+        : send,
+    )
+    const positions = next.flatMap((send, index) =>
+      isUnresolved(send) && laneOf(send) === chatId ? [index] : [],
+    )
+    const members = positions.map((index) => next[index])
+    const ordered = [
+      ...members.filter((send) => this.mayBePublished(send)),
+      ...members
+        .filter((send) => !this.mayBePublished(send))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    ]
+    positions.forEach((position, index) => {
+      next[position] = ordered[index]
+    })
+    return next
+  }
+
+  private mayBePublished(send: PendingSend): boolean {
+    return (
+      send.status !== 'sending' ||
+      this.flights.has(send.requestId) ||
+      this.cycles.has(send.requestId) ||
+      this.unverified.has(send.requestId)
+    )
   }
 
   private lane(key: string): LaneState {

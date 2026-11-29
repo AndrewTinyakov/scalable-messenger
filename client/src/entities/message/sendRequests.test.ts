@@ -86,6 +86,8 @@ describe('send requests', () => {
     fixture.requests.queued(id(1))
     fixture.requests.disconnected()
     await fixture.requests.reconcile(true)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(fixture.sent.map((send) => send.body)).toEqual(['first', 'first', 'first'])
     expect(fixture.sent.at(-1)?.requestId).toBe(id(1))
     fixture.requests.saved(id(1), chatId, messageId)
     await vi.advanceTimersByTimeAsync(75)

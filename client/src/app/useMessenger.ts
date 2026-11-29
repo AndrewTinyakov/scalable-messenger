@@ -169,21 +169,22 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     [recovery],
   )
 
-  const selectAfterRefresh = useCallback((chats: Chat[]) => {
-    setSelectedId((current) => {
-      if (current?.startsWith('draft:')) {
-        const recipientId = current.slice(6)
-        return (
-          chats.find(
-            (chat) =>
-              chat.kind === ChatKind.DIRECT &&
-              chat.members.some((member) => member.id === recipientId),
-          )?.id || current
-        )
-      }
-      return current && chats.some((chat) => chat.id === current) ? current : null
-    })
-  }, [])
+  const selectAfterRefresh = useCallback(
+    (chats: Chat[]) => {
+      const directChatFor = (recipientId: string) =>
+        chats.find(
+          (chat) =>
+            chat.kind === ChatKind.DIRECT &&
+            chat.members.some((member) => member.id === recipientId),
+        )?.id
+      requests.resolveDrafts(directChatFor)
+      setSelectedId((current) => {
+        if (current?.startsWith('draft:')) return directChatFor(current.slice(6)) || current
+        return current && chats.some((chat) => chat.id === current) ? current : null
+      })
+    },
+    [requests],
+  )
 
   const {
     chats,

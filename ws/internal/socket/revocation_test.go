@@ -58,6 +58,21 @@ func (listener stallingListener) Accept() (net.Conn, error) {
 	return stalling, nil
 }
 
+type transportOrderedAdmission struct {
+	*trackingAdmission
+	transport    func() *stallingConn
+	releasedOpen atomic.Bool
+}
+
+func (admission *transportOrderedAdmission) Release(userID string) {
+	select {
+	case <-admission.transport().release:
+	default:
+		admission.releasedOpen.Store(true)
+	}
+	admission.trackingAdmission.Release(userID)
+}
+
 type revocationFixture struct {
 	server     *Server
 	connection *Connection
@@ -65,12 +80,13 @@ type revocationFixture struct {
 	transport  *stallingConn
 	loggedOut  atomic.Bool
 	published  chan context.Context
-	admission  *trackingAdmission
+	admission  *transportOrderedAdmission
 }
 
 func newRevocationFixture(t *testing.T) *revocationFixture {
 	t.Helper()
-	fixture := &revocationFixture{published: make(chan context.Context, 4), admission: &trackingAdmission{release: make(chan struct{}, 4)}}
+	fixture := &revocationFixture{published: make(chan context.Context, 4)}
+	fixture.admission = &transportOrderedAdmission{trackingAdmission: &trackingAdmission{release: make(chan struct{}, 4)}, transport: func() *stallingConn { return fixture.transport }}
 	sessionID := strings.Repeat("a", 64)
 	joined := make(chan *Connection, 1)
 	rooms := &sessionRooms{join: func(recipient roomregistry.Recipient) { joined <- recipient.(*Connection) }}
@@ -246,8 +262,8 @@ func TestRevocationEndsCommandAuthorityWithoutWaitingForStalledWriter(t *testing
 			case <-time.After(closeFrameTimeout):
 				t.Fatal("admission was not released after the transport closed")
 			}
-			if _, released := fixture.admission.counts(); released != 1 {
-				t.Fatalf("admission releases = %d, want 1", released)
+			if _, released := fixture.admission.counts(); released != 1 || fixture.admission.releasedOpen.Load() {
+				t.Fatalf("admission releases = %d, released while transport open = %v; want 1 release after close", released, fixture.admission.releasedOpen.Load())
 			}
 		})
 	}

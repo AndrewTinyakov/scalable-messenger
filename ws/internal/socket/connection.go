@@ -141,29 +141,28 @@ func (c *Connection) closeWith(frame closeFrame) bool {
 		for _, grant := range grants {
 			c.server.rooms.LeaveAll(grant)
 		}
-		c.releaseSocket(frame)
+		c.sendCloseFrame(frame)
 	})
 	return closed
 }
 
-func (c *Connection) releaseSocket(frame closeFrame) {
+func (c *Connection) sendCloseFrame(frame closeFrame) {
 	if c.socket == nil || frame.code == 0 {
-		if c.socket != nil {
-			_ = c.socket.Close()
-		}
-		c.releaseAdmission()
+		c.finishSocketClose()
 		return
 	}
 	c.server.wg.Add(1)
 	go func() {
 		defer c.server.wg.Done()
 		_ = c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(frame.code, frame.reason), time.Now().Add(min(c.server.config.WriteTimeout, closeFrameTimeout)))
-		_ = c.socket.Close()
-		c.releaseAdmission()
+		c.finishSocketClose()
 	}()
 }
 
-func (c *Connection) releaseAdmission() {
+func (c *Connection) finishSocketClose() {
+	if c.socket != nil {
+		_ = c.socket.Close()
+	}
 	c.server.remove(c)
 	c.server.admission.Release(c.session.UserID)
 }

@@ -4,7 +4,7 @@ import type { ChatRecovery } from '../entities/message/chatRecovery'
 import type { Message } from '../entities/message/model'
 import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
 import { EventType } from '../shared/api/generated/socket-vocabulary'
-import type { api } from '../shared/api/http'
+import { isWaitingFailure, type api } from '../shared/api/http'
 import {
   decodeChatActivity,
   latestChannelChat,
@@ -140,6 +140,7 @@ export function useMessengerSocket({
     const disposed = () => summary.phase === 'closed'
     const summaryChats = new Map<string, string | null>()
     let summaryFailures = 0
+    let requestedSummaries = new Set<string>()
     const refreshSummaries = async () => {
       if (disposed() || summary.phase === 'refreshing') return
       summary = { phase: 'refreshing' }
@@ -152,20 +153,23 @@ export function useMessengerSocket({
           return row && (sequence === null || BigInt(row.lastSequence) < BigInt(sequence))
         })
         .map(([id]) => id)
+      requestedSummaries = new Set(ids)
       let superseded: SupersededSummary[] = []
       try {
         superseded = await refreshChatSummaries(ids)
         summaryFailures = 0
-      } catch {
+      } catch (cause) {
         if (disposed()) return
-        summaryFailures += 1
-        const requested = new Set(ids)
-        for (const [id, sequence] of batch)
-          if (requested.has(id)) invalidateSummary(id, false, sequence)
+        if (isWaitingFailure(cause)) {
+          summaryFailures += 1
+          for (const [id, sequence] of batch)
+            if (requestedSummaries.has(id)) invalidateSummary(id, false, sequence)
+        }
       }
       if (disposed()) return
       for (const { chatId, lastSequence } of superseded)
-        invalidateSummary(chatId, false, lastSequence)
+        if (requestedSummaries.has(chatId)) invalidateSummary(chatId, false, lastSequence)
+      requestedSummaries = new Set()
       summary = summaryChats.size
         ? {
             phase: 'scheduled',
@@ -179,7 +183,7 @@ export function useMessengerSocket({
     const invalidateSummary = (id: string, jitter = false, sequence: string | null = null) => {
       if (disposed()) return
       if (summaryChats.size >= SUMMARY_BATCH && !summaryChats.has(id)) {
-        void refreshChats(false, true)
+        void refreshChats(true, true)
         return
       }
       const queued = summaryChats.get(id)
@@ -238,11 +242,14 @@ export function useMessengerSocket({
           const chatId = latestChannelChat(frame.channel)
           if (chatId) {
             summaryChats.delete(chatId)
+            requestedSummaries.delete(chatId)
             discardSummaryResponses(chatId)
           }
           void refreshChats(false, true)
           return
         }
+        if (frame.type === 'history_changed' || frame.type === 'message_changed')
+          discardSummaryResponses(frame.chatId)
         if (frame.type === 'history_changed' && frame.memberSeq !== undefined)
           fencePreviews(frame.chatId, { through: frame.sequence })
         if (frame.type === EventType.MESSAGE_SAVED) {

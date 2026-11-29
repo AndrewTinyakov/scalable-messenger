@@ -75,6 +75,19 @@ describe('HTTP transport', () => {
     await expect(authenticated.chat(id)).resolves.toMatchObject({ lastMessage: null })
   })
 
+  it('retries a summary repair after a transient failure', async () => {
+    vi.useFakeTimers()
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ message: 'Unavailable' }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ summaries: [] }))
+    vi.stubGlobal('fetch', fetch)
+    const repaired = authenticated.chatSummaries(['01ARZ3NDEKTSV4RRFFQ69G5FAW'])
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(repaired).resolves.toEqual([])
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('posts bounded summary repairs and accepts only requested rows without members', async () => {
     const requested = ['01ARZ3NDEKTSV4RRFFQ69G5FAW', '01ARZ3NDEKTSV4RRFFQ69G5FAX']
     const summary = {

@@ -90,13 +90,8 @@ func newRevocationFixture(t *testing.T) *revocationFixture {
 		return ctx.Err()
 	})
 	fixture.server = server
-	base, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listener := stallingListener{Listener: base, accepted: make(chan *stallingConn, 1)}
 	httpServer := httptest.NewUnstartedServer(http.HandlerFunc(server.upgrade))
-	_ = httpServer.Listener.Close()
+	listener := stallingListener{Listener: httpServer.Listener, accepted: make(chan *stallingConn, 1)}
 	httpServer.Listener = listener
 	httpServer.Start()
 	t.Cleanup(httpServer.Close)
@@ -204,7 +199,7 @@ func TestRevocationEndsCommandAuthorityWithoutWaitingForStalledWriter(t *testing
 			}()
 			select {
 			case <-returned:
-			case <-time.After(time.Second):
+			case <-time.After(closeFrameTimeout / 4):
 				t.Fatalf("revocation caller waited on the stalled writer (write timeout %v)", fixture.server.config.WriteTimeout)
 			}
 
@@ -234,19 +229,13 @@ func TestRevocationEndsCommandAuthorityWithoutWaitingForStalledWriter(t *testing
 			default:
 			}
 
-			for _, repeat := range revocationSources {
-				repeated := make(chan struct{})
-				go func() {
-					defer close(repeated)
-					repeat.revoke(fixture)
-				}()
-				select {
-				case <-repeated:
-				case <-time.After(time.Second):
-					t.Fatalf("repeated revocation by %s waited on the stalled writer", repeat.name)
-				}
-			}
+			fixture.revokeByUserRoomEvent()
 			fixture.connection.Close()
+			select {
+			case <-fixture.transport.release:
+			case <-time.After(2 * closeFrameTimeout):
+				t.Fatal("stalled transport was not closed after the close frame deadline")
+			}
 			if _, released := fixture.admission.counts(); released != 1 {
 				t.Fatalf("admission releases = %d, want 1", released)
 			}

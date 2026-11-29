@@ -5,8 +5,6 @@ import (
 	"time"
 )
 
-const closeFrameTimeout = time.Second
-
 func jitteredFirstTick(interval time.Duration) time.Duration {
 	return time.Duration(rand.Int64N(int64(interval))) + time.Nanosecond
 }

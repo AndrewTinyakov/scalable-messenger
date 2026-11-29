@@ -166,7 +166,9 @@ func (c *Connection) writeLoop() {
 				continue
 			}
 			if err := c.acks.markSent(next.frame.Event(), time.Now()); err != nil {
-				c.closeForRecovery()
+				if c.ctx.Err() == nil {
+					c.closeForRecovery()
+				}
 				return
 			}
 			if err := c.socket.SetWriteDeadline(time.Now().Add(c.server.config.WriteTimeout)); err != nil {

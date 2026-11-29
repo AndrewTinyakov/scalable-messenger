@@ -19,6 +19,8 @@ import (
 	"messenger/ws/internal/ticket"
 )
 
+const closeFrameTimeout = time.Second
+
 type Connection struct {
 	opened           time.Time
 	lastPing         atomic.Int64
@@ -100,7 +102,6 @@ func (c *Connection) Close() {
 
 func (c *Connection) closeWith(closeFrame []byte) {
 	c.once.Do(func() {
-		c.acks.close()
 		c.mu.Lock()
 		if c.expiry != nil {
 			c.expiry.Stop()
@@ -122,6 +123,7 @@ func (c *Connection) closeWith(closeFrame []byte) {
 		c.server.metrics.QueuedItems.Sub(float64(c.queuedItems))
 		c.queuedItems = 0
 		c.mu.Unlock()
+		c.acks.close()
 		c.stopPresence()
 		c.sidebarSerial.Add(1)
 		if c.server.sidebar != nil {

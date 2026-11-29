@@ -672,6 +672,58 @@ describe('messenger request coordination', () => {
     },
   )
 
+  it('sends to two chats independently and holds each chat successor until its SQL result', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.sendMessage(chatId, 'Group first')
+      messenger.sendMessage(chatId, 'Group second')
+      messenger.sendMessage(`draft:${recipient.id}`, 'Direct first')
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    const sends = () =>
+      sockets[0].sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === 'send')
+    expect(sends().map((send) => send.body)).toEqual(['Group first', 'Direct first'])
+    expect(sends()[1]).toEqual({
+      type: 'send',
+      version: 1,
+      recipientId: recipient.id,
+      requestId: messenger.pending[2].requestId,
+      body: 'Direct first',
+    })
+    const groupFirst = sends()[0].requestId
+    await act(async () => {
+      sockets[0].event({ type: 'queued', version: 1, requestId: groupFirst, chatId })
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(messenger.pending.map((send) => send.status)).toEqual(['queued', 'sending', 'sending'])
+    expect(sends()).toHaveLength(2)
+    await act(async () => {
+      sockets[0].event({
+        type: 'message_saved',
+        version: 1,
+        eventId: '01ARZ3NDEKTSV4RRFFQ69G5FC0',
+        room: `group:${chatId}`,
+        epoch: 'epoch',
+        streamId: '1-0',
+        chatId,
+        requestId: groupFirst,
+        messageId: '00000000000000000000000001',
+        sequence: '1',
+        senderId: userId,
+        body: 'Group first',
+        createdAt: '2026-11-04T10:00:00Z',
+      })
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(sends().map((send) => send.body)).toEqual([
+      'Group first',
+      'Direct first',
+      'Group second',
+    ])
+  })
+
   it('watches loaded direct peers once, applies transitions and restores the watch after reconnect', async () => {
     vi.useFakeTimers()
     window.history.replaceState(null, '', `/groups/${chatId}`)

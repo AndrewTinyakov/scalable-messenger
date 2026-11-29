@@ -10,6 +10,12 @@ export function isUnresolved(send: PendingSend): boolean {
   return send.status === 'sending' || send.status === 'retryable' || send.status === 'queued'
 }
 
+function isLaneKey(value: unknown): boolean {
+  return (
+    typeof value === 'string' && (value.startsWith('direct:') ? isId(value.slice(7)) : isId(value))
+  )
+}
+
 function isStoredSend(value: unknown): value is PendingSend {
   if (!isRecord(value)) return false
   const draft = typeof value.chatId === 'string' && value.chatId.startsWith('draft:')
@@ -34,7 +40,11 @@ function isStoredSend(value: unknown): value is PendingSend {
     return false
   if (value.reason !== undefined && typeof value.reason !== 'string') return false
   if (value.messageId !== undefined && !isId(value.messageId)) return false
-  if (value.peerId !== undefined && (draft || !isId(value.peerId))) return false
+  if (
+    value.lane !== undefined &&
+    (draft ? value.lane !== `direct:${value.recipientId}` : !isLaneKey(value.lane))
+  )
+    return false
   return draft
     ? isId(value.recipientId) && value.chatId === `draft:${value.recipientId}`
     : value.recipientId === undefined
@@ -79,20 +89,6 @@ export function readStoredSends(storage: Pick<Storage, 'getItem'>, key: string):
   } catch {
     return []
   }
-}
-
-export function storedWithPeerLanes(storage: Pick<Storage, 'getItem'>, key: string): boolean {
-  try {
-    return storage.getItem(`${key}.lanes`) === 'peer'
-  } catch {
-    return false
-  }
-}
-
-export function markPeerLanes(storage: Pick<Storage, 'setItem'>, key: string): void {
-  try {
-    storage.setItem(`${key}.lanes`, 'peer')
-  } catch {}
 }
 
 export function writeStoredSends(

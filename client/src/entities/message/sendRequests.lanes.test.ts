@@ -4,6 +4,7 @@ import {
   chatId,
   draftChatId,
   id,
+  legacy,
   messageId,
   pending,
   recipientId,
@@ -258,11 +259,11 @@ describe('per-conversation send lanes', () => {
     await vi.advanceTimersByTimeAsync(75)
     expect(bodies(fixture)).toEqual(['d1', 'g1', 'd2'])
     expect(fixture.sent[2]).toEqual(expect.objectContaining({ chatId: draftChatId, recipientId }))
-    expect(fixture.sent[2]).not.toHaveProperty('peerId')
+    expect(fixture.sent[2]).toMatchObject({ lane: `direct:${recipientId}` })
     const reloaded = new SendRequests('relay.user.device', fixture.adapters)
     expect(reloaded.list().find((send) => send.body === 'c3')).toMatchObject({
       chatId: resolvedChatId,
-      peerId: recipientId,
+      lane: `direct:${recipientId}`,
     })
     fixture.adapters.send = (send) => {
       fixture.sent.push(send)
@@ -275,46 +276,33 @@ describe('per-conversation send lanes', () => {
     expect(resent.indexOf('d2')).toBeLessThan(resent.indexOf('c3'))
   })
 
-  it('moves stored sends without a peer into the peer lane before a new send to that chat', async () => {
-    const fixture = laneFixture([pending(id(100), 'queued', resolvedChatId)])
-    await fixture.requests.reconcile(true)
-    await vi.advanceTimersByTimeAsync(75)
-    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100)])
-    fixture.requests.start(resolvedChatId, 'c2', undefined, undefined, recipientId)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100)])
-    expect(fixture.requests.list()[0]).toMatchObject({ requestId: id(100), peerId: recipientId })
-    expect(fixture.sent[0]).not.toHaveProperty('peerId')
-    fixture.requests.saved(id(100), resolvedChatId, messageId)
-    await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['Hello', 'c2'])
-  })
-
-  it('holds drafts behind stored sends whose conversation is unknown after an upgrade', async () => {
-    const fixture = laneFixture([pending(id(100), 'queued', resolvedChatId)])
+  it('sends stored requests without a lane in their stored order before any newer request', async () => {
+    const fixture = laneFixture([
+      { ...legacy(id(100), 'queued', draftChatId), recipientId },
+      legacy(id(101), 'sending', resolvedChatId),
+      legacy(id(102), 'sending', otherChatId),
+    ])
     await fixture.requests.reconcile(true)
     fixture.requests.start(draftChatId, 'd1')
-    fixture.requests.start(otherChatId, 'g1')
+    fixture.requests.start(resolvedChatId, 'c1', undefined, undefined, recipientId)
+    fixture.requests.start(chatId, 'g1')
     await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['Hello', 'g1'])
-    fixture.requests.saved(id(100), resolvedChatId, messageId)
-    await vi.advanceTimersByTimeAsync(75)
-    expect(bodies(fixture)).toEqual(['Hello', 'g1', 'd1'])
-    expect(fixture.values.get('relay.user.device.pending.lanes')).toBe('peer')
-  })
-
-  it('does not hold drafts behind stored group sends written with peer lanes', async () => {
-    const fixture = laneFixture()
-    fixture.values.set('relay.user.device.pending.lanes', 'peer')
-    fixture.values.set(
-      'relay.user.device.pending',
-      JSON.stringify([pending(id(100), 'queued', otherChatId)]),
-    )
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100)])
     const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    fixture.adapters.send = (send) => {
+      fixture.sent.push(send)
+      reloaded.saved(send.requestId, send.chatId, messageId)
+    }
     await reloaded.reconcile(true)
-    reloaded.start(draftChatId, 'd1')
     await vi.advanceTimersByTimeAsync(1000)
-    expect(bodies(fixture)).toEqual(['Hello', 'd1'])
+    expect(fixture.sent.slice(1, 4).map((send) => send.requestId)).toEqual([
+      id(100),
+      id(101),
+      id(102),
+    ])
+    expect(bodies(fixture).slice(4).sort()).toEqual(['c1', 'd1', 'g1'])
+    expect(bodies(fixture).indexOf('d1')).toBeLessThan(bodies(fixture).indexOf('c1'))
+    expect(fixture.sent[1]).not.toHaveProperty('lane')
   })
 
   it('spaces dispatches across chats by the pacing gap', async () => {

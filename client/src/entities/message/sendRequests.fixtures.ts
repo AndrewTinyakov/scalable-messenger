@@ -63,7 +63,7 @@ export function setup(initial: PendingSend[] = []) {
   }
 }
 
-export function pending(
+export function legacy(
   requestId: string,
   status: PendingSend['status'] = 'sending',
   targetChatId = chatId,
@@ -74,5 +74,16 @@ export function pending(
     body: 'Hello',
     createdAt: '2026-09-28T10:00:00Z',
     status,
+  }
+}
+
+export function pending(
+  requestId: string,
+  status: PendingSend['status'] = 'sending',
+  targetChatId = chatId,
+): PendingSend {
+  return {
+    ...legacy(requestId, status, targetChatId),
+    lane: targetChatId.startsWith('draft:') ? `direct:${targetChatId.slice(6)}` : targetChatId,
   }
 }

@@ -3,6 +3,7 @@ import { isUnresolved } from './sendStorage'
 
 export const SEND_WINDOW = 4
 export const SEND_GAP_MS = 75
+export const LEGACY_SEND_LANE = 'legacy'
 const MAX_SEND_FAILURES = 6
 
 export interface LaneState {
@@ -15,8 +16,7 @@ export interface SendBackoff {
 }
 
 export function laneOf(send: PendingSend): string {
-  const peerId = send.recipientId ?? send.peerId
-  return peerId ? `direct:${peerId}` : send.chatId
+  return send.lane ?? LEGACY_SEND_LANE
 }
 
 export function sendLanes(sends: PendingSend[]): Map<string, PendingSend[]> {

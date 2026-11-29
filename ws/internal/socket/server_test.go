@@ -264,9 +264,7 @@ func TestSendPublishResultKeepsWireAndMetricValues(t *testing.T) {
 			}
 			completed := time.Now().Add(time.Second)
 			for {
-				server.commands.mu.Lock()
-				active := server.commands.items
-				server.commands.mu.Unlock()
+				active, _, _ := commandUsage(server)
 				if active == 0 {
 					break
 				}

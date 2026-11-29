@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,12 +187,14 @@ func (a *fakeAuth) OnlineCountMembers(_ context.Context, _, chatID string, limit
 
 type fakeWatcher struct {
 	events chan protocol.Event
+	hidden atomic.Bool
 }
 
 func newFakeWatcher() *fakeWatcher { return &fakeWatcher{events: make(chan protocol.Event, 64)} }
 
 func (w *fakeWatcher) Enqueue(event protocol.Event) bool { w.events <- event; return true }
 func (*fakeWatcher) PresenceSession() string             { return "session" }
+func (w *fakeWatcher) PresenceVisible() bool             { return !w.hidden.Load() }
 func (*fakeWatcher) Closed() bool                        { return false }
 
 func (w *fakeWatcher) next(t *testing.T) protocol.Event {
@@ -304,6 +307,23 @@ func TestHubAuthorizesOnlyAddedUsersAndEnforcesCap(t *testing.T) {
 	defer auth.mu.Unlock()
 	if len(auth.calls) != 2 || len(auth.calls[1]) != 1 || auth.calls[1][0] != user(3) {
 		t.Fatalf("authorization calls = %v, want only new users", auth.calls)
+	}
+}
+
+func TestFirstWatchStartsWithReportedVisibility(t *testing.T) {
+	store, auth := newFakeStore(), &fakeAuth{}
+	alice := user(1)
+	hub := startHub(t, store, auth, testConfig())
+	bob := newFakeWatcher()
+	bob.hidden.Store(true)
+	hub.SetVisible(bob, false)
+	if err := hub.Watch(context.Background(), bob, []string{alice}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	bob.quiet(t)
+	hub.SetVisible(bob, true)
+	if event := bob.next(t); len(event.Statuses) != 1 || event.Statuses[0].UserID != alice {
+		t.Fatalf("visible snapshot = %+v", event)
 	}
 }
 

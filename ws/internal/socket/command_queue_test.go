@@ -89,9 +89,7 @@ func TestCommandQueueBoundsAndCloseCancelsWorker(t *testing.T) {
 	entered := make(chan struct{})
 	exited := make(chan struct{})
 	connection := newRaceConnection(t, &raceRooms{}, nil, func(server *Server) {
-		server.config.CommandWorkers = 1
-		server.config.CommandQueueItems = 2
-		server.config.ConnectionCommandItems = 2
+		server.config.ConnectionCommandItems = 4
 		server.config.ConfirmTimeout = time.Second
 		server.sendLimiter = sendLimiterFunc(func(context.Context, string) (bool, error) { return true, nil })
 		server.publisher = publisherFunc(func(ctx context.Context, _ protocol.SendCommand) error {
@@ -123,9 +121,7 @@ func TestCommandQueueBoundsAndCloseCancelsWorker(t *testing.T) {
 		t.Fatal("close did not cancel in-flight command")
 	}
 	connection.server.Close()
-	connection.server.commands.mu.Lock()
-	defer connection.server.commands.mu.Unlock()
-	if connection.server.commands.items != 0 || connection.server.commands.bytes != 0 {
+	if items, bytes, _ := commandUsage(connection.server); items != 0 || bytes != 0 {
 		t.Fatal("closed commands kept admission capacity")
 	}
 }
@@ -135,7 +131,6 @@ func TestQueuedSubscriptionDeadlineIncludesWait(t *testing.T) {
 	exited := make(chan struct{})
 	rooms := &raceRooms{}
 	connection := newRaceConnection(t, rooms, nil, func(server *Server) {
-		server.config.CommandWorkers = 1
 		server.config.ConfirmTimeout = 60 * time.Millisecond
 		server.config.APITimeout = 10 * time.Millisecond
 		server.sendLimiter = sendLimiterFunc(func(context.Context, string) (bool, error) { return true, nil })
@@ -156,9 +151,7 @@ func TestQueuedSubscriptionDeadlineIncludesWait(t *testing.T) {
 	<-exited
 	deadline := time.Now().Add(time.Second)
 	for {
-		connection.server.commands.mu.Lock()
-		items := connection.server.commands.items
-		connection.server.commands.mu.Unlock()
+		items, _, _ := commandUsage(connection.server)
 		if items == 0 {
 			break
 		}

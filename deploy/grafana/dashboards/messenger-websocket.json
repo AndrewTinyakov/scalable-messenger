@@ -315,7 +315,7 @@
         },
         {
           "expr": "messenger_ws_command_workers_active",
-          "legendFormat": "{{instance}} workers",
+          "legendFormat": "{{instance}} {{pool}} workers",
           "refId": "B",
           "instant": false
         }

@@ -55,7 +55,8 @@ type Server struct {
 	writeBuffers     sync.Pool
 	runtimeOnce      sync.Once
 	closeOnce        sync.Once
-	commands         *commandQueue
+	commands         *commandScheduler
+	activity         *activityApplier
 	latest           *latestCoordinator
 }
 

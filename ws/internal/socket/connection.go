@@ -19,6 +19,8 @@ import (
 	"messenger/ws/internal/ticket"
 )
 
+const closeFrameTimeout = time.Second
+
 type Connection struct {
 	opened           time.Time
 	lastPing         atomic.Int64
@@ -89,31 +91,39 @@ func (c *Connection) admissionError() error {
 	return c.ctx.Err()
 }
 
+type closeFrame struct {
+	code   int
+	reason string
+}
+
 func (c *Connection) closeRevoked() {
-	c.noteClose(4003, "session_revoked")
-	if c.socket != nil {
-		deadline := time.Now().Add(c.server.config.WriteTimeout)
-		_ = c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4003, "session_revoked"), deadline)
-	}
-	c.Close()
+	c.closeWith(closeFrame{code: 4003, reason: "session_revoked"})
 }
 
 func (c *Connection) Close() {
+	c.closeWith(closeFrame{})
+}
+
+func (c *Connection) closeWith(frame closeFrame) bool {
+	closed := false
 	c.once.Do(func() {
-		c.acks.close()
+		closed = true
 		c.mu.Lock()
 		if c.expiry != nil {
 			c.expiry.Stop()
 		}
 		if c.closeReason == "" {
-			c.closeCode = 1006
-			c.closeReason = "transport_closed"
+			c.closeCode, c.closeReason = 1006, "transport_closed"
+			if frame.code != 0 {
+				c.closeCode, c.closeReason = frame.code, frame.reason
+			}
 		}
 		c.server.metrics.Closes.WithLabelValues(monitoring.CloseCode(c.closeCode), c.closeReason).Inc()
 		if !c.opened.IsZero() {
 			c.server.metrics.ConnectionLifetime.Observe(time.Since(c.opened).Seconds())
 		}
 		c.state = lifecycleClosed
+		c.cancel()
 		c.clearCommandsLocked()
 		grants := c.subscriptions.closeLocked()
 		c.server.metrics.QueuedBytes.Sub(float64(c.queuedBytes))
@@ -121,22 +131,40 @@ func (c *Connection) Close() {
 		c.server.metrics.QueuedItems.Sub(float64(c.queuedItems))
 		c.queuedItems = 0
 		c.mu.Unlock()
-		c.cancel()
+		c.acks.close()
 		c.stopPresence()
 		c.sidebarSerial.Add(1)
 		if c.server.sidebar != nil {
 			c.server.sidebar.remove(c)
 		}
-		if c.socket != nil {
-			_ = c.socket.Close()
-		}
 		c.server.rooms.LeaveAll(c)
 		for _, grant := range grants {
 			c.server.rooms.LeaveAll(grant)
 		}
-		c.server.remove(c)
-		c.server.admission.Release(c.session.UserID)
+		c.sendCloseFrame(frame)
 	})
+	return closed
+}
+
+func (c *Connection) sendCloseFrame(frame closeFrame) {
+	if c.socket == nil || frame.code == 0 {
+		c.finishSocketClose()
+		return
+	}
+	c.server.wg.Add(1)
+	go func() {
+		defer c.server.wg.Done()
+		_ = c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(frame.code, frame.reason), time.Now().Add(min(c.server.config.WriteTimeout, closeFrameTimeout)))
+		c.finishSocketClose()
+	}()
+}
+
+func (c *Connection) finishSocketClose() {
+	if c.socket != nil {
+		_ = c.socket.Close()
+	}
+	c.server.remove(c)
+	c.server.admission.Release(c.session.UserID)
 }
 
 func (c *Connection) readLoop() {

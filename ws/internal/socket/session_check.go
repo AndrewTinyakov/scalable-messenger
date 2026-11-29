@@ -54,7 +54,7 @@ func (s *Server) dueSessionChecks(now time.Time) []sessionCheckBatch {
 	var batches []sessionCheckBatch
 	batch := sessionCheckBatch{}
 	for connection := range s.connections {
-		if connection.nextSessionCheck.IsZero() || now.Before(connection.nextSessionCheck) {
+		if connection.Closed() || connection.nextSessionCheck.IsZero() || now.Before(connection.nextSessionCheck) {
 			continue
 		}
 		connection.nextSessionCheck = now.Add(jitteredSessionCheckInterval())

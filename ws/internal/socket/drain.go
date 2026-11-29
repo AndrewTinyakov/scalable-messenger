@@ -27,7 +27,9 @@ func (s *Server) Drain(ctx context.Context) {
 	s.metrics.Draining.Set(1)
 	connections := make([]*Connection, 0, len(s.connections))
 	for connection := range s.connections {
-		connections = append(connections, connection)
+		if !connection.Closed() {
+			connections = append(connections, connection)
+		}
 	}
 	s.mu.Unlock()
 	duration := s.config.DrainTimeout

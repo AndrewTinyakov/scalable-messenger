@@ -91,14 +91,14 @@ func (c *Connection) admissionError() error {
 
 func (c *Connection) closeRevoked() {
 	c.noteClose(4003, "session_revoked")
-	if c.socket != nil {
-		deadline := time.Now().Add(c.server.config.WriteTimeout)
-		_ = c.socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4003, "session_revoked"), deadline)
-	}
-	c.Close()
+	c.closeWith(websocket.FormatCloseMessage(4003, "session_revoked"))
 }
 
 func (c *Connection) Close() {
+	c.closeWith(nil)
+}
+
+func (c *Connection) closeWith(closeFrame []byte) {
 	c.once.Do(func() {
 		c.acks.close()
 		c.mu.Lock()
@@ -114,6 +114,7 @@ func (c *Connection) Close() {
 			c.server.metrics.ConnectionLifetime.Observe(time.Since(c.opened).Seconds())
 		}
 		c.state = lifecycleClosed
+		c.cancel()
 		c.clearCommandsLocked()
 		grants := c.subscriptions.closeLocked()
 		c.server.metrics.QueuedBytes.Sub(float64(c.queuedBytes))
@@ -121,15 +122,12 @@ func (c *Connection) Close() {
 		c.server.metrics.QueuedItems.Sub(float64(c.queuedItems))
 		c.queuedItems = 0
 		c.mu.Unlock()
-		c.cancel()
 		c.stopPresence()
 		c.sidebarSerial.Add(1)
 		if c.server.sidebar != nil {
 			c.server.sidebar.remove(c)
 		}
-		if c.socket != nil {
-			_ = c.socket.Close()
-		}
+		c.releaseSocket(closeFrame)
 		c.server.rooms.LeaveAll(c)
 		for _, grant := range grants {
 			c.server.rooms.LeaveAll(grant)
@@ -137,6 +135,21 @@ func (c *Connection) Close() {
 		c.server.remove(c)
 		c.server.admission.Release(c.session.UserID)
 	})
+}
+
+func (c *Connection) releaseSocket(closeFrame []byte) {
+	switch {
+	case c.socket == nil:
+	case closeFrame == nil:
+		_ = c.socket.Close()
+	default:
+		c.server.wg.Add(1)
+		go func() {
+			defer c.server.wg.Done()
+			_ = c.socket.WriteControl(websocket.CloseMessage, closeFrame, time.Now().Add(min(c.server.config.WriteTimeout, closeFrameTimeout)))
+			_ = c.socket.Close()
+		}()
+	}
 }
 
 func (c *Connection) readLoop() {

@@ -54,6 +54,7 @@ let groupMemberCount: number
 let groupMembers: Session['user'][]
 let renderPanel: boolean
 let fakeUnread: number
+let unreadCapped: boolean
 let holdReadRequests: boolean
 let readRequests: ((value: Response) => void)[]
 let readCalls: string[]
@@ -171,6 +172,7 @@ beforeEach(() => {
   groupMembers = [session.user]
   renderPanel = false
   fakeUnread = 0
+  unreadCapped = false
   holdReadRequests = false
   readRequests = []
   readCalls = []
@@ -378,6 +380,7 @@ beforeEach(() => {
                 ...group,
                 markedUnread,
                 unreadCount: fakeUnread,
+                unreadCountCapped: unreadCapped,
                 memberCount: groupMemberCount,
                 lastSequence: snapshotFor(chatId).snapshotSequence,
               },
@@ -869,13 +872,14 @@ describe('messenger request coordination', () => {
 
   it('adds skipped values to a server-capped row as an estimate', async () => {
     vi.useFakeTimers()
+    unreadCapped = true
     await renderMessenger()
     await act(async () => {
       sockets[0].open()
       messenger.closeChat()
     })
     const row = messenger.chats.find((chat) => chat.id === chatId)!
-    await act(async () => messenger.updateChat({ ...row, unreadCount: 0, unreadCountCapped: true }))
+    expect(row).toMatchObject({ unreadCount: 0, unreadCountCapped: true })
     await act(async () => sockets[0].event(latestItem(String(BigInt(row.lastSequence) + 3n), 2)))
     expect(messenger.chats.find((chat) => chat.id === chatId)).toMatchObject({
       unreadCount: 3,
@@ -1164,6 +1168,99 @@ describe('messenger request coordination', () => {
       await vi.advanceTimersByTimeAsync(10)
     })
     expect(shownPreview()).not.toBe('deleted body')
+  })
+
+  it('applies only membership details from the group members dialog', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => sockets[0].open())
+    const row = messenger.chats.find((chat) => chat.id === chatId)!
+    await act(async () =>
+      messenger.updateChat({
+        ...row,
+        name: 'Renamed',
+        memberCount: 3,
+        lastSequence: '99',
+        lastMessage: preview('99', 'deleted body'),
+      }),
+    )
+    const updated = messenger.chats.find((chat) => chat.id === chatId)!
+    expect(updated).toMatchObject({
+      name: 'Renamed',
+      memberCount: 3,
+      lastSequence: row.lastSequence,
+    })
+    expect(updated.lastMessage).toEqual(row.lastMessage)
+  })
+
+  it('lets the fence refresh win when a delayed deep-link lookup arrives first', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    lastSummary = preview('9', 'deleted body')
+    holdSummaryRequests = true
+    await act(async () => {
+      window.history.pushState(null, '', `/groups/${chatId}`)
+      window.dispatchEvent(new dom.window.PopStateEvent('popstate'))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    const lookup = summaryRequests.shift()!
+    lastSummary = preview('8', 'still visible')
+    await act(async () => {
+      sockets[0].event(hint('9', '6'))
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    await act(async () => {
+      lookup()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(shownPreview()).not.toBe('deleted body')
+    await act(async () => {
+      for (const release of summaryRequests.splice(0)) release()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(shownPreview()).toBe('still visible')
+  })
+
+  it('keeps a newer directory row when an older deep-link lookup arrives', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    lastSummary = preview('7', 'old lookup')
+    holdSummaryRequests = true
+    await act(async () => {
+      window.history.pushState(null, '', `/groups/${chatId}`)
+      window.dispatchEvent(new dom.window.PopStateEvent('popstate'))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    const lookup = summaryRequests.shift()!
+    holdChatRequests = true
+    await act(async () => {
+      void messenger.refreshChats(true)
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    await act(async () => {
+      for (const release of chatRequests.splice(0))
+        release(
+          Response.json({
+            chats: [{ ...group, lastSequence: '8', lastMessage: preview('8', 'fresh directory') }],
+            nextCursor: null,
+          }),
+        )
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(shownPreview()).toBe('fresh directory')
+    await act(async () => {
+      lookup()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(shownPreview()).toBe('fresh directory')
   })
 
   it('refreshes the directory when the gateway removes a latest subscription', async () => {

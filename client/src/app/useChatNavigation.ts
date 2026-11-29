@@ -21,7 +21,7 @@ interface Options {
   setDraftChat: Dispatch<SetStateAction<Chat | undefined>>
   listChats(): Chat[]
   rememberChat(chat: Chat, requestGeneration?: number): void
-  rowRequestGeneration(): number
+  beginRowRequest(): number
   refreshChats(full?: boolean, invalidated?: boolean): Promise<Chat[]>
   leaveHistory(chatId: string): void
   catchUp(chatId: string, fromStart?: boolean): Promise<void>
@@ -36,7 +36,7 @@ export function useChatNavigation({
   setDraftChat,
   listChats,
   rememberChat,
-  rowRequestGeneration,
+  beginRowRequest,
   refreshChats,
   setError,
 }: Options) {
@@ -122,7 +122,7 @@ export function useChatNavigation({
     setError(null)
     void (async () => {
       try {
-        const requestGeneration = rowRequestGeneration()
+        const requestGeneration = beginRowRequest()
         if (target.kind === 'group') {
           const chat = await sessionApi.chat(target.id)
           if (!active) return
@@ -158,7 +158,7 @@ export function useChatNavigation({
     return () => {
       active = false
     }
-  }, [path, sessionApi, session.user, rememberChat, rowRequestGeneration, listChats, selectChat])
+  }, [path, sessionApi, session.user, rememberChat, beginRowRequest, listChats, selectChat])
 
   return {
     selectChat,

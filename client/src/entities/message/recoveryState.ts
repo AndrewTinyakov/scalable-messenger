@@ -11,6 +11,7 @@ import {
   historyBoundaryBefore,
   isContiguous,
   MAX_CATCH_UP_MESSAGES,
+  MAX_VISIBLE_MESSAGES,
   pageWindow,
   replaceWindow,
 } from './historyWindow'
@@ -538,9 +539,10 @@ export class RecoveryState {
     const opening = pageThrough !== undefined && (moveViewport || initialize)
     const { continuing, retained: stillBuffered } = opening
       ? this.continuingBuffer(chatId, pageThrough)
-      : { continuing: [], retained: [] }
+      : { continuing: [], retained: this.historyBuffered[chatId] ?? [] }
     if (stillBuffered.length) this.historyBuffered[chatId] = stillBuffered
     else delete this.historyBuffered[chatId]
+    const ownsViewport = moveViewport || (initialize && !this.detachedWindows.has(chatId))
     const newerLive = opening
       ? mergeMessages(
           current.filter((message) => BigInt(message.sequence) > BigInt(pageThrough)),
@@ -548,7 +550,7 @@ export class RecoveryState {
         )
       : []
     const fullReplay = newerLive.length ? mergeMessages(visible, newerLive) : null
-    const replayed = fullReplay ? pageWindow(visible, newerLive, 'newer', true) : null
+    const replayed = fullReplay && ownsViewport ? fullReplay.slice(-MAX_VISIBLE_MESSAGES) : null
     const trimmed = Boolean(fullReplay && replayed && fullReplay.length > replayed.length)
     if (replayed && selected)
       this.pinned[chatId] = mergeMessages(this.pinned[chatId] ?? [], newerLive).slice(-50)
@@ -594,6 +596,7 @@ export class RecoveryState {
         })
     }
     if (fullReplay) this.apply(chatId, fullReplay)
+    this.pruneBuffer(chatId)
     if (latest && BigInt(latest) > BigInt(this.baseline(chatId))) this.deferGap(chatId)
     return { latest: shown.at(-1)?.sequence, messages: shown, replaced, latestChanged, dismissal }
   }

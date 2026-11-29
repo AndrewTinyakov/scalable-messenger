@@ -317,12 +317,17 @@ export function useChatDirectory({
   }, [refreshChats])
 
   const listChats = useCallback(() => chatsRef.current, [])
-  const rowRequestGeneration = useCallback(() => requestGenerationRef.current, [])
+  const beginRowRequest = useCallback(() => ++requestGenerationRef.current, [])
   const rememberChat = useCallback(
-    (chat: Chat, requestGeneration = Number.MAX_SAFE_INTEGER) => {
+    (chat: Chat, requestGeneration?: number) => {
+      const generation = requestGeneration ?? ++requestGenerationRef.current
       const existing = chatsRef.current.find((item) => item.id === chat.id)
+      const applied = appliedSummaryGenerationsRef.current.get(chat.id) ?? 0
+      const superseded =
+        existing !== undefined &&
+        (applied > generation || appliedDirectoryGenerationRef.current > generation)
       const remembered =
-        existing && (appliedSummaryGenerationsRef.current.get(chat.id) ?? 0) > requestGeneration
+        existing && superseded
           ? {
               ...chat,
               lastMessage: existing.lastMessage,
@@ -332,8 +337,9 @@ export function useChatDirectory({
               unreadEstimated: existing.unreadEstimated,
               activityAt: existing.activityAt,
             }
-          : withoutFencedPreview(chat, requestGeneration)
-      appliedSummaryGenerationsRef.current.set(chat.id, ++requestGenerationRef.current)
+          : withoutFencedPreview(chat, generation)
+      if (!superseded)
+        appliedSummaryGenerationsRef.current.set(chat.id, Math.max(applied, generation))
       const next = [
         applyOptimisticRead(remembered),
         ...chatsRef.current.filter((item) => item.id !== chat.id),
@@ -343,6 +349,28 @@ export function useChatDirectory({
       recordLatest(chat.id, remembered.lastSequence)
     },
     [recordLatest, applyOptimisticRead, withoutFencedPreview],
+  )
+  const applyMembership = useCallback(
+    (chat: Chat) => {
+      if (!chatsRef.current.some((item) => item.id === chat.id)) {
+        rememberChat(chat)
+        return
+      }
+      const next = chatsRef.current.map((item) =>
+        item.id === chat.id
+          ? {
+              ...item,
+              name: chat.name,
+              ownerId: chat.ownerId,
+              members: chat.members,
+              memberCount: chat.memberCount,
+            }
+          : item,
+      )
+      chatsRef.current = next
+      setChats(next)
+    },
+    [rememberChat],
   )
   const refreshChatSummary = useCallback(
     async (chatId: string) => {
@@ -581,7 +609,8 @@ export function useChatDirectory({
     loadMoreChats,
     listChats,
     rememberChat,
-    rowRequestGeneration,
+    beginRowRequest,
+    applyMembership,
     refreshChatSummary,
     applyActivity,
     fencePreviews,

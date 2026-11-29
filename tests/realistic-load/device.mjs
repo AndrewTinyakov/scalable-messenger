@@ -303,7 +303,7 @@ export class Device {
     this.cancelWatchRetry();
     const retry = { key, connection: this.connection, timer: null };
     retry.timer = setTimeout(() => {
-      if (this.watchRetry !== retry) return;
+      if (this.watchRetry !== retry || retry.connection !== this.connection) return;
       this.watchRetry = null;
       if (this.phase === 'open') this.sidebar();
     }, Math.min(1000 * 2 ** this.watchRetries++, 30_000));
@@ -313,6 +313,14 @@ export class Device {
   cancelWatchRetry() {
     if (this.watchRetry) clearTimeout(this.watchRetry.timer);
     this.watchRetry = null;
+  }
+
+  resetWatchState() {
+    this.cancelWatchRetry();
+    this.watchedChannels = null;
+    this.attemptedChannels = null;
+    this.watchRequest = null;
+    this.watchRetries = 0;
   }
 
   fencePreviews(id, through) {
@@ -382,6 +390,8 @@ export class Device {
         this.endSelection();
         this.subscribedTo = null;
         this.watch.clear();
+        this.resetWatchState();
+        this.forgetStreams();
         await this.socket.close();
       }
       const socket = new Socket(this.state.http, this.credentials, frame => {
@@ -406,8 +416,7 @@ export class Device {
     this.endSelection();
     this.subscribedTo = null;
     this.watch.clear();
-    this.watchedChannels = null;
-    this.cancelWatchRetry();
+    this.resetWatchState();
     this.forgetStreams();
     return this.connectionChange(async () => {
       const socket = this.socket;

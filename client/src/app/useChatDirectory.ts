@@ -199,8 +199,17 @@ export function useChatDirectory({
               removalGeneration === removalGenerationRef.current,
           )
         for (const chat of fresh) removedChatRef.current.delete(chat.id)
+        const selectedLater =
+          selectedIdRef.current !== current?.id
+            ? chatsRef.current.find(
+                (chat) =>
+                  chat.id === selectedIdRef.current &&
+                  !seen.has(chat.id) &&
+                  !removedChatRef.current.has(chat.id),
+              )
+            : undefined
         const merged = full
-          ? fresh
+          ? [...fresh, ...(selectedLater ? [selectedLater] : [])]
           : [
               ...fresh,
               ...chatsRef.current.filter(

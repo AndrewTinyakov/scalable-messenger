@@ -222,13 +222,8 @@ async function request<T>(
       return await attempt(path, decode, options)
     } catch (cause) {
       options.signal?.throwIfAborted()
-      const retryable =
-        cause instanceof ApiError
-          ? [429, 500, 502, 503, 504].includes(cause.status)
-          : cause instanceof TypeError ||
-            (cause instanceof Error && cause.message === 'Request timed out. Try again.')
       if (
-        !retryable ||
+        !isWaitingFailure(cause) ||
         failures >= (cause instanceof ApiError && cause.status === 429 ? 3 : retryBudget)
       )
         throw cause

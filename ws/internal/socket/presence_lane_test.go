@@ -68,13 +68,13 @@ func TestSendsKeepFIFOAcrossBatchesAndSubscriptionBarriers(t *testing.T) {
 	mustEnqueue(t, connection, sendBatchFrame("batch-4"))
 	for _, name := range []string{"send-1", "batch-2", "subscribe:" + raceChatID, "send-3", "batch-4"} {
 		f.commands.awaitStart(t, name)
+		f.commands.quiet(t)
 		if name == "send-3" && connection.subscriptions.room(raceChatID) == "" {
-			t.Fatal("send ran before the subscription it follows was established")
+			t.Fatal("send ran before the subscription it follows was established, or the unsubscribe overtook it")
 		}
 		if name == "batch-4" && connection.subscriptions.room(raceChatID) != "" {
 			t.Fatal("batch ran before the unsubscribe that precedes it")
 		}
-		f.commands.quiet(t)
 		f.commands.release(name)
 	}
 	eventually(t, "released capacity", func() bool { items, _, _ := commandUsage(f.server); return items == 0 })
@@ -225,4 +225,27 @@ func TestPresenceAndSubscriptionsShareOneBudget(t *testing.T) {
 	mustEnqueue(t, f.socket(t, "shared-after"), subscribeFrame())
 	f.commands.awaitStart(t, "subscribe:"+raceChatID)
 	f.commands.release("subscribe:" + raceChatID)
+}
+
+func TestPresenceAndSubscriptionsShareOneByteBudget(t *testing.T) {
+	f := newSchedulerFixture(t, config.Config{PresenceWorkers: 3, CommandQueueItems: 64, CommandQueueBytes: 1000, ConnectionCommandItems: 16, ConnectionCommandBytes: 400})
+	socket := f.socket(t, "byte-socket")
+	if err := socket.enqueueCommand(presenceFrame("socket-bytes"), 150); err != nil {
+		t.Fatal(err)
+	}
+	f.commands.awaitStart(t, "socket-bytes")
+	if err := socket.enqueueCommand(subscribeFrame(), 100); !errors.Is(err, errCommandCapacity) {
+		t.Fatalf("subscribe beside a presence watch past the socket's subscription bytes = %v, want capacity error", err)
+	}
+	for i, name := range []string{"gateway-bytes-1", "gateway-bytes-2"} {
+		if err := f.socket(t, name).enqueueCommand(presenceFrame(name), 150); err != nil {
+			t.Fatalf("presence watch %d within the gateway's subscription bytes = %v", i, err)
+		}
+		f.commands.awaitStart(t, name)
+	}
+	if err := f.socket(t, "byte-last").enqueueCommand(subscribeFrame(), 100); !errors.Is(err, errCommandCapacity) {
+		t.Fatalf("subscribe beside presence watches past the gateway's subscription bytes = %v, want capacity error", err)
+	}
+	f.commands.release("socket-bytes", "gateway-bytes-1", "gateway-bytes-2")
+	eventually(t, "released bytes", func() bool { _, bytes, _ := commandUsage(f.server); return bytes == 0 })
 }

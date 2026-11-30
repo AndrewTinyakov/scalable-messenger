@@ -13,6 +13,8 @@ const LINGER_MAX_RATE = 3;
 const STATE_CHECK_MS = 60_000;
 const LIVE_ONLINE_COUNT_MAX_MEMBERS = 200;
 const PRESENCE_RETRY_MS = 3000;
+const PRESENCE_RETRY_MAX_MS = 48_000;
+const PRESENCE_RETRY_QUIET_MS = 60_000;
 const statusCodes = new Set(['INVALID_FRAME', 'RATE_LIMITED', 'ROOM_LIMIT', 'UNAUTHORIZED', 'DEPENDENCY_UNAVAILABLE', 'PUBLISH_UNKNOWN', 'PUBLISH_FAILED']);
 const rejections = new Set(['NOT_A_MEMBER', 'CHAT_NOT_FOUND', 'RECIPIENT_NOT_FOUND', 'INVALID_RECIPIENT', 'EMPTY_BODY',
   'BODY_TOO_LONG', 'REQUEST_ID_CONFLICT', 'PROCESSING_FAILED', 'INVALID_REPLY_TARGET', 'INVALID_FORWARD_SOURCE']);
@@ -69,6 +71,8 @@ export class Device {
   watchRetry = null;
   watchRetries = 0;
   presenceRetry = null;
+  presenceRetryDelay = PRESENCE_RETRY_MS;
+  lastPresenceErrorAt = -Infinity;
   connection = 0;
   selection = 0;
   selectionEndedAt = new Map();
@@ -356,8 +360,14 @@ export class Device {
   }
 
   resyncPresence() {
-    if (!this.connected || this.presenceRetry) return;
+    if (!this.connected) return;
+    const now = performance.now();
+    if (now - this.lastPresenceErrorAt >= PRESENCE_RETRY_QUIET_MS) this.presenceRetryDelay = PRESENCE_RETRY_MS;
+    this.lastPresenceErrorAt = now;
+    if (this.presenceRetry) return;
     const socket = this.socket;
+    const wait = this.presenceRetryDelay + this.actor % 1000;
+    this.presenceRetryDelay = Math.min(this.presenceRetryDelay * 2, PRESENCE_RETRY_MAX_MS);
     socket.resetPresence();
     this.watch.delete('watch_presence');
     this.watch.delete('watch_online_count');
@@ -366,7 +376,7 @@ export class Device {
       if (this.socket !== socket || !this.connected || this.state.acceptingEvents === false) return;
       this.state.metrics.count('presence.resyncs');
       this.refreshPresence();
-    }, PRESENCE_RETRY_MS);
+    }, wait);
     this.presenceRetry.unref();
   }
 
@@ -414,6 +424,8 @@ export class Device {
     this.cancelWatchRetry();
     clearTimeout(this.presenceRetry);
     this.presenceRetry = null;
+    this.presenceRetryDelay = PRESENCE_RETRY_MS;
+    this.lastPresenceErrorAt = -Infinity;
     this.watchedChannels = null;
     this.attemptedChannels = null;
     this.watchRequest = null;

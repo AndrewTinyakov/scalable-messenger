@@ -89,9 +89,14 @@ test('browser-retryable watch errors resync both current watches after backoff a
   assert.equal(metrics.failures['socket.server/RATE_LIMITED'], 2);
   assert.equal(metrics.failures['socket.server/DEPENDENCY_UNAVAILABLE'], 1);
   device.onFrame({ type: 'error', code: 'DEPENDENCY_UNAVAILABLE' });
-  await device.disconnect();
-  t.mock.timers.tick(3000);
+  t.mock.timers.tick(5999);
   assert.equal(wire.length, 4);
+  t.mock.timers.tick(1);
+  assert.equal(wire.length, 6);
+  device.onFrame({ type: 'error', code: 'DEPENDENCY_UNAVAILABLE' });
+  await device.disconnect();
+  t.mock.timers.tick(12000);
+  assert.equal(wire.length, 6);
   assert.equal(device.presenceRetry, null);
 });
 

@@ -141,3 +141,22 @@ test('an envelope from a removed member is rejected per item without consuming s
   const next = await saved(ownerSocket, owned);
   assert.equal((next.event ?? next).sequence, '4');
 });
+
+test('an envelope of escape-heavy bodies stays publishable and saves in order', { timeout: 60000, skip: !enabled }, async (t) => {
+  const alice = await register('alice');
+  const bob = await register('bob');
+  const aliceSocket = await connect(alice.cookie, { sendBatch: true });
+  const bobSocket = await connect(bob.cookie);
+  t.after(() => { aliceSocket.socket.close(); bobSocket.socket.close(); });
+  const ids = Array.from({ length: 6 }, () => ulid());
+  aliceSocket.send({
+    type: 'send_batch',
+    recipientId: bob.user.id,
+    items: ids.map((requestId, index) => ({ requestId, body: `${index}${'<&>'.repeat(1300)}` })),
+  });
+  for (const requestId of ids) await queued(aliceSocket, requestId);
+  const events = [];
+  for (const requestId of ids) events.push((await saved(bobSocket, requestId)).event ?? await saved(bobSocket, requestId));
+  assert.deepEqual(events.map((event) => event.sequence), ['1', '2', '3', '4', '5', '6']);
+  assert.equal(aliceSocket.frames.some((frame) => frame.type === 'error'), false);
+});

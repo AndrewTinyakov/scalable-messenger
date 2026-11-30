@@ -16,7 +16,8 @@ type GatewayMetrics struct {
 	PendingACKs            prometheus.Gauge
 	ACKTimeouts            prometheus.Counter
 	PendingUpgrades        prometheus.Gauge
-	CommandWorkers         prometheus.Gauge
+	CommandWorkers         *prometheus.GaugeVec
+	InboundPaced           prometheus.Counter
 	AppliedLatency         *prometheus.HistogramVec
 	Closes                 *prometheus.CounterVec
 	ConnectionLifetime     prometheus.Histogram
@@ -42,7 +43,8 @@ func newGatewayMetrics(registry *prometheus.Registry) *GatewayMetrics {
 		PendingACKs:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_pending_acks", Help: "Live message notifications awaiting applied, dismissed or received-message acknowledgement."}),
 		ACKTimeouts:            prometheus.NewCounter(prometheus.CounterOpts{Name: "messenger_ws_ack_timeouts_total", Help: "Connections whose oldest live message acknowledgement deadline expired."}),
 		PendingUpgrades:        prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_pending_upgrades", Help: "Reserved upgrades awaiting admission and initial session validation."}),
-		CommandWorkers:         prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_command_workers_active", Help: "Command workers currently handling an admitted command."}),
+		CommandWorkers:         prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "messenger_ws_command_workers_active", Help: "Command workers currently handling an admitted command, by worker pool."}, []string{"pool"}),
+		InboundPaced:           prometheus.NewCounter(prometheus.CounterOpts{Name: "messenger_ws_inbound_paced_total", Help: "Inbound frames whose reader paused until the socket's frame and byte rate allowed them."}),
 		AppliedLatency:         prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_applied_latency_seconds", Help: "Time to applied ACK for still-pending live frames, from writer offer or SQL creation; excludes frames already received or dismissed.", Buckets: latencyBuckets}, []string{"origin"}),
 		Closes:                 prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_closes_total", Help: "Closed connections by bounded code and local reason; 1006 means no close frame observed or sent."}, []string{"code", "reason"}),
 		ConnectionLifetime:     prometheus.NewHistogram(prometheus.HistogramOpts{Name: "messenger_ws_connection_lifetime_seconds", Help: "Time from socket construction until close.", Buckets: prometheus.ExponentialBuckets(1, 4, 9)}),
@@ -61,7 +63,7 @@ func newGatewayMetrics(registry *prometheus.Registry) *GatewayMetrics {
 		SessionChecks:          prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_session_checks_total", Help: "Periodic SQL session checks of open sockets by result."}, []string{"result"}),
 		LastHeartbeat:          prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_gateway_last_heartbeat_timestamp_seconds", Help: "Unix time of this gateway's last heartbeat that Redis accepted; zero before the first one."}),
 	}
-	registry.MustRegister(m.BrokerEvents, m.PendingACKs, m.ACKTimeouts, m.PendingUpgrades, m.CommandWorkers, m.AppliedLatency, m.Closes, m.ConnectionLifetime, m.CommandWait, m.CommandService, m.SendAdmission, m.Messages, m.MessageBytes, m.PingRTT, m.ReplaySeconds, m.ReplayEvents, m.ReplayBytes, m.ContinuityReplayEvents, m.ContinuityReplayBytes, m.CatchupSeconds, m.SessionChecks, m.LastHeartbeat)
+	registry.MustRegister(m.BrokerEvents, m.PendingACKs, m.ACKTimeouts, m.PendingUpgrades, m.CommandWorkers, m.InboundPaced, m.AppliedLatency, m.Closes, m.ConnectionLifetime, m.CommandWait, m.CommandService, m.SendAdmission, m.Messages, m.MessageBytes, m.PingRTT, m.ReplaySeconds, m.ReplayEvents, m.ReplayBytes, m.ContinuityReplayEvents, m.ContinuityReplayBytes, m.CatchupSeconds, m.SessionChecks, m.LastHeartbeat)
 	return m
 }
 

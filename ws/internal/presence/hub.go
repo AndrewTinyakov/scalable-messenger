@@ -164,13 +164,14 @@ func (h *Hub) finishAddsLocked(wt *watch, ids []string) {
 	}
 }
 
-func (h *Hub) SetVisible(w Watcher, visible bool) {
+func (h *Hub) ApplyVisibility(w Watcher) {
 	h.mu.Lock()
 	wt := h.watches[w]
 	if wt == nil {
 		h.mu.Unlock()
 		return
 	}
+	visible := w.PresenceVisible()
 	wt.hidden = !visible
 	h.mu.Unlock()
 	if visible {
@@ -221,7 +222,7 @@ func (h *Hub) Remove(w Watcher) {
 func (h *Hub) watchLocked(w Watcher) *watch {
 	wt := h.watches[w]
 	if wt == nil && !w.Closed() {
-		wt = &watch{watcher: w, grants: make(map[string]*grant), dirty: make(map[string]struct{}), unavailable: make(map[string]struct{})}
+		wt = &watch{watcher: w, hidden: !w.PresenceVisible(), grants: make(map[string]*grant), dirty: make(map[string]struct{}), unavailable: make(map[string]struct{})}
 		h.watches[w] = wt
 		h.metrics.PresenceWatches.Set(float64(len(h.watches)))
 	}

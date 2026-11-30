@@ -60,3 +60,11 @@ export function rabbitQueues() {
     'rabbitmq-1', 'rabbitmqctl', 'list_queues', 'name', 'leader', 'members', '--formatter', 'json']);
   return JSON.parse(output.toString());
 }
+
+export function pendingSendCommands() {
+  const output = execFileSync('docker', ['compose', ...composeOptions, 'exec', '-T',
+    'rabbitmq-1', 'rabbitmqctl', 'list_queues', 'name', 'messages', '--formatter', 'json']);
+  return JSON.parse(output.toString())
+    .filter((queue) => /^messenger\.send\.\d+$/.test(queue.name))
+    .reduce((total, queue) => total + queue.messages, 0);
+}

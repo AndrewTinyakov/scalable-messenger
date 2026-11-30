@@ -12,6 +12,7 @@ import (
 var latencyBuckets = []float64{.005, .01, .025, .05, .1, .2, .25, .5, 1, 2, 5, 10, 20, 30, 60, 120, 300}
 
 type GatewayMetrics struct {
+	dependencyFailures     *prometheus.CounterVec
 	BrokerEvents           *prometheus.CounterVec
 	PendingACKs            prometheus.Gauge
 	ACKTimeouts            prometheus.Counter
@@ -39,6 +40,7 @@ type GatewayMetrics struct {
 
 func newGatewayMetrics(registry *prometheus.Registry) *GatewayMetrics {
 	m := &GatewayMetrics{
+		dependencyFailures:     prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_dependency_failures_total", Help: "Generic socket dependency errors by command operation, failure stage and reason."}, []string{"operation", "stage", "reason"}),
 		BrokerEvents:           prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_broker_events_total", Help: "Redis feed lifecycle and decoding outcomes."}, []string{"result"}),
 		PendingACKs:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_pending_acks", Help: "Live message notifications awaiting applied, dismissed or received-message acknowledgement."}),
 		ACKTimeouts:            prometheus.NewCounter(prometheus.CounterOpts{Name: "messenger_ws_ack_timeouts_total", Help: "Connections whose oldest live message acknowledgement deadline expired."}),
@@ -63,7 +65,8 @@ func newGatewayMetrics(registry *prometheus.Registry) *GatewayMetrics {
 		SessionChecks:          prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_session_checks_total", Help: "Periodic SQL session checks of open sockets by result."}, []string{"result"}),
 		LastHeartbeat:          prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_gateway_last_heartbeat_timestamp_seconds", Help: "Unix time of this gateway's last heartbeat that Redis accepted; zero before the first one."}),
 	}
-	registry.MustRegister(m.BrokerEvents, m.PendingACKs, m.ACKTimeouts, m.PendingUpgrades, m.CommandWorkers, m.InboundPaced, m.AppliedLatency, m.Closes, m.ConnectionLifetime, m.CommandWait, m.CommandService, m.SendAdmission, m.Messages, m.MessageBytes, m.PingRTT, m.ReplaySeconds, m.ReplayEvents, m.ReplayBytes, m.ContinuityReplayEvents, m.ContinuityReplayBytes, m.CatchupSeconds, m.SessionChecks, m.LastHeartbeat)
+	m.initializeDependencyFailures()
+	registry.MustRegister(m.dependencyFailures, m.BrokerEvents, m.PendingACKs, m.ACKTimeouts, m.PendingUpgrades, m.CommandWorkers, m.InboundPaced, m.AppliedLatency, m.Closes, m.ConnectionLifetime, m.CommandWait, m.CommandService, m.SendAdmission, m.Messages, m.MessageBytes, m.PingRTT, m.ReplaySeconds, m.ReplayEvents, m.ReplayBytes, m.ContinuityReplayEvents, m.ContinuityReplayBytes, m.CatchupSeconds, m.SessionChecks, m.LastHeartbeat)
 	return m
 }
 

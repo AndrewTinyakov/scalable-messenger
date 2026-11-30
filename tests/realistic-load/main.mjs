@@ -6,6 +6,8 @@ import { parseArgs } from 'node:util';
 import { privateOutputPath, readPrivate } from '../features-load/http.mjs';
 import { mergeReports } from './merge.mjs';
 import { buildPlan } from './plan.mjs';
+import { defaultSampleEvery } from './send-timings.mjs';
+import { collectStageMetrics } from './stage-metrics.mjs';
 import { setup } from './setup.mjs';
 import { check, Fault, Http, Measurements } from './transport.mjs';
 
@@ -13,7 +15,7 @@ const optionsSpec = {
   remote: { type: 'boolean' },
   ...Object.fromEntries(
   ['profile', 'seed', 'output', 'plan', 'manifest', 'compose-project', 'report', 'api', 'ws', 'origin', 'auth-rate', 'ticket-rate',
-    'workers', 'shard', 'start-at']
+    'workers', 'shard', 'start-at', 'prometheus', 'sample-every']
     .map(name => [name, { type: 'string' }])),
 };
 
@@ -54,7 +56,7 @@ async function coordinate(values, workers) {
     check(total >= workers, 'rateBelowWorkers');
     return String(Math.max(1, Math.floor(total / workers) + (index < total % workers ? 1 : 0)));
   };
-  const pass = ['plan', 'manifest', 'api', 'ws', 'origin', 'compose-project'].flatMap(name =>
+  const pass = ['plan', 'manifest', 'api', 'ws', 'origin', 'compose-project', 'sample-every'].flatMap(name =>
     values[name] === undefined ? [] : ['--' + name, values[name]]).concat(values.remote ? ['--remote'] : []);
   const codes = await Promise.all(parts.map((report, index) => new Promise(resolve => {
     const child = spawn(process.execPath, [script, 'run', ...pass, '--report', report, '--shard', `${index}/${workers}`,
@@ -71,9 +73,12 @@ async function coordinate(values, workers) {
 async function main() {
   const { positionals: [command, ...rest], values } = parseArgs({ options: optionsSpec, allowPositionals: true });
   check(['plan', 'setup', 'run', 'merge'].includes(command) && (command === 'merge' || rest.length === 0), 'command');
+  const prometheus = values.prometheus && endpoint(values.prometheus, ['http:', 'https:'], values.remote);
+  check(!prometheus || command === 'merge' || command === 'run' && !values.shard, 'prometheusNeedsCoordinator');
   if (command === 'merge') {
     check(values.report && rest.length > 0, 'reportAndShards');
     const report = mergeReports(await Promise.all(rest.map(path => json(path, 512 * 2 ** 20))));
+    report.serverMetrics = await collectStageMetrics(prometheus, report);
     await writeFile(values.report, JSON.stringify(report, null, 2) + '\n');
     process.stdout.write(`merged ${rest.length} shards into ${values.report}: ${report.passed ? 'passed' : 'failed'}\n`);
     if (!report.passed) process.exitCode = 1;
@@ -97,6 +102,7 @@ async function main() {
   if (command === 'run' && workers > 1) {
     check(values.report, 'reportRequired');
     const { merged: report, parts } = await coordinate(values, workers);
+    report.serverMetrics = await collectStageMetrics(prometheus, report);
     await writeFile(values.report, JSON.stringify(report, null, 2) + '\n');
     await Promise.all(parts.map(path => rm(path, { force: true })));
     summarize(plan, report);
@@ -116,8 +122,10 @@ async function main() {
     composeProject: values['compose-project'] ?? 'messenger',
     authRate: Number(values['auth-rate'] ?? 1),
     ticketRate: Number(values['ticket-rate'] ?? 4),
+    sampleEvery: Number(values['sample-every'] ?? defaultSampleEvery),
     capacity: Math.ceil(plan.population.length / shardCount / 1000),
   };
+  check(Number.isInteger(options.sampleEvery) && options.sampleEvery >= 1 && options.sampleEvery <= 65536, 'sampleEvery');
   check(options.authRate >= 1 && options.authRate <= 200 && options.ticketRate >= 1 && options.ticketRate <= 500, 'rateBounds');
   const metrics = new Measurements();
   const http = new Http(options, metrics);
@@ -139,6 +147,7 @@ async function main() {
         fingerprint, startAt: startAt ?? null,
         manifestFingerprint,
       };
+      report.serverMetrics = await collectStageMetrics(prometheus, report);
       await writeFile(values.report, JSON.stringify(report, null, 2) + '\n');
       summarize(plan, report);
       if (!report.passed) process.exitCode = 1;

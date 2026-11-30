@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ulid } from '../support/fixtures.mjs';
+import { checkSendStatuses } from './send-timings.mjs';
+import { readDwellMs } from './read-timelines.mjs';
 import { chatPath, orderedMessages } from './device.mjs';
 import { authenticate, workers } from './setup.mjs';
 import { check, greater } from './transport.mjs';
@@ -81,7 +83,8 @@ class Verification {
         for (let offset = 0; offset < records.length; offset += 100) {
           const batch = records.slice(offset, offset + 100);
           try {
-            const result = await this.request(device, '/sends/status', 'POST', { requestIds: batch.map(row => row.requestId) });
+            const result = await checkSendStatuses(batch, 'verification', () =>
+              this.request(device, '/sends/status', 'POST', { requestIds: batch.map(row => row.requestId) }));
             check(Array.isArray(result?.results), 'invalidSendStatuses');
             for (const row of result.results) {
               const record = this.state.sends.get(row.requestId);
@@ -180,16 +183,17 @@ class Verification {
         }
       }
     });
-    const readOperations = [...this.state.reads.values()].flat().filter(record => record.confirmed && record.devices.length);
-    const unobserved = readOperations.filter(record => !record.observed);
+    const readOperations = [...this.state.reads].flatMap(([id, records]) =>
+      records.filter(record => record.confirmed && record.devices.length).map(record => ({ id, record })));
+    const unobserved = readOperations.filter(({ record }) => !record.observed);
     const selectedFor = (peer, record) => this.state.measurementCutoff?.get(peer)?.selection === record.selections.get(peer)
       ? this.state.trafficCutoff - record.started : peer.stayedSelected(record.selections.get(peer), record.started);
-    const keptOpen = record => record.devices.some(peer => selectedFor(peer, record) >= 5000);
-    const missingReads = unobserved.filter(keptOpen);
-    for (const record of missingReads) this.sample('readPropagationMissing', {
+    const missingReads = unobserved.filter(({ record }) => record.devices.some(peer => selectedFor(peer, record) >= readDwellMs));
+    for (const { id, record } of missingReads) this.sample('readPropagationMissing', {
       readerId: this.state.devices[record.actor][0].credentials.userId, throughSequence: record.through,
-      chatId: [...this.state.reads].find(([, rows]) => rows.includes(record))?.[0],
-      peers: record.devices.map(peer => ({ userId: peer.credentials.userId, selectedSeconds: selectedFor(peer, record) / 1000 })),
+      chatId: id, timeline: this.state.readTimelines.report(record),
+      peers: record.devices.map(peer => ({ userId: peer.credentials.userId, deviceId: peer.credentials.deviceId,
+        selectedSeconds: selectedFor(peer, record) / 1000 })),
     });
     const unreceived = records.flatMap(record => record.expected.filter(device => device !== record.device && !record.received.has(device))
       .map(device => ({ record, device, active: (record.group

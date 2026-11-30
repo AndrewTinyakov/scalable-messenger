@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_PRESENCE_TARGETS } from '../features-load/presence.mjs';
 import { ulid } from '../support/fixtures.mjs';
+import { checkSendStatuses, sendTiming } from './send-timings.mjs';
 import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
 
 const LINGER_MS = 120_000;
@@ -60,7 +61,9 @@ export class Device {
   selectionEndedAt = new Map();
 
   endSelection() {
-    this.selectionEndedAt.set(this.selection, performance.now());
+    const endedAt = performance.now();
+    this.traceRead(null, 'selectionEnded', undefined, endedAt);
+    this.selectionEndedAt.set(this.selection, endedAt);
     if (this.selectionEndedAt.size > 64) this.selectionEndedAt.delete(this.selectionEndedAt.keys().next().value);
     this.selection++;
   }
@@ -90,6 +93,10 @@ export class Device {
 
   change(path, method, body) {
     return this.state.http.request(this.credentials, path, method, body);
+  }
+
+  traceRead(id, kind, fields, at) {
+    if (this.state.acceptingEvents !== false) this.state.readTimelines?.event(this, id, kind, fields, at);
   }
 
   recheckReads(id) {
@@ -612,17 +619,34 @@ export class Device {
 
   async sync(id, { primary = false, seen } = {}) {
     const view = this.view(id);
+    const selection = this.selection;
+    const selected = this.selected?.id;
+    const originalSelection = () => this.selection === selection && this.selected?.id === selected;
+    const trace = (kind, fields) => {
+      if (originalSelection()) this.traceRead(id, kind, fields);
+    };
     view.stateAt = performance.now();
     const minSeq = seen && greater(seen, view.baseline) ? seen : view.baseline;
     const fresh = !primary && view.loaded ? { minSeq, minMemberSeq: view.member } : {};
-    const current = await this.get(chatPath(id) + '/state', fresh);
+    trace('stateRequested', { primary: primary || !view.loaded });
+    let current;
+    try {
+      current = await this.get(chatPath(id) + '/state', fresh);
+      check(isSeq(current?.lastSeq) && isSeq(current.mutationSeq) && isSeq(current.memberSeq) && isSeq(current.visibilitySeq) &&
+        isSeq(current.pinsSeq) && isSeq(current.memberPinsSeq) &&
+        isSeq(current.ownReadThrough) && isSeq(current.otherReadThrough), 'invalidState');
+    } catch (error) {
+      trace('stateFailed', { code: error instanceof Fault ? error.code : 'unexpected' });
+      throw error;
+    }
+    if (originalSelection()) {
+      trace('stateReceived', { ownReadThrough: current.ownReadThrough, otherReadThrough: current.otherReadThrough,
+        lastSeq: current.lastSeq, historyOpening: view.ready !== null, changeCursor: view.changesAfter });
+      if (greater(current.ownReadThrough, view.reads)) view.reads = current.ownReadThrough;
+      this.state.readNotification(this, id, { throughSequence: current.ownReadThrough, maxOtherReadSequence: current.otherReadThrough });
+    }
     await view.ready?.catch(() => {});
-    check(isSeq(current?.lastSeq) && isSeq(current.mutationSeq) && isSeq(current.memberSeq) && isSeq(current.visibilitySeq) &&
-      isSeq(current.pinsSeq) && isSeq(current.memberPinsSeq) &&
-      isSeq(current.ownReadThrough) && isSeq(current.otherReadThrough), 'invalidState');
     if (this.selected?.id === id && view.changesAfter === null) await this.catchUp(id, current.lastSeq);
-    if (greater(current.ownReadThrough, view.reads)) view.reads = current.ownReadThrough;
-    this.state.readNotification(this, id, { throughSequence: current.ownReadThrough, maxOtherReadSequence: current.otherReadThrough });
     if (greater(current.memberSeq, view.member)) view.member = current.memberSeq;
     if (greater(current.pinsSeq, view.pins) || greater(current.memberPinsSeq, view.memberPins)) {
       view.pins = current.pinsSeq;
@@ -764,7 +788,9 @@ export class Device {
   async reconcile() {
     const incomplete = [...this.pendingSends].filter(record => !record.saved && !record.rejected);
     if (!incomplete.length) return;
-    const result = await this.change('/sends/status', 'POST', { requestIds: incomplete.slice(0, 100).map(send => send.requestId) });
+    const batch = incomplete.slice(0, 100);
+    const result = await checkSendStatuses(batch, 'traffic', () =>
+      this.change('/sends/status', 'POST', { requestIds: batch.map(send => send.requestId) }));
     check(Array.isArray(result?.results) && result.results.length <= 100);
     for (const row of result.results) {
       const record = this.state.sends.get(row.requestId);
@@ -779,6 +805,10 @@ export class Device {
     const { metrics } = this.state;
     const { type, chatId } = frame;
     metrics.count('frame.' + type);
+    if (type === 'queued') {
+      const record = this.state.sends?.get(frame.requestId);
+      if (record?.device === this && record.timing) sendTiming(record, 'queued');
+    }
     if (type === 'latest') {
       for (const item of frame.items) {
         const latestChat = /^group:([0-7][0-9A-HJKMNP-TV-Z]{25}):latest$/.exec(item.channel)?.[1];
@@ -839,6 +869,7 @@ export class Device {
     } else if (type === 'subscribed' && this.selected?.id === chatId) {
       this.subscribedTo = chatId;
     } else if (type === 'reads_changed' && this.selected?.id === chatId) {
+      this.traceRead(chatId, 'readsChanged', { stateCheckPending: this.view(chatId).readCheck !== null });
       this.recheckReads(chatId);
     } else if (type === 'message_changed' || type === 'history_changed') {
       this.backgroundTask('live.visibility/' + chatId, () => this.sync(chatId));
@@ -848,6 +879,7 @@ export class Device {
         await this.get(chatPath(chatId) + '/pins', { limit: 50 });
       });
     } else if (type === 'recovery_failed') {
+      this.traceRead(chatId, 'recoveryFailed');
       this.backgroundTask('live.recovery/' + chatId, () => join([this.selected?.id === chatId ? this.sync(chatId, { primary: true }) : this.catchUp(chatId), this.reconcile()]));
     } else if (type === 'subscription_expired' && this.selected?.id === chatId) {
       this.subscribe(this.selected);
@@ -855,7 +887,9 @@ export class Device {
       const record = this.state.sends.get(frame.requestId);
       if (record?.device === this) {
         const code = type === 'error' ? frame.code : frame.reason;
-        if (code !== 'PUBLISH_UNKNOWN') record.finish(null, statusCodes.has(code) || rejections.has(code) ? code : 'sendRejected');
+        const outcome = statusCodes.has(code) || rejections.has(code) ? code : 'sendRejected';
+        if (record.timing) sendTiming(record, type === 'error' ? 'gatewayError' : 'sendRejected', { code: outcome });
+        if (code !== 'PUBLISH_UNKNOWN') record.finish(null, outcome);
       }
     } else if (type === 'error') {
       metrics.failure('socket.server', new Fault(statusCodes.has(frame.code) ? frame.code : 'socketError'));

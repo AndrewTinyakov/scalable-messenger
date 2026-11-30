@@ -9,7 +9,6 @@ import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
 import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
-import com.andrewtinyakov.messenger.message.model.change.MutationCursor
 import com.andrewtinyakov.messenger.message.model.visibility.VisibilitySnapshot
 import com.andrewtinyakov.messenger.message.monitoring.HistoryDirection
 import com.andrewtinyakov.messenger.message.monitoring.MessageMetrics
@@ -110,14 +109,12 @@ class MessageHistoryService(
     fun changes(chatId: ChatId, userId: UserId, after: Long, limit: Int): MessageChangesResponse = metrics.timeChanges {
         reads.primary(snapshot = true) {
             val state = state(chatId, userId)
-            val cursor = messageChangeRepository.cursor(chatId, userId) ?: notFound()
             requirePageLimit(limit)
-            if (after < cursor.floor || after > cursor.lastSeq) return@primary resetChanges(state, cursor)
-            val page = messageChangeRepository.page(chatId, after, cursor.lastSeq, limit)
+            if (after < state.mutationFloor || after > state.snapshotSequence) return@primary resetChanges(state)
+            val page = messageChangeRepository.page(chatId, after, state.snapshotSequence, limit)
             val current = findCurrentMessages(chatId, userId, page.changes)
             state.toChangesResponse(
                 changes = page.changes.map { change -> change.toChangeResponse(current[change.messageId]) },
-                lastSeq = cursor.lastSeq,
                 nextSeq = page.nextSeq,
                 resetRequired = false,
             )
@@ -213,12 +210,11 @@ class MessageHistoryService(
         )
     }
 
-    private fun resetChanges(state: VisibilitySnapshot, cursor: MutationCursor): MessageChangesResponse {
+    private fun resetChanges(state: VisibilitySnapshot): MessageChangesResponse {
         metrics.changesReset()
         return state.toChangesResponse(
             changes = emptyList(),
-            lastSeq = cursor.lastSeq,
-            nextSeq = cursor.lastSeq,
+            nextSeq = state.snapshotSequence,
             resetRequired = true,
         )
     }

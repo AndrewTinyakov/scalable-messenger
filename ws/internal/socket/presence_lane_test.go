@@ -1,6 +1,7 @@
 package socket
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -67,6 +68,12 @@ func TestSendsKeepFIFOAcrossBatchesAndSubscriptionBarriers(t *testing.T) {
 	mustEnqueue(t, connection, sendBatchFrame("batch-4"))
 	for _, name := range []string{"send-1", "batch-2", "subscribe:" + raceChatID, "send-3", "batch-4"} {
 		f.commands.awaitStart(t, name)
+		if name == "send-3" && connection.subscriptions.room(raceChatID) == "" {
+			t.Fatal("send ran before the subscription it follows was established")
+		}
+		if name == "batch-4" && connection.subscriptions.room(raceChatID) != "" {
+			t.Fatal("batch ran before the unsubscribe that precedes it")
+		}
 		f.commands.quiet(t)
 		f.commands.release(name)
 	}
@@ -195,4 +202,27 @@ func histogramSum(t *testing.T, server *Server, name, kind, outcome string) floa
 func histogramCount(t *testing.T, server *Server, name, kind, outcome string) uint64 {
 	t.Helper()
 	return histogram(t, server, name, kind, outcome).GetSampleCount()
+}
+
+func TestPresenceAndSubscriptionsShareOneBudget(t *testing.T) {
+	f := newSchedulerFixture(t, config.Config{PresenceWorkers: 2, CommandQueueItems: 4, CommandQueueBytes: 8192, ConnectionCommandItems: 2, ConnectionCommandBytes: 8192})
+	socket := f.socket(t, "shared-socket")
+	mustEnqueue(t, socket, presenceFrame("socket-watch"))
+	f.commands.awaitStart(t, "socket-watch")
+	if err := socket.enqueueCommand(subscribeFrame(), 100); !errors.Is(err, errCommandCapacity) {
+		t.Fatalf("subscribe beside a presence watch on a full socket subscription budget = %v, want capacity error", err)
+	}
+	mustEnqueue(t, f.socket(t, "shared-gateway"), presenceFrame("gateway-watch"))
+	f.commands.awaitStart(t, "gateway-watch")
+	if err := f.socket(t, "shared-third").enqueueCommand(subscribeFrame(), 100); !errors.Is(err, errCommandCapacity) {
+		t.Fatalf("subscribe beside presence watches on a full gateway subscription budget = %v, want capacity error", err)
+	}
+	if err := f.socket(t, "shared-fourth").enqueueCommand(presenceFrame("overflow-watch"), 100); !errors.Is(err, errCommandCapacity) {
+		t.Fatalf("presence watch on a full gateway subscription budget = %v, want capacity error", err)
+	}
+	f.commands.release("socket-watch", "gateway-watch")
+	eventually(t, "released capacity", func() bool { items, _, _ := commandUsage(f.server); return items == 0 })
+	mustEnqueue(t, f.socket(t, "shared-after"), subscribeFrame())
+	f.commands.awaitStart(t, "subscribe:"+raceChatID)
+	f.commands.release("subscribe:" + raceChatID)
 }

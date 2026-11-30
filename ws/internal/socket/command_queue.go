@@ -135,6 +135,7 @@ func (c *Connection) enqueueCommand(frame protocol.Frame, bytes int) error {
 	if c.state == lifecycleClosed {
 		return context.Canceled
 	}
+	command.admitted = time.Now()
 	load := &c.commandLoad[budget]
 	if !load.fits(bytes) || !c.server.commands.pools[budget].admit(bytes) {
 		return errCommandCapacity

@@ -36,7 +36,7 @@ func (c *Connection) handleContext(base context.Context, f protocol.Frame) error
 	case protocol.FrameWatchOnline:
 		return c.watchOnlineCount(base, f.ChatID)
 	case protocol.FrameActivity:
-		c.setActivity(f.Active, f.Visible)
+		c.reportActivity(f.Active, f.Visible)
 		return nil
 	case protocol.FrameSend:
 		return c.send(base, f)

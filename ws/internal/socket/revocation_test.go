@@ -167,12 +167,13 @@ func (fixture *revocationFixture) queuedCommands() int {
 
 func (fixture *revocationFixture) commandBudget() (int, int, int) {
 	fixture.connection.mu.Lock()
-	connectionBytes := fixture.connection.commandBytes
+	connectionBytes := 0
+	for _, load := range fixture.connection.commandLoad {
+		connectionBytes += load.bytes
+	}
 	fixture.connection.mu.Unlock()
-	queue := fixture.server.commands
-	queue.mu.Lock()
-	defer queue.mu.Unlock()
-	return connectionBytes, queue.items, queue.bytes
+	items, bytes, _ := commandUsage(fixture.server)
+	return connectionBytes, items, bytes
 }
 
 var revocationSources = []struct {

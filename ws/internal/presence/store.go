@@ -34,6 +34,7 @@ type LastSeenRecorder interface {
 type Watcher interface {
 	Enqueue(protocol.Event) bool
 	PresenceSession() string
+	PresenceVisible() bool
 	Closed() bool
 }
 

@@ -55,7 +55,8 @@ type Server struct {
 	writeBuffers     sync.Pool
 	runtimeOnce      sync.Once
 	closeOnce        sync.Once
-	commands         *commandQueue
+	commands         *commandScheduler
+	activity         *activityApplier
 	latest           *latestCoordinator
 }
 
@@ -89,7 +90,7 @@ type PresenceTracker interface {
 type PresenceWatchers interface {
 	Watch(context.Context, presence.Watcher, []string, []string, bool) error
 	WatchOnlineCount(context.Context, presence.Watcher, string) error
-	SetVisible(presence.Watcher, bool)
+	ApplyVisibility(presence.Watcher)
 	Revalidate(presence.Watcher)
 	Remove(presence.Watcher)
 }
@@ -142,6 +143,19 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 	}
 	if cfg.MaxGroupAuths <= 0 || cfg.QueueItems <= 0 || cfg.QueueBytes <= 0 {
 		return nil, fmt.Errorf("group authorization and outbound queue limits must be positive")
+	}
+	for _, limit := range []int{cfg.CommandQueueItems, cfg.ConnectionCommandItems} {
+		if limit < 0 || limit == 1 {
+			return nil, fmt.Errorf("command item limits must leave an item for sends and subscriptions")
+		}
+	}
+	for _, limit := range []int{cfg.CommandQueueBytes, cfg.ConnectionCommandBytes} {
+		if limit < 0 || (limit > 0 && int64(limit/2) < max(cfg.MaxFrameBytes, 1)) {
+			return nil, fmt.Errorf("command byte limits must fit one frame for sends and subscriptions")
+		}
+	}
+	if cfg.SendWorkers < 0 || cfg.SubscriptionWorkers < 0 || cfg.InboundFrameRate < 0 || cfg.InboundByteRate < 0 {
+		return nil, fmt.Errorf("command workers and inbound rates must not be negative")
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s := &Server{

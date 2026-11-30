@@ -3,7 +3,7 @@
 These checks exercise the running messenger through its public HTTP and WebSocket endpoints. Kotlin, Go, client and contract unit/integration tests stay in their owning projects.
 
 - `system/` covers authentication, saved messages and group membership.
-- `resilience/` covers gateway drain, stopped processors, RabbitMQ failover and Redis recovery.
+- `resilience/` covers gateway drain, stopped processors, lost send receipts, RabbitMQ failover and Redis recovery.
 - `support/` holds runtime settings, clients and fixtures shared by those scenarios.
 - `monitoring/` checks live Prometheus targets, metrics and Grafana dashboards.
 - `load/ws/` is an independent Go module for idle, fanout, slow-reader, reconnect and drain workloads.

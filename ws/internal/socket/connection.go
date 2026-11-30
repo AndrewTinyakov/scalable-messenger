@@ -42,10 +42,13 @@ type Connection struct {
 	once             sync.Once
 	expiry           *time.Timer
 	commands         []queuedCommand
-	commandBytes     int
+	commandLoad      [len(commandClasses)]commandBudget
 	commandState     commandState
+	queuedIn         *commandPool
+	inbound          *inboundRate
 	nextSessionCheck time.Time
 	presence         connectionPresence
+	visible          atomic.Bool
 }
 
 func newConnection(server *Server, socket *websocket.Conn, session ticket.Identity) *Connection {
@@ -53,6 +56,9 @@ func newConnection(server *Server, socket *websocket.Conn, session ticket.Identi
 	ctx, cancel := context.WithCancel(server.ctx)
 	c := &Connection{server: server, socket: socket, session: session, ctx: ctx, cancel: cancel, out: make(chan outbound, server.config.QueueItems), acks: newACKTracker(server.config.PendingACKLimit, server.config.ACKTimeout)}
 	c.opened = time.Now()
+	c.commandLoad = splitBudget(positiveInt(server.config.ConnectionCommandItems, 32), positiveInt(server.config.ConnectionCommandBytes, 131072))
+	c.inbound = newInboundRate(positiveInt(server.config.InboundFrameRate, 100), positiveInt(server.config.InboundByteRate, 262144), c.opened)
+	c.visible.Store(true)
 	c.acks.metrics = server.metrics
 	c.subscriptions = newChatSubscriptions(c)
 	c.authorizeUntil(session.ExpiresAt)
@@ -188,6 +194,9 @@ func (c *Connection) readLoop() {
 		}
 		c.server.metrics.Messages.WithLabelValues("inbound").Inc()
 		c.server.metrics.MessageBytes.WithLabelValues("inbound").Add(float64(len(data)))
+		if !c.paceInbound(len(data)) {
+			return
+		}
 		if kind != websocket.TextMessage {
 			c.error(protocol.ErrorInvalidFrame, "")
 			continue
@@ -198,7 +207,7 @@ func (c *Connection) readLoop() {
 			continue
 		}
 		switch frame.Type {
-		case protocol.FrameApplied, protocol.FrameDismissed, protocol.FrameReceivedMessage:
+		case protocol.FrameApplied, protocol.FrameDismissed, protocol.FrameReceivedMessage, protocol.FrameActivity:
 			err = c.handle(frame)
 		default:
 			err = c.enqueueCommand(frame, len(data))
@@ -206,6 +215,22 @@ func (c *Connection) readLoop() {
 		if err != nil {
 			c.handleError(err, frame.RequestID)
 		}
+	}
+}
+
+func (c *Connection) paceInbound(size int) bool {
+	wait := c.inbound.reserve(size, time.Now())
+	if wait <= 0 {
+		return true
+	}
+	c.server.metrics.InboundPaced.Inc()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-c.ctx.Done():
+		return false
 	}
 }
 

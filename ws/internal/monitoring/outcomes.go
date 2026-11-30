@@ -79,6 +79,8 @@ const (
 	CapacityMemberships                CapacityResource = "memberships"
 	CapacityCommandItems               CapacityResource = "command_items"
 	CapacityCommandBytes               CapacityResource = "command_bytes"
+	CapacitySendWorkers                CapacityResource = "send_workers"
+	CapacitySubscriptionWorkers        CapacityResource = "subscription_workers"
 	CapacityOutboundItemsPerConnection CapacityResource = "outbound_items_per_connection"
 	CapacityOutboundBytesPerConnection CapacityResource = "outbound_bytes_per_connection"
 )

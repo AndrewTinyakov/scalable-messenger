@@ -6,12 +6,23 @@ import (
 	"messenger/ws/internal/protocol"
 )
 
+type activityApplyState uint8
+
+const (
+	activityApplied activityApplyState = iota
+	activityPending
+)
+
 type connectionPresence struct {
-	started bool
-	active  bool
+	started        bool
+	active         bool
+	reportedActive bool
+	apply          activityApplyState
 }
 
 func (c *Connection) PresenceSession() string { return c.session.SessionID }
+
+func (c *Connection) PresenceVisible() bool { return c.visible.Load() }
 
 func (c *Connection) Closed() bool { return c.ctx.Err() != nil }
 
@@ -21,7 +32,7 @@ func (c *Connection) startPresence() {
 		c.mu.Unlock()
 		return
 	}
-	c.presence = connectionPresence{started: true, active: true}
+	c.presence = connectionPresence{started: true, active: true, reportedActive: true}
 	c.server.tracker.SetActive(c.session.UserID, true)
 	c.mu.Unlock()
 	cfg := c.server.config
@@ -29,6 +40,7 @@ func (c *Connection) startPresence() {
 }
 
 func (c *Connection) stopPresence() {
+	c.server.activity.forget(c)
 	c.server.watchers.Remove(c)
 	c.mu.Lock()
 	if c.presence.active {
@@ -38,18 +50,33 @@ func (c *Connection) stopPresence() {
 	c.mu.Unlock()
 }
 
-func (c *Connection) setActivity(active, visible bool) {
+func (c *Connection) reportActivity(active, visible bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state == lifecycleClosed || !c.presence.started {
+		return
+	}
+	c.presence.reportedActive = active
+	c.visible.Store(visible)
+	if c.presence.apply == activityApplied {
+		c.presence.apply = activityPending
+		c.server.activity.mark(c)
+	}
+}
+
+func (c *Connection) applyActivity() {
+	c.mu.Lock()
+	c.presence.apply = activityApplied
 	if c.state == lifecycleClosed || !c.presence.started {
 		c.mu.Unlock()
 		return
 	}
-	if c.presence.active != active {
+	if active := c.presence.reportedActive; c.presence.active != active {
 		c.presence.active = active
 		c.server.tracker.SetActive(c.session.UserID, active)
 	}
 	c.mu.Unlock()
-	c.server.watchers.SetVisible(c, visible)
+	c.server.watchers.ApplyVisibility(c)
 }
 
 func (c *Connection) allowWatch(ctx context.Context) error {

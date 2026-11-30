@@ -301,6 +301,7 @@ describe('shared latest and presence contracts', () => {
   it('decodes bodyless observations and rejects extra content', () => {
     for (const name of [
       'latest',
+      'latest-stale',
       'unsubscribed',
       'socket-presence',
       'online-count',
@@ -324,6 +325,10 @@ describe('shared latest and presence contracts', () => {
       [{ ...item, channel: `group:${id}:live` }],
       [{ ...item, extra: true }],
       [item, item],
+      [{ ...item, stale: true }],
+      [{ channel: item.channel, skipped: 0 }],
+      [{ channel: item.channel, skipped: 0, stale: false }],
+      [{ channel: item.channel, skipped: 0, stale: 'yes' }],
     ])
       expect(decodeSocketEvent(JSON.stringify({ ...value, items }))).toBeNull()
     const removal = JSON.parse(read('unsubscribed'))

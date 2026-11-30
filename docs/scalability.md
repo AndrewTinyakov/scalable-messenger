@@ -14,7 +14,7 @@ Chat rows outside the open conversation use latest subscriptions ([ADR 0006](adr
 
 Authorization runs once when a channel joins a socket's set, after a feed loss or cursor gap, and every 10 minutes. It uses one batched `AuthorizeChannels` call per socket, bounded by the group-authorization slots. The per-socket and per-node limits are 100 and 100,000 subscriptions; compact values above 1 KiB are dropped.
 
-Watch `messenger_ws_latest_total` by outcome (frames, leading and trailing items, skipped values, deferred items, oversize drops, revocations, closures, gaps, feed losses, lease expiries and authorization retries) and `messenger_ws_latest_subscriptions` by state. A steady rise in `paused` subscriptions or `auth_retry` means authorization is failing; `deferred` items moved to the next tick because their socket already received a frame in this tick or filled its 32 KiB frame.
+Watch `messenger_ws_latest_total` by outcome (frames, leading and trailing items, skipped values, stale items, deferred items, oversize drops, revocations, closures, gaps, feed losses, lease expiries and authorization retries) and `messenger_ws_latest_subscriptions` by state. A steady rise in `paused` subscriptions or `auth_retry` means authorization is failing; `deferred` items moved to the next tick because their socket already received a frame in this tick or filled its 32 KiB frame.
 
 The realistic workload exercises latest subscriptions. They have not been measured under load in this change.
 
@@ -75,12 +75,14 @@ The defaults are admission bounds, not measured capacity targets:
 | `WS_MAX_ROOMS_PER_CONNECTION` | 200 |
 | `WS_QUEUE_ITEMS` / `WS_QUEUE_BYTES` | 128 / 262,144 per socket |
 | `WS_PENDING_ACK_LIMIT` | 256 per socket |
-| `WS_COMMAND_WORKERS` | 64 per node |
-| `WS_COMMAND_QUEUE_ITEMS` / `WS_COMMAND_QUEUE_BYTES` | 4,096 / 16,777,216 per node |
-| `WS_CONNECTION_COMMAND_ITEMS` / `WS_CONNECTION_COMMAND_BYTES` | 32 / 131,072 per socket |
+| `WS_SEND_WORKERS` | 32 per node |
+| `WS_SUBSCRIPTION_WORKERS` | 12 per node, or `WS_MAX_GROUP_AUTHS` if lower |
+| `WS_COMMAND_QUEUE_ITEMS` / `WS_COMMAND_QUEUE_BYTES` | 4,096 / 16,777,216 per node, half for each pool |
+| `WS_CONNECTION_COMMAND_ITEMS` / `WS_CONNECTION_COMMAND_BYTES` | 32 / 131,072 per socket, half for each pool |
+| `WS_INBOUND_FRAME_RATE` / `WS_INBOUND_BYTE_RATE` | 100 frames / 262,144 bytes per second per socket, with one second of burst |
 | `WS_DRAIN_TIMEOUT` / `WS_SHUTDOWN_TIMEOUT` | 5s / 10s |
 
-Compose exposes the connection, pending-upgrade, room, membership and drain settings through `.env`. Other gateway settings can be supplied in a Compose override's `services.ws.environment`. A user may have at most ten concurrent connections across the deployment. Lower a node's admission limits if memory, latency or broker queues rise before these defaults are reached.
+`WS_SEND_WORKERS` must not exceed `WS_PUBLISH_CONCURRENCY`, and `WS_SUBSCRIPTION_WORKERS` must not exceed `WS_MAX_GROUP_AUTHS`. Raising either worker pool moves waiting to RabbitMQ, Redis or the API's gRPC pool rather than removing it; see [command scheduling](state-machines.md#command-scheduling). Compose exposes the connection, pending-upgrade, room, membership and drain settings through `.env`. Other gateway settings can be supplied in a Compose override's `services.ws.environment`. A user may have at most ten concurrent connections across the deployment. Lower a node's admission limits if memory, latency or broker queues rise before these defaults are reached.
 
 Large ramps behind one source IP also hit ingress limits. Compose exposes these shared-NAT settings:
 

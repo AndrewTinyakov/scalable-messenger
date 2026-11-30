@@ -3,6 +3,8 @@ import { ChatKind } from '../../shared/api/generated/socket-vocabulary'
 
 export type Chat = components['schemas']['ChatResponse'] & { unreadEstimated?: boolean }
 
+export type ChatSummary = components['schemas']['ChatSummaryResponse']
+
 export function chatTitle(chat: Chat, myId: string): string {
   if (chat.kind === ChatKind.GROUP) return chat.name || 'Untitled group'
   return chat.members.find((member) => member.id !== myId)?.username || 'Your notes'

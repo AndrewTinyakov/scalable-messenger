@@ -38,18 +38,7 @@ class JooqChatDirectoryRepository(
         val summary = chatSummary(userId, CHAT_MEMBERS)
         val activityAt = DSL.coalesce(CHATS.LAST_ACTIVITY_AT, CHAT_MEMBERS.JOINED_AT)
         val preferences = ChatPreferenceFields(CHAT_MEMBERS)
-        return db.select(
-            listOf(
-                activityAt,
-                summary,
-                CHATS.ID,
-                CHATS.KIND,
-                CHATS.NAME,
-                CHATS.NEXT_SEQUENCE,
-                CHATS.MEMBER_COUNT,
-                CHATS.OWNER_ID,
-            ) + preferences.all,
-        )
+        return db.select(memberChatFields(summary, activityAt, preferences))
             .from(CHAT_MEMBERS)
             .join(CHATS)
             .on(CHATS.ID.eq(CHAT_MEMBERS.CHAT_ID))
@@ -61,6 +50,38 @@ class JooqChatDirectoryRepository(
             .limit(limit)
             .fetch { row -> row.toMemberChat(summary, activityAt, preferences) }
     }
+
+    override fun findSummaries(userId: UserId, chatIds: List<ChatId>): List<MemberChat> {
+        if (chatIds.isEmpty()) return emptyList()
+        val summary = chatSummary(userId, CHAT_MEMBERS)
+        val activityAt = DSL.coalesce(CHATS.LAST_ACTIVITY_AT, CHAT_MEMBERS.JOINED_AT)
+        val preferences = ChatPreferenceFields(CHAT_MEMBERS)
+        return db.select(memberChatFields(summary, activityAt, preferences))
+            .from(CHAT_MEMBERS)
+            .join(CHATS)
+            .on(CHATS.ID.eq(CHAT_MEMBERS.CHAT_ID))
+            .where(
+                CHAT_MEMBERS.USER_ID.eq(userId.value),
+                CHAT_MEMBERS.CHAT_ID.`in`(chatIds.map(ChatId::value)),
+                CHATS.DELETED_AT.isNull,
+            )
+            .fetch { row -> row.toMemberChat(summary, activityAt, preferences) }
+    }
+
+    private fun memberChatFields(
+        summary: Field<ChatSummary>,
+        activityAt: Field<OffsetDateTime>,
+        preferences: ChatPreferenceFields,
+    ): List<Field<*>> = listOf(
+        activityAt,
+        summary,
+        CHATS.ID,
+        CHATS.KIND,
+        CHATS.NAME,
+        CHATS.NEXT_SEQUENCE,
+        CHATS.MEMBER_COUNT,
+        CHATS.OWNER_ID,
+    ) + preferences.all
 
     private fun pinState(pinned: Boolean): Condition =
         if (pinned) CHAT_MEMBERS.PINNED_RANK.isNotNull else CHAT_MEMBERS.PINNED_RANK.isNull

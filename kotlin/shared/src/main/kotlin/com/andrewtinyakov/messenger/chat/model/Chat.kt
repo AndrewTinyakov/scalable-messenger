@@ -41,5 +41,6 @@ data class Chat(
         const val MAX_ADDED_MEMBERS = 1000
         const val MAX_GROUPS_PER_USER = 200
         const val SUMMARY_WINDOW = 256
+        const val MAX_SUMMARY_LOOKUP_IDS = 100
     }
 }

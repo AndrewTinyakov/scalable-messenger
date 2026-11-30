@@ -1,4 +1,4 @@
-import type { Chat } from '../../entities/chat/model'
+import type { Chat, ChatSummary } from '../../entities/chat/model'
 import type { SnapshotMetadata } from '../../entities/message/historySnapshot'
 import type { Session, User } from '../../entities/session/model'
 import { isDateTime, isId, isRecord, isSendRejectionReason, isSequence } from '../lib/validation'
@@ -121,36 +121,75 @@ export function decodeChat(value: unknown): Chat {
   if (value.unreadCountCapped !== undefined && typeof value.unreadCountCapped !== 'boolean')
     invalid()
   decodePreferenceFields(value)
-  if (value.lastMessage != null) {
-    fields(value.lastMessage, [
-      'id',
-      'sequence',
-      'senderId',
-      'senderUsername',
-      'createdAt',
-      'bodyPreview',
-      'deleted',
-    ])
-    const message = value.lastMessage
-    if (
-      !isId(message.id) ||
-      !isSequence(message.sequence) ||
-      message.sequence === '0' ||
-      !isId(message.senderId) ||
-      typeof message.senderUsername !== 'string' ||
-      !message.senderUsername ||
-      message.senderUsername.length > 40 ||
-      !isDateTime(message.createdAt) ||
-      typeof message.bodyPreview !== 'string' ||
-      [...message.bodyPreview].length > 160 ||
-      typeof message.deleted !== 'boolean' ||
-      (message.deleted && message.bodyPreview !== '') ||
-      (!message.deleted && message.bodyPreview === '')
-    )
-      invalid()
-  }
+  if (value.lastMessage != null) decodeLastMessage(value.lastMessage)
   value.members.forEach(decodeUser)
   return { unreadCount: 0, unreadCountCapped: false, ...value } as Chat
+}
+
+function decodeLastMessage(message: unknown): void {
+  fields(message, [
+    'id',
+    'sequence',
+    'senderId',
+    'senderUsername',
+    'createdAt',
+    'bodyPreview',
+    'deleted',
+  ])
+  if (
+    !isId(message.id) ||
+    !isSequence(message.sequence) ||
+    message.sequence === '0' ||
+    !isId(message.senderId) ||
+    typeof message.senderUsername !== 'string' ||
+    !message.senderUsername ||
+    message.senderUsername.length > 40 ||
+    !isDateTime(message.createdAt) ||
+    typeof message.bodyPreview !== 'string' ||
+    [...message.bodyPreview].length > 160 ||
+    typeof message.deleted !== 'boolean' ||
+    (message.deleted && message.bodyPreview !== '') ||
+    (!message.deleted && message.bodyPreview === '')
+  )
+    invalid()
+}
+
+export function decodeChatSummaries(value: unknown, requested: string[]): ChatSummary[] {
+  fields(value, ['summaries'])
+  if (!Array.isArray(value.summaries) || value.summaries.length > requested.length) invalid()
+  const seen = new Set<string>()
+  for (const summary of value.summaries) {
+    fields(
+      summary,
+      [
+        'id',
+        'lastSequence',
+        'lastMessage',
+        'unreadCount',
+        'unreadCountCapped',
+        'mutedForever',
+        'markedUnread',
+      ],
+      ['activityAt', 'pinnedRank', 'mutedUntil'],
+    )
+    if (
+      !isId(summary.id) ||
+      !requested.includes(summary.id) ||
+      seen.has(summary.id) ||
+      !isSequence(summary.lastSequence) ||
+      typeof summary.unreadCount !== 'number' ||
+      !Number.isInteger(summary.unreadCount) ||
+      summary.unreadCount < 0 ||
+      summary.unreadCount > 256 ||
+      typeof summary.unreadCountCapped !== 'boolean' ||
+      (summary.activityAt != null && !isDateTime(summary.activityAt))
+    )
+      invalid()
+    seen.add(summary.id)
+    decodePreferenceFields(summary)
+    if (summary.lastMessage !== null) decodeLastMessage(summary.lastMessage)
+  }
+  return value.summaries as ChatSummary[]
 }
 
 function decodePreferenceFields(value: Record<string, unknown>): void {

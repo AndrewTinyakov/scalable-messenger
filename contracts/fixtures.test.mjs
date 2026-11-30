@@ -315,20 +315,31 @@ test('latest and unsubscribed frames carry channel values and removal reasons', 
   assert.equal(latest({ ...frame, items: [] }), false);
   assert.equal(latest({ ...frame, items: [{ ...frame.items[0], skipped: -1 }] }), false);
   assert.equal(latest({ ...frame, items: [{ ...frame.items[0], data: 'text' }] }), false);
+  const stale = readJSON('fixtures/valid/latest-stale.json');
+  assert.equal(latest(stale), true, JSON.stringify(latest.errors));
+  assert.equal(latest({ ...stale, items: [{ ...stale.items[0], data: frame.items[0].data }] }), false);
+  assert.equal(latest({ ...stale, items: [{ ...stale.items[0], stale: false }] }), false);
+  const { data: _, ...bodyless } = frame.items[0];
+  assert.equal(latest({ ...frame, items: [bodyless] }), false);
   const removal = readJSON('fixtures/valid/unsubscribed.json');
   assert.equal(unsubscribed(removal), true, JSON.stringify(unsubscribed.errors));
   assert.equal(unsubscribed({ ...removal, reason: 'closed' }), true);
   assert.equal(unsubscribed({ ...removal, reason: 'expired' }), false);
 });
 
-test('latest envelopes carry the room cursor with data, a control or neither', () => {
+test('latest envelopes carry the room cursor with data, a control, a stale marker or none', () => {
   const activity = validate('schemas/message/event/latest-chat-activity-v1.yaml');
   const envelope = validate('schemas/message/event/latest-envelope-v1.yaml');
   const publication = validate('schemas/message/event/latest-publication-v1.yaml');
   const value = readJSON('fixtures/valid/latest-envelope.json');
   const revoke = readJSON('fixtures/valid/latest-envelope-revoke.json');
+  const stale = readJSON('fixtures/valid/latest-envelope-stale.json');
   assert.equal(envelope(value), true, JSON.stringify(envelope.errors));
   assert.equal(envelope(revoke), true, JSON.stringify(envelope.errors));
+  assert.equal(envelope(stale), true, JSON.stringify(envelope.errors));
+  assert.equal(envelope({ ...stale, data: value.data }), false);
+  assert.equal(envelope({ ...stale, control: 'CLOSE' }), false);
+  assert.equal(envelope({ ...stale, stale: false }), false);
   const { data, ...cursor } = value;
   assert.equal(envelope(cursor), true);
   assert.equal(envelope({ ...cursor, previousStreamId: '' }), true);
@@ -340,6 +351,10 @@ test('latest envelopes carry the room cursor with data, a control or neither', (
   assert.equal(publication({ data }), true, JSON.stringify(publication.errors));
   assert.equal(publication({}), true);
   assert.equal(publication({ control: 'REVOKE', userIds: revoke.userIds }), true);
+  assert.equal(publication({ stale: true }), true, JSON.stringify(publication.errors));
+  assert.equal(publication({ stale: true, data }), false);
+  assert.equal(publication({ stale: true, control: 'CLOSE' }), false);
+  assert.equal(publication({ stale: false }), false);
   assert.equal(publication({ data, epoch: 'not-publisher-owned' }), false);
   const { preview, ...partial } = data;
   assert.equal(activity(partial), false);

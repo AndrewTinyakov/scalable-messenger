@@ -6,6 +6,7 @@ import { decodeActiveSessions, decodeRevokedSessions } from './accountDecode'
 import {
   decodeChat,
   decodeChatPreferences,
+  decodeChatSummaries,
   decodeChats,
   decodeDirectChat,
   decodeGroupMembers,
@@ -48,6 +49,7 @@ const routes = {
   users: '/v1/users',
   user: '/v1/users/{userId}',
   chats: '/v1/chats',
+  chatSummaries: '/v1/chats/summaries',
   chat: '/v1/chats/{id}',
   directChat: '/v1/chats/direct/{userId}',
   groups: '/v1/chats/groups',
@@ -211,20 +213,17 @@ async function request<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const retryBudget =
-    !options.method || (options.method === 'POST' && /\/deletions$/.test(path)) ? 3 : 0
+    !options.method || (options.method === 'POST' && /\/(deletions|chats\/summaries)$/.test(path))
+      ? 3
+      : 0
   for (let failures = 0; ; failures++) {
     options.signal?.throwIfAborted()
     try {
       return await attempt(path, decode, options)
     } catch (cause) {
       options.signal?.throwIfAborted()
-      const retryable =
-        cause instanceof ApiError
-          ? [429, 500, 502, 503, 504].includes(cause.status)
-          : cause instanceof TypeError ||
-            (cause instanceof Error && cause.message === 'Request timed out. Try again.')
       if (
-        !retryable ||
+        !isWaitingFailure(cause) ||
         failures >= (cause instanceof ApiError && cause.status === 429 ? 3 : retryBudget)
       )
         throw cause
@@ -356,6 +355,14 @@ export const api = {
       },
       chat(chatId: string) {
         return authenticated(endpoint(routes.chat, { id: chatId }), decodeChat)
+      },
+      chatSummaries(chatIds: string[]) {
+        const body: components['schemas']['ChatSummariesRequest'] = { chatIds }
+        return authenticated(
+          endpoint(routes.chatSummaries),
+          (value) => decodeChatSummaries(value, chatIds),
+          { method: 'POST', body: JSON.stringify(body) },
+        )
       },
       directChat(userId: string) {
         return authenticated(endpoint(routes.directChat, { userId }), (value) =>

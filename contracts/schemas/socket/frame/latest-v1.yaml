@@ -17,7 +17,7 @@ properties:
     items:
       type: object
       additionalProperties: false
-      required: [channel, data, skipped]
+      required: [channel, skipped]
       properties:
         channel:
           type: string
@@ -28,7 +28,18 @@ properties:
         skipped:
           type: integer
           minimum: 0
-          description: Values this subscription missed since its previous item, or at least 1 after a feed gap.
+          description: >-
+            Values published since the subscription's previous item that this item does not carry. Stale
+            markers are not values, and a feed gap can hide values that this count omits.
+        stale:
+          type: boolean
+          const: true
+          description: >-
+            The subscriber's earlier values may be out of date after a stale marker or a feed gap. The item
+            carries no value, and the subscriber reads the current state from its source.
+      oneOf:
+        - required: [data]
+        - required: [stale]
 description: >-
   At most one frame per connection per scheduler tick. Each channel appears at most once and carries its
-  newest value.
+  newest value, or a bodyless stale marker that replaces it.

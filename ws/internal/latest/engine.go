@@ -94,6 +94,7 @@ type subscription struct {
 	window       time.Duration
 	state        subscriptionState
 	sent         uint64
+	staleSeen    uint64
 	sentAt       time.Time
 	gap          bool
 	due          int64
@@ -123,6 +124,7 @@ type channel struct {
 	streamID      string
 	data          []byte
 	counter       uint64
+	stale         uint64
 	publishedAt   time.Time
 	subscriptions map[*subscription]struct{}
 	unscheduled   map[*subscription]struct{}
@@ -256,13 +258,21 @@ func (e *Engine) addLocked(s *subscriber, name string, window time.Duration) {
 		e.channels[name] = ch
 		e.runtime.StartFeed(name, ch.feed)
 	}
-	sub := &subscription{subscriber: s, channel: ch, window: window, state: subscriptionPending, sent: ch.counter}
+	sub := &subscription{subscriber: s, channel: ch, window: window, state: subscriptionPending, sent: ch.counter, staleSeen: ch.stale}
 	ch.subscriptions[sub] = struct{}{}
 	s.subscriptions[name] = sub
 	e.total++
 	if ch.feedState == feedReady {
 		e.queueLocked(sub)
 	}
+}
+
+func (sub *subscription) stale() bool {
+	return sub.gap || sub.staleSeen < sub.channel.stale
+}
+
+func (sub *subscription) behind() bool {
+	return sub.sent < sub.channel.counter || sub.stale()
 }
 
 func (e *Engine) RemoveSubscriber(sink Subscriber) {

@@ -164,6 +164,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/chats/summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["summaries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chats/groups": {
         parameters: {
             query?: never;
@@ -700,9 +716,8 @@ export interface components {
             state: "ACCEPTED" | "COMPLETED";
             deletedRows: string;
         };
-        CreateGroupChatRequest: {
-            name: string;
-            memberIds: string[];
+        ChatSummariesRequest: {
+            chatIds: string[];
         };
         ChatLastMessageResponse: {
             id: string;
@@ -713,6 +728,31 @@ export interface components {
             createdAt: string;
             bodyPreview: string;
             deleted: boolean;
+        };
+        ChatSummariesResponse: {
+            /** @description Rows the viewer can currently read; requested chats that are missing are not readable */
+            summaries: components["schemas"]["ChatSummaryResponse"][];
+        };
+        ChatSummaryResponse: {
+            id: string;
+            lastSequence: string;
+            /** @description Latest visible message in the newest 256 rows; null can leave older visible history */
+            lastMessage: components["schemas"]["ChatLastMessageResponse"] | null;
+            /** Format: int32 */
+            unreadCount: number;
+            unreadCountCapped: boolean;
+            /** Format: date-time */
+            activityAt?: string | null;
+            /** Format: int32 */
+            pinnedRank?: number | null;
+            /** Format: date-time */
+            mutedUntil?: string | null;
+            mutedForever: boolean;
+            markedUnread: boolean;
+        };
+        CreateGroupChatRequest: {
+            name: string;
+            memberIds: string[];
         };
         ChatResponse: {
             id: string;
@@ -1921,6 +1961,70 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["DeletionResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    summaries: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Messenger-CSRF": "1";
+                "X-Messenger-User"?: string;
+                "X-Messenger-Device"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatSummariesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ChatSummariesResponse"];
                 };
             };
             /** @description Invalid request */

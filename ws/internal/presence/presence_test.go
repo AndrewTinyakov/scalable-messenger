@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,12 +187,14 @@ func (a *fakeAuth) OnlineCountMembers(_ context.Context, _, chatID string, limit
 
 type fakeWatcher struct {
 	events chan protocol.Event
+	hidden atomic.Bool
 }
 
 func newFakeWatcher() *fakeWatcher { return &fakeWatcher{events: make(chan protocol.Event, 64)} }
 
 func (w *fakeWatcher) Enqueue(event protocol.Event) bool { w.events <- event; return true }
 func (*fakeWatcher) PresenceSession() string             { return "session" }
+func (w *fakeWatcher) PresenceVisible() bool             { return !w.hidden.Load() }
 func (*fakeWatcher) Closed() bool                        { return false }
 
 func (w *fakeWatcher) next(t *testing.T) protocol.Event {
@@ -307,6 +310,23 @@ func TestHubAuthorizesOnlyAddedUsersAndEnforcesCap(t *testing.T) {
 	}
 }
 
+func TestFirstWatchStartsWithReportedVisibility(t *testing.T) {
+	store, auth := newFakeStore(), &fakeAuth{}
+	alice := user(1)
+	hub := startHub(t, store, auth, testConfig())
+	bob := newFakeWatcher()
+	bob.hidden.Store(true)
+	if err := hub.Watch(context.Background(), bob, []string{alice}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	bob.quiet(t)
+	bob.hidden.Store(false)
+	hub.ApplyVisibility(bob)
+	if event := bob.next(t); len(event.Statuses) != 1 || event.Statuses[0].UserID != alice {
+		t.Fatalf("visible snapshot = %+v", event)
+	}
+}
+
 func TestHubPausesHiddenWatchersAndResyncsGaps(t *testing.T) {
 	store, auth := newFakeStore(), &fakeAuth{}
 	alice := user(1)
@@ -316,10 +336,12 @@ func TestHubPausesHiddenWatchersAndResyncsGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	bob.next(t)
-	hub.SetVisible(bob, false)
+	bob.hidden.Store(true)
+	hub.ApplyVisibility(bob)
 	store.publishPresenceTransition(alice, true, 1)
 	bob.quiet(t)
-	hub.SetVisible(bob, true)
+	bob.hidden.Store(false)
+	hub.ApplyVisibility(bob)
 	if event := bob.next(t); !event.Statuses[0].Online {
 		t.Fatalf("catch-up = %+v", event)
 	}
@@ -525,7 +547,8 @@ func TestHubBoundsRejectionsForHiddenSockets(t *testing.T) {
 	hub := startHub(t, store, auth, config)
 	bob := newFakeWatcher()
 	hub.Watch(context.Background(), bob, nil, nil, false)
-	hub.SetVisible(bob, false)
+	bob.hidden.Store(true)
+	hub.ApplyVisibility(bob)
 	for range 3 {
 		hub.Watch(context.Background(), bob, []string{user(0), user(1), user(2), user(3), user(4)}, nil, false)
 	}

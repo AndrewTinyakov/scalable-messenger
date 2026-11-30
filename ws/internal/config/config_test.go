@@ -104,8 +104,56 @@ func TestLoadCanonicalAllowedOrigins(t *testing.T) {
 	}
 }
 
+func TestLoadSizesCommandPoolsWithinSharedDependencies(t *testing.T) {
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.SendWorkers+loaded.SubscriptionWorkers > 64 || loaded.SendWorkers > loaded.PublishConcurrency || loaded.SubscriptionWorkers >= loaded.MaxGroupAuths {
+		t.Fatalf("send workers=%d subscription workers=%d publish concurrency=%d group authorizations=%d", loaded.SendWorkers, loaded.SubscriptionWorkers, loaded.PublishConcurrency, loaded.MaxGroupAuths)
+	}
+	for name, settings := range map[string]map[string]string{
+		"send workers beyond publisher":           {"WS_SEND_WORKERS": "65", "WS_PUBLISH_CONCURRENCY": "64"},
+		"one command item per socket":             {"WS_CONNECTION_COMMAND_ITEMS": "1"},
+		"socket class bytes below one frame":      {"WS_CONNECTION_COMMAND_BYTES": "32768", "WS_MAX_FRAME_BYTES": "32768"},
+		"gateway class bytes below one frame":     {"WS_COMMAND_QUEUE_BYTES": "65535", "WS_MAX_FRAME_BYTES": "32768"},
+		"subscription workers beyond group slots": {"WS_SUBSCRIPTION_WORKERS": "17", "WS_MAX_GROUP_AUTHS": "16"},
+		"inbound bytes below one frame":           {"WS_INBOUND_BYTE_RATE": "32767"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for key, value := range settings {
+				t.Setenv(key, value)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatalf("accepted %v", settings)
+			}
+		})
+	}
+}
+
+func TestLoadFitsDefaultSubscriptionWorkersToGroupSlots(t *testing.T) {
+	t.Setenv("WS_MAX_GROUP_AUTHS", "8")
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.SubscriptionWorkers != 8 {
+		t.Fatalf("subscription workers=%d, want the 8 group authorization slots", loaded.SubscriptionWorkers)
+	}
+}
+
+func TestLoadAcceptsGatewayBudgetsSmallerThanOneSocket(t *testing.T) {
+	t.Setenv("WS_COMMAND_QUEUE_ITEMS", "16")
+	t.Setenv("WS_CONNECTION_COMMAND_ITEMS", "32")
+	t.Setenv("WS_COMMAND_QUEUE_BYTES", "65536")
+	t.Setenv("WS_CONNECTION_COMMAND_BYTES", "131072")
+	if _, err := Load(); err != nil {
+		t.Fatalf("rejected usable gateway budgets: %v", err)
+	}
+}
+
 func TestLoadRejectsUnboundedWorkAndInvalidDrain(t *testing.T) {
-	for _, name := range []string{"WS_MAX_ROOMS", "WS_MAX_MEMBERSHIPS", "WS_COMMAND_WORKERS", "WS_COMMAND_QUEUE_ITEMS", "WS_COMMAND_QUEUE_BYTES", "WS_CONNECTION_COMMAND_ITEMS", "WS_CONNECTION_COMMAND_BYTES"} {
+	for _, name := range []string{"WS_MAX_ROOMS", "WS_MAX_MEMBERSHIPS", "WS_SEND_WORKERS", "WS_SUBSCRIPTION_WORKERS", "WS_COMMAND_QUEUE_ITEMS", "WS_COMMAND_QUEUE_BYTES", "WS_CONNECTION_COMMAND_ITEMS", "WS_CONNECTION_COMMAND_BYTES", "WS_INBOUND_FRAME_RATE", "WS_INBOUND_BYTE_RATE"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "0")
 			if _, err := Load(); err == nil {

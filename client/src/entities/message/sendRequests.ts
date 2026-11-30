@@ -6,6 +6,7 @@ import {
   laneOf,
   SEND_GAP_MS,
   SEND_WINDOW,
+  sendBatchOf,
   sendLanes,
   type LaneState,
   type SendBackoff,
@@ -30,6 +31,8 @@ export interface SendRequestAdapters {
   statuses(requestIds: string[]): Promise<{ requestId: string; result: SendResult }[]>
   status(requestId: string): Promise<SendResult>
   send(send: PendingSend): void
+  canBatch?(): boolean
+  sendBatch?(sends: PendingSend[]): void
   isConnected(): boolean
   createId(): string
   now(): number
@@ -293,8 +296,11 @@ export class SendRequests {
       if (!lanes.has(key) && now - lane.lastDispatchAt > CONFIRMATION_CHECK_MS)
         this.lanes.delete(key)
     let answering = 0
-    for (const flight of this.flights.values()) if (flight.phase === 'awaiting-answer') answering++
-    let next: { send: PendingSend; lane: LaneState } | undefined
+    for (const queue of lanes.values())
+      if (queue.some((send) => this.flights.get(send.requestId)?.phase === 'awaiting-answer'))
+        answering++
+    const batching = this.adapters.canBatch?.() === true && this.adapters.sendBatch !== undefined
+    let next: { batch: PendingSend[]; lane: LaneState } | undefined
     let wakeAt = Infinity
     for (const [key, queue] of lanes) {
       const head = queue[0]
@@ -320,12 +326,16 @@ export class SendRequests {
       const lane = this.lane(key)
       const notBefore = this.backoffs.get(head.requestId)?.notBefore ?? 0
       if (notBefore > now) wakeAt = Math.min(wakeAt, notBefore)
-      else if (!next || lane.lastDispatchAt < next.lane.lastDispatchAt) next = { send: head, lane }
+      else if (!next || lane.lastDispatchAt < next.lane.lastDispatchAt)
+        next = {
+          batch: batching ? sendBatchOf(queue, (send) => this.sendable(send, now)) : [head],
+          lane,
+        }
     }
     if (next && answering < SEND_WINDOW) {
       if (this.nextSendAt > now) wakeAt = Math.min(wakeAt, this.nextSendAt)
       else {
-        this.dispatch(next.send, next.lane, now)
+        this.dispatch(next.batch, next.lane, now)
         this.repump = true
         return
       }
@@ -333,16 +343,28 @@ export class SendRequests {
     this.armPacer(wakeAt)
   }
 
-  private dispatch(send: PendingSend, lane: LaneState, now: number): void {
+  private sendable(send: PendingSend, now: number): boolean {
+    const cycle = this.cycles.get(send.requestId)
+    return (
+      !this.unverified.has(send.requestId) &&
+      !this.flights.has(send.requestId) &&
+      !(cycle?.uncertain && now >= cycle.deadline)
+    )
+  }
+
+  private dispatch(batch: PendingSend[], lane: LaneState, now: number): void {
     lane.lastDispatchAt = now
     this.nextSendAt = now + SEND_GAP_MS
-    this.track(send.requestId, now)
-    this.flights.set(send.requestId, {
-      phase: 'awaiting-answer',
-      checkAt: now + CONFIRMATION_CHECK_MS,
-    })
+    for (const send of batch) {
+      this.track(send.requestId, now)
+      this.flights.set(send.requestId, {
+        phase: 'awaiting-answer',
+        checkAt: now + CONFIRMATION_CHECK_MS,
+      })
+    }
     try {
-      this.adapters.send(send)
+      if (batch.length > 1 && this.adapters.sendBatch) this.adapters.sendBatch(batch)
+      else this.adapters.send(batch[0])
       if (!this.adapters.isConnected()) this.disconnected()
     } catch {
       this.disconnected()

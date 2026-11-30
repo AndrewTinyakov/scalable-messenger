@@ -1,9 +1,11 @@
 import { api } from './api-client.mjs';
 import { wsUrl } from './runtime.mjs';
 
-export async function connect(cookie) {
+export const sendBatchProtocol = 'messenger-send-batch.v1';
+
+export async function connect(cookie, { sendBatch = false } = {}) {
   const ticket = await api('/auth/ws-ticket', { cookie, method: 'POST' });
-  const socket = new WebSocket(wsUrl, ['messenger', `messenger-ticket.${ticket.token}`]);
+  const socket = new WebSocket(wsUrl, [...(sendBatch ? [sendBatchProtocol] : []), 'messenger', `messenger-ticket.${ticket.token}`]);
   const frames = [];
   const waiters = new Set();
   socket.addEventListener('message', (message) => {

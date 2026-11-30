@@ -2,6 +2,7 @@ package com.andrewtinyakov.messenger.message.model
 
 import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.ChatId
+import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageBatchCommandV1
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
 import com.andrewtinyakov.messenger.generated.messaging.event.SendRejectionReason
 import com.andrewtinyakov.messenger.shared.crypto.sha256
@@ -59,4 +60,23 @@ internal fun SendMessageCommandV1.toSendRequest(): SendRequest {
         replyToMessageId = replyToMessageId?.let(::MessageId),
         forwardSource = forwardFromChatId?.let { ForwardSource(ChatId(it), MessageId(forwardFromMessageId!!)) },
     )
+}
+
+internal fun SendMessageBatchCommandV1.toCommands(): List<SendMessageCommandV1> {
+    require(items.size in 1..SendBatch.MAX_SIZE) { "Send envelope must contain 1 to ${SendBatch.MAX_SIZE} items" }
+    require((chatId == null) != (recipientId == null)) { "Exactly one chat target is required" }
+    return items.map { item ->
+        SendMessageCommandV1(
+            version = version,
+            chatId = chatId,
+            recipientId = recipientId,
+            requestId = item.requestId,
+            senderId = senderId,
+            body = item.body,
+            sentAt = sentAt,
+            replyToMessageId = item.replyToMessageId,
+            forwardFromChatId = item.forwardFromChatId,
+            forwardFromMessageId = item.forwardFromMessageId,
+        )
+    }
 }

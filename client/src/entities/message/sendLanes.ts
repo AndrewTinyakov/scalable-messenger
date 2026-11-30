@@ -4,6 +4,9 @@ import { isUnresolved } from './sendStorage'
 export const SEND_WINDOW = 4
 export const SEND_GAP_MS = 75
 export const LEGACY_SEND_LANE = 'legacy'
+export const SEND_BATCH_MAX_ITEMS = 8
+export const SEND_BATCH_MAX_BYTES = 24000
+const SEND_BATCH_ITEM_OVERHEAD_BYTES = 200
 const MAX_SEND_FAILURES = 6
 
 export interface LaneState {
@@ -43,4 +46,37 @@ export function backOff(previous: SendBackoff | undefined, now: number): SendBac
     failures,
     notBefore: now + Math.min(500 * 2 ** failures, 30000) + Math.random() * 250,
   }
+}
+
+function targetOf(send: PendingSend): string {
+  return send.recipientId ? `draft:${send.recipientId}` : send.chatId
+}
+
+function itemBytes(send: PendingSend): number {
+  return SEND_BATCH_ITEM_OVERHEAD_BYTES + new TextEncoder().encode(JSON.stringify(send.body)).length
+}
+
+export function sendBatchOf(
+  queue: PendingSend[],
+  eligible: (send: PendingSend) => boolean,
+): PendingSend[] {
+  const head = queue[0]
+  if (!head?.lane) return head ? [head] : []
+  const batch: PendingSend[] = []
+  let bytes = 0
+  for (const send of queue) {
+    if (
+      batch.length >= SEND_BATCH_MAX_ITEMS ||
+      send.status !== 'sending' ||
+      !send.lane ||
+      targetOf(send) !== targetOf(head) ||
+      (batch.length > 0 && !eligible(send))
+    )
+      break
+    const cost = itemBytes(send)
+    if (batch.length > 0 && bytes + cost > SEND_BATCH_MAX_BYTES) break
+    bytes += cost
+    batch.push(send)
+  }
+  return batch
 }

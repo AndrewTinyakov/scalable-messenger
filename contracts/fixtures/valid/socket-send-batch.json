@@ -1,0 +1,16 @@
+{
+  "type": "send_batch",
+  "version": 1,
+  "chatId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+  "items": [
+    {
+      "requestId": "01ARZ3NDEKTSV4RRFFQ69G5FB1",
+      "body": "First"
+    },
+    {
+      "requestId": "01ARZ3NDEKTSV4RRFFQ69G5FB2",
+      "body": "Second",
+      "replyToMessageId": "01ARZ3NDEKTSV4RRFFQ69G5FB5"
+    }
+  ]
+}

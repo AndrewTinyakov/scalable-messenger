@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "chatId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+  "senderId": "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+  "sentAt": "2026-09-26T09:00:00Z",
+  "items": [
+    {
+      "requestId": "01ARZ3NDEKTSV4RRFFQ69G5FB1",
+      "body": "First"
+    },
+    {
+      "requestId": "01ARZ3NDEKTSV4RRFFQ69G5FB2",
+      "body": "Second",
+      "replyToMessageId": "01ARZ3NDEKTSV4RRFFQ69G5FB5"
+    },
+    {
+      "requestId": "01ARZ3NDEKTSV4RRFFQ69G5FB3",
+      "body": "Forwarded text",
+      "forwardFromChatId": "01ARZ3NDEKTSV4RRFFQ69G5FB6",
+      "forwardFromMessageId": "01ARZ3NDEKTSV4RRFFQ69G5FB7"
+    }
+  ]
+}

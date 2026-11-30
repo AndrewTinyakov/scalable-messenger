@@ -12,6 +12,8 @@ sendCommand:
   messages:
     SendMessageCommandV1:
       $ref: ../messages.yaml#/messages/SendMessageCommandV1
+    SendMessageBatchCommandV1:
+      $ref: ../messages.yaml#/messages/SendMessageBatchCommandV1
   bindings:
     amqp:
       is: routingKey
@@ -31,6 +33,8 @@ sendJobs:
   messages:
     SendMessageCommandV1:
       $ref: ../messages.yaml#/messages/SendMessageCommandV1
+    SendMessageBatchCommandV1:
+      $ref: ../messages.yaml#/messages/SendMessageBatchCommandV1
   bindings:
     amqp:
       is: queue

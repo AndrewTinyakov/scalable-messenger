@@ -16,6 +16,8 @@ var errRoomLimit = errors.New("room limit")
 
 var errPublishCommand = errors.New("publish command")
 
+var errSendBatchUnavailable = errors.New("send batch not negotiated")
+
 func (c *Connection) handle(f protocol.Frame) error {
 	return c.handleContext(c.ctx, f)
 }
@@ -40,6 +42,8 @@ func (c *Connection) handleContext(base context.Context, f protocol.Frame) error
 		return nil
 	case protocol.FrameSend:
 		return c.send(base, f)
+	case protocol.FrameSendBatch:
+		return c.sendBatch(base, f)
 	case protocol.FrameApplied:
 		return c.acknowledged(c.acks.apply(f.ChatID, f.Sequence), c.server.metrics.RecordApplied)
 	case protocol.FrameDismissed:
@@ -63,7 +67,7 @@ func (c *Connection) acknowledged(err error, record func(monitoring.Acknowledgem
 func (c *Connection) send(base context.Context, f protocol.Frame) error {
 	ctx, cancel := context.WithTimeout(base, c.server.config.ConfirmTimeout)
 	defer cancel()
-	if err := c.admitSend(ctx); err != nil {
+	if err := c.admitSend(ctx, 1); err != nil {
 		return err
 	}
 	command := protocol.SendCommand{Version: 1, ChatID: f.ChatID, RecipientID: f.RecipientID, RequestID: f.RequestID, SenderID: c.session.UserID, Body: f.Body, ReplyToMessageID: f.ReplyToMessageID, ForwardChatID: f.ForwardFromChatID, ForwardMessageID: f.ForwardFromMsgID, SentAt: time.Now().UTC().Format(time.RFC3339Nano)}
@@ -77,9 +81,29 @@ func (c *Connection) send(base context.Context, f protocol.Frame) error {
 	return nil
 }
 
-func (c *Connection) admitSend(ctx context.Context) error {
+func (c *Connection) sendBatch(base context.Context, f protocol.Frame) error {
+	ctx, cancel := context.WithTimeout(base, c.server.config.ConfirmTimeout)
+	defer cancel()
+	if err := c.admitSend(ctx, len(f.Items)); err != nil {
+		return err
+	}
+	command := protocol.SendBatchCommand{Version: 1, ChatID: f.ChatID, RecipientID: f.RecipientID, SenderID: c.session.UserID, Items: f.Items, SentAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	started := time.Now()
-	allowed, err := c.server.sendLimiter.AllowSend(ctx, c.session.UserID)
+	if err := c.server.publisher.PublishBatch(ctx, command); err != nil {
+		c.server.metrics.ObservePublish(time.Since(started), monitoring.PublishFailed)
+		return fmt.Errorf("%w: %w", errPublishCommand, err)
+	}
+	c.server.metrics.ObservePublish(time.Since(started), monitoring.PublishConfirmed)
+	c.server.metrics.SendBatchItems.Observe(float64(len(f.Items)))
+	for _, item := range f.Items {
+		c.Enqueue(protocol.Event{Type: protocol.EventQueued, Version: 1, ChatID: f.ChatID, RecipientID: f.RecipientID, RequestID: item.RequestID})
+	}
+	return nil
+}
+
+func (c *Connection) admitSend(ctx context.Context, count int) error {
+	started := time.Now()
+	allowed, err := c.server.sendLimiter.AllowSend(ctx, c.session.UserID, count)
 	result := "allowed"
 	if err != nil {
 		result = "failed"

@@ -14,6 +14,7 @@ ajv.addKeyword({
   validate: (enabled, value) => !enabled || value.room === `group:${value.chatId}`,
 });
 ajv.addSchema(YAML.parse(readFileSync(new URL('schemas/common/chat-kind.yaml', root), 'utf8')), new URL('schemas/common/chat-kind.yaml', root).href);
+ajv.addSchema(YAML.parse(readFileSync(new URL('schemas/message/command/send-command-item-v1.yaml', root), 'utf8')), new URL('schemas/message/command/send-command-item-v1.yaml', root).href);
 addFormats(ajv);
 const validate = (path) => ajv.compile({
   ...YAML.parse(readFileSync(new URL(path, root), 'utf8')),
@@ -21,6 +22,8 @@ const validate = (path) => ajv.compile({
 });
 
 const command = validate('schemas/message/command/send-message-v1.yaml');
+const batchCommand = validate('schemas/message/command/send-message-batch-v1.yaml');
+const socketSendBatch = validate('schemas/socket/frame/send-batch-v1.yaml');
 const saved = validate('schemas/message/event/message-saved-v1.yaml');
 const rejected = validate('schemas/message/event/send-rejected-v1.yaml');
 const created = validate('schemas/message/event/chat-created-v1.yaml');
@@ -360,4 +363,21 @@ test('latest envelopes carry the room cursor with data, a control, a stale marke
   assert.equal(activity(partial), false);
   assert.equal(activity({ chatId: data.chatId, sequence: data.sequence }), true);
   assert.equal(activity({ ...data, preview: 'x'.repeat(161) }), false);
+});
+
+test('ordered same-conversation send envelopes carry per-item identity', () => {
+  const batch = readJSON('fixtures/valid/send-batch-command.json');
+  assert.equal(batchCommand(batch), true, JSON.stringify(batchCommand.errors));
+  assert.equal(batchCommand(readJSON('fixtures/valid/direct-send-batch-command.json')), true, JSON.stringify(batchCommand.errors));
+  const frame = readJSON('fixtures/valid/socket-send-batch.json');
+  assert.equal(socketSendBatch(frame), true, JSON.stringify(socketSendBatch.errors));
+  assert.equal(socketSendBatch(readJSON('fixtures/invalid/send-batch-empty-items.json')), false);
+  assert.equal(socketSendBatch(readJSON('fixtures/invalid/send-batch-item-unknown-field.json')), false);
+  assert.equal(socketSendBatch({ ...frame, recipientId: batch.senderId }), false);
+  const { chatId, ...withoutTarget } = frame;
+  assert.equal(socketSendBatch(withoutTarget), false);
+  assert.equal(socketSendBatch({ ...frame, items: Array.from({ length: 17 }, (_, index) => ({ requestId: `01ARZ3NDEKTSV4RRFFQ69G5F${String(index).padStart(2, '0')}`, body: 'x' })) }), false);
+  assert.equal(socketSendBatch({ ...frame, items: [{ requestId: frame.items[0].requestId, body: 'x', forwardFromChatId: batch.chatId }] }), false);
+  assert.equal(batchCommand({ ...batch, items: [] }), false);
+  assert.equal(batchCommand({ ...batch, items: [{ ...batch.items[0], extra: true }] }), false);
 });

@@ -144,6 +144,6 @@ func (pool *commandPool) execute(connection *Connection, command queuedCommand) 
 	}
 	metrics.CommandService.WithLabelValues(kind, result).Observe(time.Since(started).Seconds())
 	if err != nil && connection.ctx.Err() == nil {
-		connection.handleError(err, command.frame.RequestID)
+		connection.handleError(err, command.frame.RequestIDs()...)
 	}
 }

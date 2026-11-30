@@ -8,6 +8,10 @@ components:
       name: SendMessageCommandV1
       payload:
         $ref: ./schemas/message/command/send-message-v1.yaml
+    SendMessageBatchCommandV1:
+      name: SendMessageBatchCommandV1
+      payload:
+        $ref: ./schemas/message/command/send-message-batch-v1.yaml
     MessageSavedEventV1:
       name: MessageSavedEventV1
       payload:

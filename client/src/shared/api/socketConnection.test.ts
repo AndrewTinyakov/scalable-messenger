@@ -14,9 +14,11 @@ function fixture(
   ticket = vi.fn(async () => ({ token: 'ticket', expiresAt: Date.now() / 1000 + 3600 })),
 ) {
   const sockets: TestSocket[] = []
-  vi.stubGlobal('WebSocket', function () {
+  const protocols: string[][] = []
+  vi.stubGlobal('WebSocket', function (_url: string, offered: string[]) {
     const socket = new TestSocket()
     sockets.push(socket)
+    protocols.push(offered)
     return socket
   })
   const options: SocketConnectionOptions = {
@@ -28,7 +30,7 @@ function fixture(
     onClose: vi.fn(),
     onSessionRevoked: vi.fn(),
   }
-  return { sockets, options, ticket, start: () => connectSocket(options) }
+  return { sockets, protocols, options, ticket, start: () => connectSocket(options) }
 }
 
 afterEach(() => {
@@ -38,6 +40,16 @@ afterEach(() => {
 })
 
 describe('socket connection lifecycle', () => {
+  it('offers the send envelope capability beside the base protocol and the ticket', async () => {
+    const test = fixture()
+    test.start()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(test.protocols).toEqual([
+      ['messenger-send-batch.v1', 'messenger', 'messenger-ticket.ticket'],
+    ])
+  })
+
   it('publishes the retry deadline and cancels the scheduled wait for retryNow', async () => {
     vi.useFakeTimers()
     vi.spyOn(Math, 'random').mockReturnValue(0)

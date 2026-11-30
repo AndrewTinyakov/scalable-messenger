@@ -52,6 +52,22 @@ type SendFrame = {
   forwardFromMessageId?: string
 } & ({ chatId: string; recipientId?: never } | { recipientId: string; chatId?: never })
 
+export const SEND_BATCH_PROTOCOL = 'messenger-send-batch.v1'
+
+type SendBatchItem = {
+  requestId: string
+  body: string
+  replyToMessageId?: string
+  forwardFromChatId?: string
+  forwardFromMessageId?: string
+}
+
+type SendBatchFrame = {
+  type: typeof FrameType.SEND_BATCH
+  version: 1
+  items: SendBatchItem[]
+} & ({ chatId: string; recipientId?: never } | { recipientId: string; chatId?: never })
+
 type Subscription = {
   chatId: string
   kind: ChatKind
@@ -86,6 +102,7 @@ export type OutgoingSocketFrame =
   | { type: 'watch_online_count'; version: 1; chatId?: string }
   | { type: 'activity'; version: 1; active: boolean; visible: boolean }
   | SendFrame
+  | SendBatchFrame
   | RecoveryFrame
   | { type: typeof FrameType.SUBSCRIBE_MANY; version: 1; subscriptions: Subscription[] }
   | { type: typeof FrameType.UNSUBSCRIBE; version: 1; chatId: string }

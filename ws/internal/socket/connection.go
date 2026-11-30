@@ -22,33 +22,34 @@ import (
 const closeFrameTimeout = time.Second
 
 type Connection struct {
-	opened           time.Time
-	lastPing         atomic.Int64
-	closeCode        int
-	closeReason      string
-	server           *Server
-	socket           *websocket.Conn
-	session          ticket.Identity
-	authorizedUntil  atomic.Int64
-	ctx              context.Context
-	cancel           context.CancelFunc
-	out              chan outbound
-	mu               sync.Mutex
-	queuedBytes      int
-	queuedItems      int
-	state            lifecycleState
-	subscriptions    *chatSubscriptions
-	acks             *ackTracker
-	once             sync.Once
-	expiry           *time.Timer
-	commands         []queuedCommand
-	commandLoad      [len(commandClasses)]commandBudget
-	commandState     commandState
-	queuedIn         *commandPool
-	inbound          *inboundRate
-	nextSessionCheck time.Time
-	presence         connectionPresence
-	visible          atomic.Bool
+	opened            time.Time
+	lastPing          atomic.Int64
+	closeCode         int
+	closeReason       string
+	server            *Server
+	socket            *websocket.Conn
+	session           ticket.Identity
+	authorizedUntil   atomic.Int64
+	ctx               context.Context
+	cancel            context.CancelFunc
+	out               chan outbound
+	mu                sync.Mutex
+	queuedBytes       int
+	queuedItems       int
+	state             lifecycleState
+	subscriptions     *chatSubscriptions
+	acks              *ackTracker
+	once              sync.Once
+	expiry            *time.Timer
+	commands          []queuedCommand
+	commandLoad       [len(commandClasses)]commandBudget
+	commandState      commandState
+	queuedIn          *commandPool
+	inbound           *inboundRate
+	nextSessionCheck  time.Time
+	presence          connectionPresence
+	visible           atomic.Bool
+	sendBatchMaxItems int
 }
 
 func newConnection(server *Server, socket *websocket.Conn, session ticket.Identity) *Connection {
@@ -202,8 +203,11 @@ func (c *Connection) readLoop() {
 			continue
 		}
 		frame, err := protocol.DecodeFrame(data)
+		if err == nil && frame.Type == protocol.FrameSendBatch && len(frame.Items) > c.sendBatchMaxItems {
+			err = errSendBatchUnavailable
+		}
 		if err != nil {
-			c.error(protocol.ErrorInvalidFrame, frame.RequestID)
+			c.errorEach(protocol.ErrorInvalidFrame, frame.RequestIDs())
 			continue
 		}
 		switch frame.Type {
@@ -213,7 +217,7 @@ func (c *Connection) readLoop() {
 			err = c.enqueueCommand(frame, len(data))
 		}
 		if err != nil {
-			c.handleError(err, frame.RequestID)
+			c.handleError(err, frame.RequestIDs()...)
 		}
 	}
 }
@@ -234,7 +238,7 @@ func (c *Connection) paceInbound(size int) bool {
 	}
 }
 
-func (c *Connection) handleError(err error, requestID string) {
+func (c *Connection) handleError(err error, requestIDs ...string) {
 	code := protocol.ErrorDependencyUnavailable
 	if errors.Is(err, errPublishCommand) {
 		code = protocol.ErrorPublishFailed
@@ -254,7 +258,17 @@ func (c *Connection) handleError(err error, requestID string) {
 	if errors.Is(err, errInvalidACK) || errors.Is(err, errInvalidWatch) {
 		code = protocol.ErrorInvalidFrame
 	}
-	c.error(code, requestID)
+	c.errorEach(code, requestIDs)
+}
+
+func (c *Connection) errorEach(code protocol.ErrorCode, requestIDs []string) {
+	if len(requestIDs) == 0 {
+		c.error(code, "")
+		return
+	}
+	for _, requestID := range requestIDs {
+		c.error(code, requestID)
+	}
 }
 
 func (c *Connection) error(code protocol.ErrorCode, requestID string) {

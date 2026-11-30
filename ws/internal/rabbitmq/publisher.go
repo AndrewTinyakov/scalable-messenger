@@ -31,6 +31,7 @@ type publishRequest struct {
 	ctx       context.Context
 	route     string
 	messageID string
+	kind      string
 	body      []byte
 	bytes     int
 	result    chan error
@@ -102,6 +103,23 @@ func New(urls []string, concurrency int, confirmTimeout time.Duration) (*Publish
 }
 
 func (p *Publisher) Publish(ctx context.Context, command protocol.SendCommand) error {
+	route := messaging.RouteForTarget(command.SenderID, command.ChatID, command.RecipientID)
+	return p.publish(ctx, route, command.RequestID, "", len(command.Body), command.Wire())
+}
+
+func (p *Publisher) PublishBatch(ctx context.Context, command protocol.SendBatchCommand) error {
+	if len(command.Items) == 0 {
+		return fmt.Errorf("%w: empty send batch", ErrRejected)
+	}
+	bodyBytes := 0
+	for _, item := range command.Items {
+		bodyBytes += len(item.Body)
+	}
+	route := messaging.RouteForTarget(command.SenderID, command.ChatID, command.RecipientID)
+	return p.publish(ctx, route, command.Items[0].RequestID, messaging.SendBatchMessageType, bodyBytes, command.Wire())
+}
+
+func (p *Publisher) publish(ctx context.Context, route, messageID, kind string, bodyBytes int, wire any) error {
 	p.mu.Lock()
 	if p.state == publisherClosed {
 		p.mu.Unlock()
@@ -112,12 +130,11 @@ func (p *Publisher) Publish(ctx context.Context, command protocol.SendCommand) e
 	defer p.active.Done()
 	ctx, cancel := context.WithTimeout(ctx, p.confirmTimeout)
 	defer cancel()
-	if len(command.Body) > maxPublishBodyBytes {
+	if bodyBytes > maxPublishBodyBytes {
 		return fmt.Errorf("%w: command exceeds publication byte limit", ErrRejected)
 	}
 	request := &publishRequest{
-		ctx: ctx, route: messaging.RouteForTarget(command.SenderID, command.ChatID, command.RecipientID),
-		messageID: command.RequestID, bytes: maxPublishBodyBytes, result: make(chan error, 1),
+		ctx: ctx, route: route, messageID: messageID, kind: kind, bytes: maxPublishBodyBytes, result: make(chan error, 1),
 	}
 	reserveStarted := time.Now()
 	reserveErr := p.reserve(request)
@@ -131,7 +148,7 @@ func (p *Publisher) Publish(ctx context.Context, command protocol.SendCommand) e
 	if reserveErr != nil {
 		return reserveErr
 	}
-	body, err := messagecodec.Encode(command.Wire())
+	body, err := messagecodec.Encode(wire)
 	if err != nil {
 		p.finish(request, err)
 		return err

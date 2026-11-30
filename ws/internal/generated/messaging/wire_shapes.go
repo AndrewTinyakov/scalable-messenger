@@ -7,6 +7,7 @@ type WireShape struct {
 
 var FrameShapes = map[FrameType]WireShape{
 	"send":               {Required: []string{"type", "version", "requestId", "body"}, Optional: []string{"chatId", "recipientId", "replyToMessageId", "forwardFromChatId", "forwardFromMessageId"}},
+	"send_batch":         {Required: []string{"type", "version", "items"}, Optional: []string{"chatId", "recipientId"}},
 	"subscribe":          {Required: []string{"type", "version", "chatId", "kind"}, Optional: []string{"epoch", "streamId", "lastAppliedSequence"}},
 	"subscribe_many":     {Required: []string{"type", "version", "subscriptions"}, Optional: []string{}},
 	"unsubscribe":        {Required: []string{"type", "version", "chatId"}, Optional: []string{}},

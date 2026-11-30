@@ -20,7 +20,7 @@ import (
 
 type sendLimiterFunc func(context.Context, string) (bool, error)
 
-func (fn sendLimiterFunc) AllowSend(ctx context.Context, userID string) (bool, error) {
+func (fn sendLimiterFunc) AllowSend(ctx context.Context, userID string, _ int) (bool, error) {
 	return fn(ctx, userID)
 }
 
@@ -28,6 +28,10 @@ type publisherFunc func(context.Context, protocol.SendCommand) error
 
 func (fn publisherFunc) Publish(ctx context.Context, command protocol.SendCommand) error {
 	return fn(ctx, command)
+}
+
+func (fn publisherFunc) PublishBatch(ctx context.Context, command protocol.SendBatchCommand) error {
+	return fn(ctx, protocol.SendCommand{RequestID: command.Items[0].RequestID, ChatID: command.ChatID, RecipientID: command.RecipientID})
 }
 
 func TestReaderProcessesReceiptWhilePublishWaits(t *testing.T) {

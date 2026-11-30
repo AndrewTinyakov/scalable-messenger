@@ -24,6 +24,7 @@ type GatewayMetrics struct {
 	CommandWait            *prometheus.HistogramVec
 	CommandService         *prometheus.HistogramVec
 	SendAdmission          *prometheus.HistogramVec
+	SendBatchItems         prometheus.Histogram
 	Messages               *prometheus.CounterVec
 	MessageBytes           *prometheus.CounterVec
 	PingRTT                prometheus.Histogram
@@ -51,6 +52,7 @@ func newGatewayMetrics(registry *prometheus.Registry) *GatewayMetrics {
 		CommandWait:            prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_command_queue_wait_seconds", Help: "Time from local command admission until worker pickup, including commands expired in queue.", Buckets: latencyBuckets}, []string{"kind"}),
 		CommandService:         prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_command_service_seconds", Help: "Worker service time after pickup; includes send admission and publish confirmation.", Buckets: latencyBuckets}, []string{"kind", "result"}),
 		SendAdmission:          prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_send_admission_seconds", Help: "Redis send-rate-limit call duration.", Buckets: latencyBuckets}, []string{"result"}),
+		SendBatchItems:         prometheus.NewHistogram(prometheus.HistogramOpts{Name: "messenger_ws_send_batch_items", Help: "Items in each send_batch envelope confirmed by RabbitMQ.", Buckets: []float64{1, 2, 4, 8, 12, 16}}),
 		Messages:               prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_messages_total", Help: "Successfully read or written WebSocket data messages, excluding control frames."}, []string{"direction"}),
 		MessageBytes:           prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_message_bytes_total", Help: "Application payload bytes of successfully read or written WebSocket data messages, excluding framing and control traffic."}, []string{"direction"}),
 		PingRTT:                prometheus.NewHistogram(prometheus.HistogramOpts{Name: "messenger_ws_ping_rtt_seconds", Help: "Round-trip time of matched server ping payloads echoed by a pong.", Buckets: latencyBuckets}),
@@ -63,7 +65,7 @@ func newGatewayMetrics(registry *prometheus.Registry) *GatewayMetrics {
 		SessionChecks:          prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_session_checks_total", Help: "Periodic SQL session checks of open sockets by result."}, []string{"result"}),
 		LastHeartbeat:          prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_gateway_last_heartbeat_timestamp_seconds", Help: "Unix time of this gateway's last heartbeat that Redis accepted; zero before the first one."}),
 	}
-	registry.MustRegister(m.BrokerEvents, m.PendingACKs, m.ACKTimeouts, m.PendingUpgrades, m.CommandWorkers, m.InboundPaced, m.AppliedLatency, m.Closes, m.ConnectionLifetime, m.CommandWait, m.CommandService, m.SendAdmission, m.Messages, m.MessageBytes, m.PingRTT, m.ReplaySeconds, m.ReplayEvents, m.ReplayBytes, m.ContinuityReplayEvents, m.ContinuityReplayBytes, m.CatchupSeconds, m.SessionChecks, m.LastHeartbeat)
+	registry.MustRegister(m.BrokerEvents, m.PendingACKs, m.ACKTimeouts, m.PendingUpgrades, m.CommandWorkers, m.InboundPaced, m.AppliedLatency, m.Closes, m.ConnectionLifetime, m.CommandWait, m.CommandService, m.SendAdmission, m.SendBatchItems, m.Messages, m.MessageBytes, m.PingRTT, m.ReplaySeconds, m.ReplayEvents, m.ReplayBytes, m.ContinuityReplayEvents, m.ContinuityReplayBytes, m.CatchupSeconds, m.SessionChecks, m.LastHeartbeat)
 	return m
 }
 
@@ -73,7 +75,7 @@ func (m *GatewayMetrics) RecordHeartbeat(at time.Time) {
 
 func CommandKind(kind protocol.FrameType) string {
 	switch kind {
-	case protocol.FrameSend, protocol.FrameSubscribe, protocol.FrameSubscribeMany, protocol.FrameUnsubscribe:
+	case protocol.FrameSend, protocol.FrameSendBatch, protocol.FrameSubscribe, protocol.FrameSubscribeMany, protocol.FrameUnsubscribe:
 		return string(kind)
 	default:
 		return "other"

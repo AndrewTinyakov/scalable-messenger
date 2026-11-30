@@ -26,7 +26,10 @@ import (
 type serverTestDependencies struct{}
 
 func (serverTestDependencies) Publish(context.Context, protocol.SendCommand) error { return nil }
-func (serverTestDependencies) AllowSend(context.Context, string) (bool, error)     { return true, nil }
+func (serverTestDependencies) PublishBatch(context.Context, protocol.SendBatchCommand) error {
+	return nil
+}
+func (serverTestDependencies) AllowSend(context.Context, string, int) (bool, error) { return true, nil }
 func (serverTestDependencies) AllowHandshake(context.Context, string, int, time.Duration) (bool, error) {
 	return true, nil
 }

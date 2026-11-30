@@ -10,6 +10,8 @@ socketFrames:
   messages:
     SocketSendV1:
       $ref: ../messages.yaml#/messages/SocketSendV1
+    SocketSendBatchV1:
+      $ref: ../messages.yaml#/messages/SocketSendBatchV1
     SocketSubscribeV1:
       $ref: ../messages.yaml#/messages/SocketSubscribeV1
     SocketSubscribeManyV1:

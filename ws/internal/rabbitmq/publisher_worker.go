@@ -140,7 +140,7 @@ func (worker *publishWorker) publish(request *publishRequest) {
 	publish.started = time.Now()
 	err := worker.slot.channel.PublishWithContext(p.ctx, messaging.Exchange, request.route, true, false, amqp.Publishing{
 		ContentType: "application/json", DeliveryMode: amqp.Persistent, Body: request.body,
-		MessageId: request.messageID, CorrelationId: correlation, Timestamp: time.Now().UTC(),
+		MessageId: request.messageID, CorrelationId: correlation, Timestamp: time.Now().UTC(), Type: request.kind,
 	})
 	_ = worker.slot.transport.SetWriteDeadline(time.Time{})
 	if err != nil {

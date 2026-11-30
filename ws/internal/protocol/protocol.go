@@ -18,6 +18,7 @@ type FrameType = messaging.FrameType
 
 const (
 	FrameSend            = messaging.FrameSend
+	FrameSendBatch       = messaging.FrameSendBatch
 	FrameSubscribe       = messaging.FrameSubscribe
 	FrameSubscribeMany   = messaging.FrameSubscribeMany
 	FrameUnsubscribe     = messaging.FrameUnsubscribe
@@ -88,6 +89,15 @@ type Frame struct {
 	Mode                WatchMode      `json:"mode,omitempty"`
 	Window              int            `json:"window,omitempty"`
 	Channels            []string       `json:"channels,omitempty"`
+	Items               []SendItem     `json:"items,omitempty"`
+}
+
+type SendItem struct {
+	RequestID         string `json:"requestId"`
+	Body              string `json:"body"`
+	ReplyToMessageID  string `json:"replyToMessageId,omitempty"`
+	ForwardFromChatID string `json:"forwardFromChatId,omitempty"`
+	ForwardFromMsgID  string `json:"forwardFromMessageId,omitempty"`
 }
 
 type Subscription struct {
@@ -115,6 +125,37 @@ func (command SendCommand) Wire() messaging.SendMessageCommandV1 {
 	return messaging.SendMessageCommandV1{Version: command.Version, ChatId: command.ChatID, RecipientId: command.RecipientID, RequestId: command.RequestID, SenderId: command.SenderID, Body: command.Body, SentAt: command.SentAt, ReplyToMessageId: command.ReplyToMessageID, ForwardFromChatId: command.ForwardChatID, ForwardFromMessageId: command.ForwardMessageID}
 }
 
+type SendBatchCommand struct {
+	Version     int        `json:"version"`
+	ChatID      string     `json:"chatId,omitempty"`
+	RecipientID string     `json:"recipientId,omitempty"`
+	SenderID    string     `json:"senderId"`
+	SentAt      string     `json:"sentAt"`
+	Items       []SendItem `json:"items"`
+}
+
+func (command SendBatchCommand) Wire() messaging.SendMessageBatchCommandV1 {
+	items := make([]messaging.SendCommandItemV1, len(command.Items))
+	for index, item := range command.Items {
+		items[index] = messaging.SendCommandItemV1{RequestId: item.RequestID, Body: item.Body, ReplyToMessageId: item.ReplyToMessageID, ForwardFromChatId: item.ForwardFromChatID, ForwardFromMessageId: item.ForwardFromMsgID}
+	}
+	return messaging.SendMessageBatchCommandV1{Version: command.Version, ChatId: command.ChatID, RecipientId: command.RecipientID, SenderId: command.SenderID, SentAt: command.SentAt, Items: items}
+}
+
+func (f Frame) RequestIDs() []string {
+	if f.Type != FrameSendBatch {
+		if f.RequestID == "" {
+			return nil
+		}
+		return []string{f.RequestID}
+	}
+	ids := make([]string, len(f.Items))
+	for index, item := range f.Items {
+		ids[index] = item.RequestID
+	}
+	return ids
+}
+
 func DecodeFrame(data []byte) (Frame, error) {
 	f, fields, err := messagecodec.DecodeObject[Frame](data)
 	if err != nil {
@@ -129,12 +170,17 @@ func DecodeFrame(data []byte) (Frame, error) {
 	if f.Type != FrameSubscribeMany && f.Subscriptions != nil {
 		return f, errors.New("unexpected subscriptions")
 	}
+	if f.Type != FrameSendBatch && f.Items != nil {
+		return f, errors.New("unexpected items")
+	}
 	if err := validateFeatureFrame(f); err != nil {
 		return f, err
 	}
 	switch f.Type {
 	case FrameSend:
 		err = validateSendFrame(f)
+	case FrameSendBatch:
+		err = validateSendBatchFrame(f)
 	case FrameWatch:
 		err = validateWatchFrame(f)
 	case FrameWatchPresence, FrameWatchOnline, FrameActivity:

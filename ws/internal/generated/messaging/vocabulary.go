@@ -36,6 +36,7 @@ const (
 	FrameDismissed        FrameType = "dismissed"
 	FrameReceivedMessage  FrameType = "received_message"
 	FrameSend             FrameType = "send"
+	FrameSendBatch        FrameType = "send_batch"
 	FrameSubscribe        FrameType = "subscribe"
 	FrameSubscribeMany    FrameType = "subscribe_many"
 	FrameUnsubscribe      FrameType = "unsubscribe"

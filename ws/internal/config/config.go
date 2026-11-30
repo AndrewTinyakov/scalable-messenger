@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"messenger/ws/internal/protocol"
 )
 
 type Config struct {
@@ -44,6 +46,7 @@ type Config struct {
 	LatestPerConnection    int
 	LatestSubscriptions    int
 	SendWorkers            int
+	SendBatchMaxItems      int
 	SubscriptionWorkers    int
 	CommandQueueItems      int
 	CommandQueueBytes      int
@@ -182,6 +185,9 @@ func Load() (Config, error) {
 	if c.SendWorkers, err = intEnv("WS_SEND_WORKERS", 32); err != nil {
 		return c, err
 	}
+	if c.SendBatchMaxItems, err = intEnv("WS_SEND_BATCH_MAX_ITEMS", 0); err != nil {
+		return c, err
+	}
 	if c.SubscriptionWorkers, err = intEnv("WS_SUBSCRIPTION_WORKERS", min(12, c.MaxGroupAuths)); err != nil {
 		return c, err
 	}
@@ -261,7 +267,7 @@ func Load() (Config, error) {
 	if c.ProfilingPort < 0 || c.ProfilingPort > 65535 {
 		return c, fmt.Errorf("WS_PPROF_PORT must be 0 or a TCP port")
 	}
-	if len(c.WSTicketSecret) < 32 || c.APIGrpcAddress == "" || c.MaxFrameBytes <= 0 || c.QueueItems <= 0 || c.QueueBytes <= 0 || c.PendingACKLimit <= 0 || c.MaxConnections <= 0 || c.MaxPendingUpgrades <= 0 || c.HandshakeRate <= 0 || c.HandshakeWindow < time.Millisecond || c.HandshakeWindow/time.Microsecond < time.Duration(c.HandshakeRate) || c.MaxGroupAuths <= 0 || c.SubscribeRate <= 0 || c.SubscribeWindow < time.Millisecond || c.SubscribeWindow/time.Microsecond < time.Duration(c.SubscribeRate) || c.MaxRoomsPerConnection <= 0 || c.MaxRooms <= 0 || c.MaxMemberships <= 0 || c.SendWorkers <= 0 || c.SubscriptionWorkers <= 0 || c.SubscriptionWorkers > c.MaxGroupAuths || c.CommandQueueItems < 2 || int64(c.CommandQueueBytes) < 2*c.MaxFrameBytes || c.ConnectionCommandItems < 2 || int64(c.ConnectionCommandBytes) < 2*c.MaxFrameBytes || c.InboundFrameRate <= 0 || int64(c.InboundByteRate) < c.MaxFrameBytes || c.DrainTimeout < 0 || c.DrainTimeout >= c.ShutdownTimeout || c.PublishConcurrency < c.SendWorkers || c.ReplayLimit <= 0 || c.ConfirmTimeout <= 0 || c.APITimeout <= 0 || c.WriteTimeout <= 0 || c.ACKTimeout <= 0 || c.PongTimeout <= 0 || c.PingInterval <= 0 || c.PositionCheckInterval <= 0 || c.GroupLease <= 0 || c.ShutdownTimeout <= 0 || c.PingInterval >= c.PongTimeout || c.PresenceGrace < 0 || c.IdleAfterHidden < 0 || c.IdleAfterHidden > time.Hour || c.IdleAfterInput < time.Second || c.IdleAfterInput > time.Hour || c.ReleaseAfterHidden < time.Second || c.ReleaseAfterHidden > 24*time.Hour || c.GatewayHeartbeat <= 0 || c.GatewayTTL <= c.GatewayHeartbeat {
+	if len(c.WSTicketSecret) < 32 || c.APIGrpcAddress == "" || c.MaxFrameBytes <= 0 || c.QueueItems <= 0 || c.QueueBytes <= 0 || c.PendingACKLimit <= 0 || c.MaxConnections <= 0 || c.MaxPendingUpgrades <= 0 || c.HandshakeRate <= 0 || c.HandshakeWindow < time.Millisecond || c.HandshakeWindow/time.Microsecond < time.Duration(c.HandshakeRate) || c.MaxGroupAuths <= 0 || c.SubscribeRate <= 0 || c.SubscribeWindow < time.Millisecond || c.SubscribeWindow/time.Microsecond < time.Duration(c.SubscribeRate) || c.MaxRoomsPerConnection <= 0 || c.MaxRooms <= 0 || c.MaxMemberships <= 0 || c.SendWorkers <= 0 || c.SendBatchMaxItems < 0 || (c.SendBatchMaxItems != 0 && c.SendBatchMaxItems < protocol.MinSendBatchItems) || c.SendBatchMaxItems > protocol.MaxSendBatchItems || c.SubscriptionWorkers <= 0 || c.SubscriptionWorkers > c.MaxGroupAuths || c.CommandQueueItems < 2 || int64(c.CommandQueueBytes) < 2*c.MaxFrameBytes || c.ConnectionCommandItems < 2 || int64(c.ConnectionCommandBytes) < 2*c.MaxFrameBytes || c.InboundFrameRate <= 0 || int64(c.InboundByteRate) < c.MaxFrameBytes || c.DrainTimeout < 0 || c.DrainTimeout >= c.ShutdownTimeout || c.PublishConcurrency < c.SendWorkers || c.ReplayLimit <= 0 || c.ConfirmTimeout <= 0 || c.APITimeout <= 0 || c.WriteTimeout <= 0 || c.ACKTimeout <= 0 || c.PongTimeout <= 0 || c.PingInterval <= 0 || c.PositionCheckInterval <= 0 || c.GroupLease <= 0 || c.ShutdownTimeout <= 0 || c.PingInterval >= c.PongTimeout || c.PresenceGrace < 0 || c.IdleAfterHidden < 0 || c.IdleAfterHidden > time.Hour || c.IdleAfterInput < time.Second || c.IdleAfterInput > time.Hour || c.ReleaseAfterHidden < time.Second || c.ReleaseAfterHidden > 24*time.Hour || c.GatewayHeartbeat <= 0 || c.GatewayTTL <= c.GatewayHeartbeat {
 		return c, fmt.Errorf("invalid WS capacity or timeout")
 	}
 	return c, nil

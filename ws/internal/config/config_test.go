@@ -227,3 +227,21 @@ func TestLoadProfilingPort(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadKeepsSendBatchesOffUntilEnabledWithinTheEnvelopeBound(t *testing.T) {
+	loaded, err := Load()
+	if err != nil || loaded.SendBatchMaxItems != 0 {
+		t.Fatalf("default send batch items = %d, %v", loaded.SendBatchMaxItems, err)
+	}
+	t.Setenv("WS_SEND_BATCH_MAX_ITEMS", "16")
+	loaded, err = Load()
+	if err != nil || loaded.SendBatchMaxItems != 16 {
+		t.Fatalf("enabled send batch items = %d, %v", loaded.SendBatchMaxItems, err)
+	}
+	for _, value := range []string{"-1", "1", "7", "17"} {
+		t.Setenv("WS_SEND_BATCH_MAX_ITEMS", value)
+		if _, err := Load(); err == nil {
+			t.Fatalf("accepted WS_SEND_BATCH_MAX_ITEMS=%s", value)
+		}
+	}
+}

@@ -11,9 +11,10 @@ export const resolvedChatId = id(10002)
 export const messageId = id(10003)
 export const draftChatId = `draft:${recipientId}`
 
-export function setup(initial: PendingSend[] = []) {
+export function setup(initial: PendingSend[] = [], options: { batching?: boolean } = {}) {
   const values = new Map<string, string>([['relay.user.device.pending', JSON.stringify(initial)]])
   const sent: PendingSend[] = []
+  const frames: string[][] = []
   const changes: PendingSend[][] = []
   const statuses = vi.fn(
     async (requestIds: string[]): Promise<{ requestId: string; result: SendResult }[]> =>
@@ -21,6 +22,7 @@ export function setup(initial: PendingSend[] = []) {
   )
   const status = vi.fn(async (): Promise<SendResult> => ({ status: 'UNKNOWN' }))
   let connected = true
+  let batching = options.batching ?? false
   let time = Date.parse('2026-09-28T10:00:00Z')
   let nextId = 0
   const adapters: SendRequestAdapters = {
@@ -34,6 +36,12 @@ export function setup(initial: PendingSend[] = []) {
     status,
     send: (send) => {
       sent.push(send)
+      frames.push([send.body])
+    },
+    canBatch: () => batching,
+    sendBatch: (sends) => {
+      sent.push(...sends)
+      frames.push(sends.map((send) => send.body))
     },
     isConnected: () => connected,
     createId: () => id(++nextId),
@@ -48,6 +56,7 @@ export function setup(initial: PendingSend[] = []) {
     adapters,
     values,
     sent,
+    frames,
     changes,
     statuses,
     status,
@@ -56,6 +65,9 @@ export function setup(initial: PendingSend[] = []) {
     },
     connect: () => {
       connected = true
+    },
+    negotiateBatching: (enabled: boolean) => {
+      batching = enabled
     },
     advanceTime: (milliseconds: number) => {
       time += milliseconds

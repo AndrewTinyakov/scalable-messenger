@@ -133,6 +133,11 @@ func (pool *commandPool) execute(connection *Connection, command queuedCommand) 
 	workers.Inc()
 	ctx, cancel := context.WithDeadline(connection.ctx, command.deadline)
 	err := monitoring.AtCommandStage(monitoring.CommandQueue, ctx.Err())
+	outcome := monitoring.CommandWaitStarted
+	if err != nil {
+		outcome = monitoring.CommandWaitExpired
+	}
+	command.observeWaits(metrics, outcome, started)
 	if err == nil {
 		err = connection.handleContext(ctx, command.frame)
 	}

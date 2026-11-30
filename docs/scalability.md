@@ -77,8 +77,9 @@ The defaults are admission bounds, not measured capacity targets:
 | `WS_PENDING_ACK_LIMIT` | 256 per socket |
 | `WS_SEND_WORKERS` | 32 per node |
 | `WS_SUBSCRIPTION_WORKERS` | 12 per node, or `WS_MAX_GROUP_AUTHS` if lower |
-| `WS_COMMAND_QUEUE_ITEMS` / `WS_COMMAND_QUEUE_BYTES` | 4,096 / 16,777,216 per node, half for each pool |
-| `WS_CONNECTION_COMMAND_ITEMS` / `WS_CONNECTION_COMMAND_BYTES` | 32 / 131,072 per socket, half for each pool |
+| `WS_PRESENCE_WORKERS` | 8 per node |
+| `WS_COMMAND_QUEUE_ITEMS` / `WS_COMMAND_QUEUE_BYTES` | 4,096 / 16,777,216 per node, half for sends and half shared by subscriptions and presence watches |
+| `WS_CONNECTION_COMMAND_ITEMS` / `WS_CONNECTION_COMMAND_BYTES` | 32 / 131,072 per socket, split the same way |
 | `WS_INBOUND_FRAME_RATE` / `WS_INBOUND_BYTE_RATE` | 100 frames / 262,144 bytes per second per socket, with one second of burst |
 | `WS_DRAIN_TIMEOUT` / `WS_SHUTDOWN_TIMEOUT` | 5s / 10s |
 

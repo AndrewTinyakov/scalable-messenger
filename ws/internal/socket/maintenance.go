@@ -11,11 +11,12 @@ func (s *Server) startRuntime() {
 		workers := [len(commandClasses)]int{
 			commandSend:         positiveInt(s.config.SendWorkers, 2),
 			commandSubscription: positiveInt(s.config.SubscriptionWorkers, 2),
+			commandPresence:     positiveInt(s.config.PresenceWorkers, 2),
 		}
 		for resource, limit := range map[monitoring.CapacityResource]int{
 			monitoring.CapacityConnections: s.config.MaxConnections, monitoring.CapacityRooms: s.config.MaxRooms, monitoring.CapacityMemberships: s.config.MaxMemberships,
 			monitoring.CapacityCommandItems: items, monitoring.CapacityCommandBytes: bytes,
-			monitoring.CapacitySendWorkers: workers[commandSend], monitoring.CapacitySubscriptionWorkers: workers[commandSubscription],
+			monitoring.CapacitySendWorkers: workers[commandSend], monitoring.CapacitySubscriptionWorkers: workers[commandSubscription], monitoring.CapacityPresenceWorkers: workers[commandPresence],
 			monitoring.CapacityOutboundItemsPerConnection: s.config.QueueItems, monitoring.CapacityOutboundBytesPerConnection: s.config.QueueBytes,
 		} {
 			s.metrics.SetCapacity(resource, limit)

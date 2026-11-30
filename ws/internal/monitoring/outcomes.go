@@ -81,8 +81,17 @@ const (
 	CapacityCommandBytes               CapacityResource = "command_bytes"
 	CapacitySendWorkers                CapacityResource = "send_workers"
 	CapacitySubscriptionWorkers        CapacityResource = "subscription_workers"
+	CapacityPresenceWorkers            CapacityResource = "presence_workers"
 	CapacityOutboundItemsPerConnection CapacityResource = "outbound_items_per_connection"
 	CapacityOutboundBytesPerConnection CapacityResource = "outbound_bytes_per_connection"
+)
+
+type CommandWaitOutcome string
+
+const (
+	CommandWaitStarted CommandWaitOutcome = "started"
+	CommandWaitExpired CommandWaitOutcome = "expired"
+	CommandWaitClosed  CommandWaitOutcome = "closed"
 )
 
 type RoomFailureReason string

@@ -162,7 +162,7 @@ func (fixture *revocationFixture) send(t *testing.T, requestID string) {
 func (fixture *revocationFixture) queuedCommands() int {
 	fixture.connection.mu.Lock()
 	defer fixture.connection.mu.Unlock()
-	return len(fixture.connection.commands)
+	return queuedCommandCount(fixture.connection)
 }
 
 func (fixture *revocationFixture) commandBudget() (int, int, int) {
@@ -229,7 +229,7 @@ func TestRevocationEndsCommandAuthorityWithoutWaitingForStalledWriter(t *testing
 				t.Fatalf("running send context after revocation = %v, want canceled", running.Err())
 			}
 			fixture.connection.mu.Lock()
-			state, code, queued := fixture.connection.state, fixture.connection.closeCode, len(fixture.connection.commands)
+			state, code, queued := fixture.connection.state, fixture.connection.closeCode, queuedCommandCount(fixture.connection)
 			fixture.connection.mu.Unlock()
 			if state != lifecycleClosed || code != 4003 || queued != 0 {
 				t.Fatalf("after revocation: state=%v close=%d queued=%d", state, code, queued)
@@ -297,4 +297,12 @@ func TestRevocationCloseFrameWinsOverLaterRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+func queuedCommandCount(connection *Connection) int {
+	total := 0
+	for index := range connection.lanes {
+		total += len(connection.lanes[index].commands)
+	}
+	return total
 }

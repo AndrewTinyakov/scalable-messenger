@@ -1,102 +1,42 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PendingSend } from './model'
-import { SendRequests, type SendRequestAdapters, type SendResult } from './sendRequests'
-
-function id(index: number): string {
-  return String(index).padStart(26, '0')
-}
-const chatId = id(10000)
-const recipientId = id(10001)
-const resolvedChatId = id(10002)
-const messageId = id(10003)
-const draftChatId = `draft:${recipientId}`
-
-function setup(initial: PendingSend[] = []) {
-  const values = new Map<string, string>([['relay.user.device.pending', JSON.stringify(initial)]])
-  const sent: PendingSend[] = []
-  const changes: PendingSend[][] = []
-  const statuses = vi.fn(
-    async (requestIds: string[]): Promise<{ requestId: string; result: SendResult }[]> =>
-      requestIds.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' } })),
-  )
-  const status = vi.fn(async (): Promise<SendResult> => ({ status: 'UNKNOWN' }))
-  let connected = true
-  let time = Date.parse('2026-09-28T10:00:00Z')
-  let nextId = 0
-  const adapters: SendRequestAdapters = {
-    storage: {
-      getItem: (key) => values.get(key) ?? null,
-      setItem: (key, value) => {
-        values.set(key, value)
-      },
-    },
-    statuses,
-    status,
-    send: (send) => {
-      sent.push(send)
-    },
-    isConnected: () => connected,
-    createId: () => id(++nextId),
-    now: () => time,
-    onChange: (sends) => {
-      changes.push(sends)
-    },
-  }
-  const requests = new SendRequests('relay.user.device', adapters)
-  return {
-    requests,
-    adapters,
-    values,
-    sent,
-    changes,
-    statuses,
-    status,
-    disconnect: () => {
-      connected = false
-    },
-    connect: () => {
-      connected = true
-    },
-    advanceTime: (milliseconds: number) => {
-      time += milliseconds
-    },
-  }
-}
-
-function pending(
-  requestId: string,
-  status: PendingSend['status'] = 'sending',
-  targetChatId = chatId,
-): PendingSend {
-  return {
-    requestId,
-    chatId: targetChatId,
-    body: 'Hello',
-    createdAt: '2026-09-28T10:00:00Z',
-    status,
-  }
-}
+import { SendRequests, type SendResult } from './sendRequests'
+import {
+  chatId,
+  draftChatId,
+  id,
+  messageId,
+  pending,
+  recipientId,
+  resolvedChatId,
+  setup,
+} from './sendRequests.fixtures'
 
 afterEach(() => vi.useRealTimers())
 
 describe('send requests', () => {
   it('holds later persisted intents behind a queued request until its SQL result is known', async () => {
+    vi.useFakeTimers()
     const fixture = setup([pending(id(1), 'queued'), pending(id(2))])
+    fixture.adapters.now = Date.now
     await fixture.requests.reconcile(true)
+    await vi.advanceTimersByTimeAsync(1000)
     expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1)])
     fixture.requests.saved(id(1), chatId, messageId)
     expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1), id(2)])
   })
 
-  it('retries lost confirmations with the same ID and holds other chats after the bound', async () => {
+  it('retries lost confirmations with the same ID, then holds the chat for Try again', async () => {
     vi.useFakeTimers()
     const fixture = setup()
     fixture.adapters.now = Date.now
     fixture.requests.start(chatId, 'first')
-    fixture.requests.start(resolvedChatId, 'second')
+    fixture.requests.start(chatId, 'second')
     for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(10000)
     expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1), id(1), id(1), id(1)])
-    expect(fixture.requests.list()[0].status).toBe('retryable')
+    expect(fixture.requests.list().map((send) => send.status)).toEqual(['retryable', 'sending'])
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(fixture.sent).toHaveLength(4)
     await fixture.requests.retry(id(1))
     expect(fixture.sent.at(-1)?.requestId).toBe(id(1))
     fixture.requests.saved(id(1), chatId, messageId)
@@ -122,37 +62,39 @@ describe('send requests', () => {
     expect(resolved.mock.calls[0][0]).toEqual([expect.objectContaining({ chatId })])
   })
 
-  it('offers Try again after bounded status outages without publishing a later chat', async () => {
+  it('offers Try again after bounded status outages without publishing a later intent', async () => {
     vi.useFakeTimers()
     const fixture = setup()
     fixture.adapters.now = Date.now
     fixture.statuses.mockRejectedValue(new TypeError('status unavailable'))
     fixture.requests.start(chatId, 'first')
-    fixture.requests.start(resolvedChatId, 'second')
+    fixture.requests.start(chatId, 'second')
     await vi.advanceTimersByTimeAsync(60000)
-    expect(fixture.requests.list()[0].status).toBe('retryable')
+    expect(fixture.requests.list().map((send) => send.status)).toEqual(['retryable', 'sending'])
     expect(fixture.sent.map((send) => send.body)).toEqual(['first'])
   })
 
-  it('holds unknown publication ahead of another chat and retries queued UNKNOWN after reconnect', async () => {
+  it('holds unknown publication ahead of its successor and retries queued UNKNOWN after reconnect', async () => {
     vi.useFakeTimers()
     const fixture = setup()
     fixture.adapters.now = Date.now
     fixture.requests.start(chatId, 'first')
-    fixture.requests.start(resolvedChatId, 'second')
+    fixture.requests.start(chatId, 'second')
     fixture.requests.unknown(id(1))
     await vi.advanceTimersByTimeAsync(10000)
     expect(fixture.sent.map((send) => send.body)).toEqual(['first', 'first'])
     fixture.requests.queued(id(1))
     fixture.requests.disconnected()
     await fixture.requests.reconcile(true)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(fixture.sent.map((send) => send.body)).toEqual(['first', 'first', 'first'])
     expect(fixture.sent.at(-1)?.requestId).toBe(id(1))
     fixture.requests.saved(id(1), chatId, messageId)
     await vi.advanceTimersByTimeAsync(75)
     expect(fixture.sent.at(-1)?.body).toBe('second')
   })
 
-  it('unblocks other chats when an active send is forgotten', async () => {
+  it('keeps other chats moving when an active send is forgotten', async () => {
     vi.useFakeTimers()
     const fixture = setup()
     fixture.adapters.now = Date.now
@@ -417,11 +359,12 @@ describe('send requests', () => {
     )
     const inFlight = fixture.requests.reconcile()
     expect(await fixture.requests.reconcile(true)).toEqual([])
+    expect(fixture.sent).toEqual([])
     resolveStatus([{ requestId: id(1), result: { status: 'UNKNOWN' } }])
     await inFlight
-    expect(fixture.sent).toEqual([])
-    await fixture.requests.reconcile()
+    await Promise.resolve()
     expect(fixture.sent).toEqual([expect.objectContaining({ requestId: id(1) })])
+    expect(fixture.statuses).toHaveBeenCalledTimes(2)
   })
 
   it('keeps reconnect retry intent through status backoff', async () => {

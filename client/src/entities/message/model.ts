@@ -16,6 +16,7 @@ export type SendState = 'sending' | 'retryable' | 'queued' | 'saved' | 'rejected
 export interface PendingSend {
   chatId: string
   recipientId?: string
+  lane?: string
   replyToMessageId?: string
   forwardFromChatId?: string
   forwardFromMessageId?: string

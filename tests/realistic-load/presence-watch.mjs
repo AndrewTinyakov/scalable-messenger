@@ -38,6 +38,8 @@ export class PresenceWatch {
         this.finish(now);
         this.sampled = false;
       }
+      const sample = this.sampled ? [] : [...add].filter(id => !this.watchedUsers.has(id)).slice(0, SNAPSHOT_SAMPLE);
+      if (frame.reset && add.size && !sample.length) this.metrics.count('presence.snapshotUnverifiable');
       for (const id of frame.reset ? this.targets.keys() : frame.remove ?? []) {
         if (add.has(id)) continue;
         this.targets.delete(id);
@@ -47,9 +49,9 @@ export class PresenceWatch {
         this.watchedUsers.add(id);
         if (frame.reset || !this.targets.has(id)) this.targets.set(id, undefined);
       }
-      if (!this.sampled && add.size) {
+      if (sample.length) {
         this.sampled = true;
-        this.snapshot = { pending: new Set([...add].slice(0, SNAPSHOT_SAMPLE)), remaining: SNAPSHOT_TIMEOUT_MS, deadline: Infinity };
+        this.snapshot = { pending: new Set(sample), remaining: SNAPSHOT_TIMEOUT_MS, deadline: Infinity };
         this.metrics.count('presence.snapshotChecks');
         if (this.visible) this.schedule(now);
       }

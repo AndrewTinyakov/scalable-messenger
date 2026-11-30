@@ -94,3 +94,18 @@ test('browser-retryable watch errors resync both current watches after backoff a
   assert.equal(wire.length, 4);
   assert.equal(device.presenceRetry, null);
 });
+
+test('a same-target reset cannot verify that a status belongs to the new watch', () => {
+  const { metrics, watch } = fixture();
+  watch.sent({ type: 'watch_presence', reset: true, add: [a] }, 0);
+  watch.sent({ type: 'watch_presence', reset: true, add: [a] }, 1);
+  assert.equal(watch.receive(status([online(a)]), 2), null);
+  assert.equal(metrics.counts['presence.snapshotUnverifiable'], 1);
+  assert.equal(metrics.counts['presence.snapshotInterrupted'], 1);
+  assert.equal(metrics.counts['presence.snapshotPassed'], undefined);
+  watch.sent({ type: 'watch_presence', reset: true, add: [a, b] }, 3);
+  assert.equal(watch.receive(status([online(a)]), 4), null);
+  assert.equal(metrics.counts['presence.snapshotPassed'], undefined);
+  assert.equal(watch.receive(status([online(b)]), 5), null);
+  assert.equal(metrics.counts['presence.snapshotPassed'], 1);
+});

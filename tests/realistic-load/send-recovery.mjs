@@ -11,7 +11,9 @@ export const retryableSendErrors = new Set([
   'RATE_LIMITED', 'ROOM_LIMIT', 'DEPENDENCY_UNAVAILABLE', 'PUBLISH_FAILED', 'PUBLISH_UNKNOWN',
 ]);
 
-async function sendAttempt(socket, record, frame, signal, metrics, retry) {
+async function sendAttempt(socket, record, frame, signal, metrics, attempt) {
+  record.attempt = attempt;
+  const retry = attempt > 1;
   const wake = new AbortController();
   record.wake = wake;
   try {
@@ -63,7 +65,7 @@ export async function deliverSend(state, device, due, chatId, payload, expected)
   device.pendingSends.add(record);
   const pending = () => !record.saved && !record.rejected && !signal.aborted;
   for (let attempt = 1; pending() && attempt <= MAX_ATTEMPTS; attempt++) {
-    await sendAttempt(socket, record, frame, signal, state.metrics, attempt > 1);
+    await sendAttempt(socket, record, frame, signal, state.metrics, attempt);
     if (!pending()) break;
     const result = await device.reconcile(record);
     if (!pending() || result !== 'UNKNOWN' || attempt === MAX_ATTEMPTS) break;

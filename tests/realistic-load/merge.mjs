@@ -4,6 +4,10 @@ import { check, Measurements } from './transport.mjs';
 export function mergeReports(parts) {
   check(parts.length > 0 && parts.every(part => part.format === 'messenger-realistic-load-report-v2' && part.rawMetrics && part.verificationRawMetrics), 'shardReports');
   const [first] = parts;
+  const revision = part => Object.hasOwn(part, 'driverRevision') ? part.driverRevision : 1;
+  const driverRevision = revision(first);
+  check(Number.isSafeInteger(driverRevision) && driverRevision >= 1 &&
+    parts.every(part => revision(part) === driverRevision), 'driverRevisionMismatch');
   const sidebarRepair = first.sidebarRepair ?? 'historical';
   check(['batched', 'historical'].includes(sidebarRepair) &&
     parts.every(part => (part.sidebarRepair ?? 'historical') === sidebarRepair), 'sidebarRepairMismatch');
@@ -14,7 +18,7 @@ export function mergeReports(parts) {
   const sum = key => Object.fromEntries(Object.keys(first[key]).map(field =>
     [field, typeof first[key][field] === 'number' ? parts.reduce((total, part) => total + (part[key][field] ?? 0), 0) : first[key][field]]));
   return {
-    ...first, sidebarRepair, shard: { index: null, count: parts.length },
+    ...first, driverRevision, sidebarRepair, shard: { index: null, count: parts.length },
     plannedActions: parts.reduce((total, part) => total + part.plannedActions, 0),
     schedule: { ...sum('schedule'), peak: Math.max(...parts.map(part => part.schedule.peak)), lagLimitMs: first.schedule.lagLimitMs },
     correctness: sum('correctness'),

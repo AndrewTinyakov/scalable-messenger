@@ -946,19 +946,23 @@ export class Device {
   }
 
   async reconcile(target) {
+    while (target?.statusCheck) {
+      const { work, attempt } = target.statusCheck;
+      const result = (await work).get(target.requestId);
+      if (result !== 'UNKNOWN' || attempt === target.attempt) return result;
+    }
     const incomplete = [...this.pendingSends].filter(record => !record.saved && !record.rejected);
     if (!incomplete.length || target && !incomplete.includes(target)) return;
-    if (target?.statusCheck) return (await target.statusCheck).get(target.requestId);
     const batch = [target, ...incomplete.filter(record => record !== target)]
       .filter(record => record && !record.statusCheck).slice(0, 100);
     if (batch.length) {
       const work = this.sendStatuses(batch).finally(() => {
         for (const record of batch) record.statusCheck = null;
       });
-      for (const record of batch) record.statusCheck = work;
+      for (const record of batch) record.statusCheck = { work, attempt: record.attempt };
     }
-    if (target) return (await target.statusCheck).get(target.requestId);
-    await join([...new Set(incomplete.map(record => record.statusCheck).filter(Boolean))]);
+    if (target) return (await target.statusCheck.work).get(target.requestId);
+    await join([...new Set(incomplete.map(record => record.statusCheck?.work).filter(Boolean))]);
   }
 
   async sendStatuses(batch) {

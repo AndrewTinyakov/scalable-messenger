@@ -197,3 +197,96 @@ test('raw gateway failures survive recovery, retries are bounded, and incomplete
     await device.close();
   }
 });
+
+test('a planned read keeps its original navigation and connection through the history wait', async () => {
+  for (const interruption of ['navigate', 'disconnect']) {
+    const { state, device, ids, page, attach } = forwardFixture();
+    const ready = deferred();
+    device.view(ids[0]).ready = ready.promise;
+    device.get = async path => page(path.split('/')[2]);
+    const posted = [];
+    device.change = async (path, method, body) => { posted.push(path); return body; };
+    const read = state.perform(action('read', 0), performance.now());
+    if (interruption === 'navigate') {
+      await state.perform(action('chatOpen', 1), performance.now());
+      await state.perform(action('chatOpen', 0), performance.now());
+    } else {
+      await device.disconnect();
+      attach();
+    }
+    ready.resolve();
+    await read;
+    assert.deepEqual(posted, [], interruption);
+    await device.close();
+  }
+});
+
+test('a direct save leaves a newer selection alone and cannot reopen a closed app', async () => {
+  for (const interruption of ['navigate', 'close']) {
+    const { state, device, ids, rows, page } = forwardFixture();
+    const peer = { username: 'other', userId: ulid() };
+    state.manifest.devices.push([peer]);
+    state.devices.push([]);
+    device.get = async path => path === '/users' ? [{ id: peer.userId, username: peer.username }] : page(path.split('/')[2]);
+    const saved = { chatId: ids[1], id: ulid() };
+    const send = deferred();
+    const refresh = deferred();
+    const sending = deferred();
+    const refreshing = deferred();
+    state.send = async () => { sending.resolve(); return send.promise; };
+    device.refreshDirectory = async () => { refreshing.resolve(); await refresh.promise; };
+    const direct = state.perform(action('direct', null, { peer: 1, bytes: 32, textSeed: 1 }), performance.now());
+    await sending.promise;
+    if (interruption === 'navigate') {
+      await state.perform(action('chatOpen', 2), performance.now());
+      refresh.resolve();
+      send.resolve(saved);
+    } else {
+      send.resolve(saved);
+      await refreshing.promise;
+      await device.close();
+      refresh.resolve();
+    }
+    assert.equal(await direct, saved);
+    assert.equal(device.selected, interruption === 'navigate' ? rows[2] : null);
+    await device.close();
+  }
+});
+
+test('an UNKNOWN status started before the retry cannot settle the later attempt', { timeout: 2000 }, async () => {
+  const firstStarted = deferred();
+  const original = deferred();
+  const stale = deferred();
+  const retried = deferred();
+  const messageId = ulid();
+  let requests = 0;
+  const { state, device, ids } = fixture(async (_, path, method, body) => {
+    assert.equal(path, '/sends/status');
+    const [requestId] = body.requestIds;
+    if (++requests === 1) {
+      firstStarted.resolve();
+      await original.promise;
+    } else if (requests === 2) await stale.promise;
+    else return { results: [{ requestId, result: { status: 'SAVED', messageId, chatId: ids[0], sequence: '1' } }] };
+    return { results: [{ requestId, result: { status: 'UNKNOWN' } }] };
+  });
+  let attempts = 0;
+  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send(frame) {
+    if (++attempts === 2) retried.resolve();
+    device.onFrame({ type: 'error', requestId: frame.requestId, code: 'DEPENDENCY_UNAVAILABLE' });
+  } };
+  const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'fixture' }, []);
+  await firstStarted.promise;
+  const originalStatus = device.reconcile();
+  original.resolve();
+  await originalStatus;
+  const staleStatus = device.reconcile();
+  assert.equal(requests, 2);
+  await retried.promise;
+  stale.resolve();
+  await staleStatus;
+  assert.equal((await sending).id, messageId);
+  assert.equal(requests, 3);
+  assert.equal(attempts, 2);
+  await device.close();
+});

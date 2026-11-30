@@ -290,3 +290,39 @@ test('an UNKNOWN status started before the retry cannot settle the later attempt
   assert.equal(attempts, 2);
   await device.close();
 });
+
+test('a socket closed by the peer invalidates a read still waiting for history', { timeout: 3000 }, async t => {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  const signal = AbortSignal.timeout(2500);
+  await once(server, 'listening', { signal });
+  const posted = [];
+  const { state, device, ids, metrics } = fixture(async (_, path, method, body) => {
+    if (path === '/auth/ws-ticket') return { token: 'fixture' };
+    posted.push({ path, method });
+    return body;
+  });
+  Object.assign(state.http.options, { ws: 'ws://127.0.0.1:' + server.address().port, origin: 'http://localhost' });
+  t.after(async () => {
+    state.http.controller.abort();
+    await device.close();
+    for (const peer of server.clients) peer.terminate();
+    await new Promise(resolve => server.close(resolve));
+  });
+  const incoming = once(server, 'connection', { signal });
+  await device.connect();
+  const [peer] = await incoming;
+  const ready = deferred();
+  const view = device.view(ids[0]);
+  view.ready = ready.promise;
+  view.messages = [{ senderId: ulid(), sequence: '1' }];
+  const read = state.perform(action('read', 0), performance.now());
+  const connection = device.connection;
+  const closed = once(device.socket.ws, 'close', { signal });
+  peer.close(1011);
+  await closed;
+  assert.equal(device.connection, connection);
+  ready.resolve();
+  await read;
+  assert.deepEqual(posted, []);
+  assert.equal(metrics.failures['socket.close/unexpectedClose'], 1);
+});

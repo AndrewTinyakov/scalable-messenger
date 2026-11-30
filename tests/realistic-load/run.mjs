@@ -164,16 +164,16 @@ export class Run {
     return result;
   }
 
-  read(device, id, { navigation, connection } = device) {
+  read(device, id, ownership = { navigation: device.navigation, connection: device.connection, socketSignal: device.socket?.signal }) {
     const key = device.actor + '/' + id;
-    const next = (this.readWork.get(key) ?? Promise.resolve()).catch(() => {}).then(() => this.readAccount(device, id, navigation, connection));
+    const next = (this.readWork.get(key) ?? Promise.resolve()).catch(() => {}).then(() => this.readAccount(device, id, ownership));
     this.readWork.set(key, next);
     return next.finally(() => { if (this.readWork.get(key) === next) this.readWork.delete(key); });
   }
 
-  async readAccount(device, id, navigation, connection) {
+  async readAccount(device, id, { navigation, connection, socketSignal }) {
     const current = () => device.foreground && device.plannedChat?.id === id &&
-      device.navigation === navigation && device.connection === connection;
+      device.navigation === navigation && device.connection === connection && !socketSignal?.aborted;
     if (!current()) return;
     const view = device.view(id);
     await view.ready;
@@ -308,6 +308,7 @@ export class Run {
     const { type } = action;
     const plannedChat = device.plannedChat;
     const { navigation, connection } = device;
+    const socketSignal = device.socket?.signal;
     const lifetime = device.sendLifetime.signal;
     if (id && !['chatOpen', 'disconnect', 'reconnect', 'background', 'foreground'].includes(type)) {
       check(plannedChat?.id === id, 'plannedChatUnavailable');
@@ -371,7 +372,7 @@ export class Run {
           return;
         }
       }
-      case 'read': return this.read(device, id, { navigation, connection });
+      case 'read': return this.read(device, id, { navigation, connection, socketSignal });
       case 'send': {
         const reply = action.reference && await this.reference(action, device, id);
         check(!lifetime.aborted, 'socketClosed');

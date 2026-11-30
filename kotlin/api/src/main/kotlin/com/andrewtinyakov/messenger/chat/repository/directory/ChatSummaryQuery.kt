@@ -27,8 +27,8 @@ internal fun Chat.withSummary(summary: ChatSummary, activityAt: OffsetDateTime?)
 
 internal fun chatSummary(userId: UserId, member: ChatMembers): Field<ChatSummary> {
     val frontier = readThrough(userId).`as`("frontier")
-    val hasRanges = anyHiddenRange(userId).`as`("has_ranges")
-    val viewer = DSL.select(frontier, hasRanges)
+    val hiddenThrough = greatestHiddenThrough(userId).`as`("hidden_through")
+    val viewer = DSL.select(frontier, hiddenThrough)
         .offset(0)
         .asTable("summary_viewer")
 
@@ -38,7 +38,7 @@ internal fun chatSummary(userId: UserId, member: ChatMembers): Field<ChatSummary
         .orderBy(MESSAGES.SEQUENCE.desc())
         .limit(Chat.SUMMARY_WINDOW)
         .asTable("summary_window")
-    val visible = DSL.field(visibleCandidate(window, member, viewer.field(hasRanges)!!, userId)).`as`("visible")
+    val visible = DSL.field(visibleCandidate(window, member, viewer.field(hiddenThrough)!!, userId)).`as`("visible")
     val candidates = DSL.select(
         window.field(MESSAGES.SEQUENCE),
         window.field(MESSAGES.SENDER_ID),
@@ -96,20 +96,20 @@ private fun readThrough(userId: UserId): Field<Long> = DSL.coalesce(
     DSL.inline(0L),
 )
 
-private fun anyHiddenRange(userId: UserId): Field<Boolean> = DSL.field(
-    DSL.exists(
-        DSL.selectOne().from(HIDDEN_MESSAGE_RANGES)
-            .where(HIDDEN_MESSAGE_RANGES.CHAT_ID.eq(CHATS.ID), HIDDEN_MESSAGE_RANGES.USER_ID.eq(userId.value)),
-    ),
+private fun greatestHiddenThrough(userId: UserId): Field<Long> = DSL.coalesce(
+    DSL.select(HIDDEN_MESSAGE_RANGES.THROUGH_SEQUENCE).from(HIDDEN_MESSAGE_RANGES)
+        .where(HIDDEN_MESSAGE_RANGES.CHAT_ID.eq(CHATS.ID), HIDDEN_MESSAGE_RANGES.USER_ID.eq(userId.value))
+        .orderBy(HIDDEN_MESSAGE_RANGES.THROUGH_SEQUENCE.desc()).limit(1).asField<Long>(),
+    DSL.inline(0L),
 )
 
-private fun visibleCandidate(window: Table<*>, member: ChatMembers, hasRanges: Field<Boolean>, userId: UserId): Condition {
+private fun visibleCandidate(window: Table<*>, member: ChatMembers, hiddenThrough: Field<Long>, userId: UserId): Condition {
     val sequence = window.field(MESSAGES.SEQUENCE)!!
     return window.field(MESSAGES.DELETED_AT)!!.isNull
         .and(sequence.gt(DSL.greatest(CHATS.CLEARED_THROUGH_SEQUENCE, member.CLEARED_THROUGH_SEQUENCE)))
         .and(notHidden(member))
         .and(
-            hasRanges.isFalse.or(
+            sequence.gt(hiddenThrough).or(
                 sequence.gt(
                     DSL.coalesce(
                         DSL.select(HIDDEN_MESSAGE_RANGES.THROUGH_SEQUENCE).from(HIDDEN_MESSAGE_RANGES)

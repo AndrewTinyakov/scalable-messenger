@@ -16,8 +16,9 @@ func validateSendFrame(f Frame) error {
 }
 
 const (
-	MaxSendBatchItems = 16
-	MinSendBatchItems = 8
+	MaxSendBatchItems   = 16
+	MinSendBatchItems   = 8
+	SendBatchFrameBytes = 32768
 )
 
 func validateSendBatchFrame(f Frame) error {
@@ -28,22 +29,17 @@ func validateSendBatchFrame(f Frame) error {
 		f.RequestID != "" || f.Body != "" || f.Kind != "" || f.Sequence != "" || f.Epoch != "" || f.StreamID != "" || f.LastAppliedSequence != "" {
 		return errors.New("invalid send batch")
 	}
-	seen := make(map[string]struct{}, len(f.Items))
 	for _, item := range f.Items {
 		if err := validateSendItem(item, f.ChatID != ""); err != nil {
 			return err
 		}
-		if _, repeated := seen[item.RequestID]; repeated {
-			return errors.New("duplicate request in send batch")
-		}
-		seen[item.RequestID] = struct{}{}
 	}
 	return nil
 }
 
 func validateSendItem(item SendItem, existingChat bool) error {
 	forwarded := item.ForwardFromChatID != "" || item.ForwardFromMsgID != ""
-	if !ValidULID(item.RequestID) || strings.TrimSpace(item.Body) == "" || len([]rune(item.Body)) > 4000 {
+	if !ValidULID(item.RequestID) || item.Body == "" || len([]rune(item.Body)) > 4000 {
 		return errors.New("invalid send batch item")
 	}
 	if item.ReplyToMessageID != "" && (!ValidULID(item.ReplyToMessageID) || !existingChat || forwarded) {

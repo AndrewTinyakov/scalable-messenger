@@ -91,3 +91,21 @@ func connectionTestClients(t *testing.T) (*Client, *Client) {
 	t.Cleanup(func() { _ = second.Close() })
 	return first, second
 }
+
+func TestSendLimitChargesEveryItemAndExpiresTheWindow(t *testing.T) {
+	client, _ := connectionTestClients(t)
+	ctx := context.Background()
+	userID := fmt.Sprintf("send-limit-%d", time.Now().UnixNano())
+	for index := range 15 {
+		if allowed, err := client.AllowSend(ctx, userID, 1); err != nil || !allowed {
+			t.Fatalf("single send %d = %v, %v; want allowed", index, allowed, err)
+		}
+	}
+	if allowed, err := client.AllowSend(ctx, userID, 8); err != nil || allowed {
+		t.Fatalf("envelope of 8 after 15 sends = %v, %v; want limited", allowed, err)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if allowed, err := client.AllowSend(ctx, userID, 8); err != nil || !allowed {
+		t.Fatalf("envelope of 8 after the window expired = %v, %v; want allowed", allowed, err)
+	}
+}

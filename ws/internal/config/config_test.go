@@ -238,6 +238,11 @@ func TestLoadKeepsSendBatchesOffUntilEnabledWithinTheEnvelopeBound(t *testing.T)
 	if err != nil || loaded.SendBatchMaxItems != 16 {
 		t.Fatalf("enabled send batch items = %d, %v", loaded.SendBatchMaxItems, err)
 	}
+	t.Setenv("WS_MAX_FRAME_BYTES", "16384")
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted envelopes with a frame limit below the client envelope budget")
+	}
+	t.Setenv("WS_MAX_FRAME_BYTES", "32768")
 	for _, value := range []string{"-1", "1", "7", "17"} {
 		t.Setenv("WS_SEND_BATCH_MAX_ITEMS", value)
 		if _, err := Load(); err == nil {

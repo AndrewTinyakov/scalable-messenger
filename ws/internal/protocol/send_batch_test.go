@@ -77,8 +77,7 @@ func TestSendBatchValidationIsPerItemAndBounded(t *testing.T) {
 		"too many items":          `{"type":"send_batch","version":1,` + target + `,"items":[` + batchItems(MaxSendBatchItems+1) + `]}`,
 		"no target":               `{"type":"send_batch","version":1,"items":[` + batchItem(10) + `]}`,
 		"both targets":            `{"type":"send_batch","version":1,` + target + `,"recipientId":"` + batchPeer + `","items":[` + batchItem(10) + `]}`,
-		"duplicate request":       `{"type":"send_batch","version":1,` + target + `,"items":[` + batchItem(10) + `,` + batchItem(10) + `]}`,
-		"blank body":              `{"type":"send_batch","version":1,` + target + `,"items":[{"requestId":"` + batchFirst + `","body":"  "}]}`,
+		"empty body":              `{"type":"send_batch","version":1,` + target + `,"items":[{"requestId":"` + batchFirst + `","body":""}]}`,
 		"oversized body":          `{"type":"send_batch","version":1,` + target + `,"items":[{"requestId":"` + batchFirst + `","body":"` + strings.Repeat("x", 4001) + `"}]}`,
 		"malformed request":       `{"type":"send_batch","version":1,` + target + `,"items":[{"requestId":"nope","body":"x"}]}`,
 		"reply in a draft":        `{"type":"send_batch","version":1,"recipientId":"` + batchPeer + `","items":[{"requestId":"` + batchFirst + `","body":"x","replyToMessageId":"` + batchChat + `"}]}`,
@@ -102,5 +101,19 @@ func TestSendBatchValidationIsPerItemAndBounded(t *testing.T) {
 	frame, err := DecodeFrame([]byte(full))
 	if err != nil || len(frame.Items) != MaxSendBatchItems {
 		t.Fatalf("full envelope: %v, %d items", err, len(frame.Items))
+	}
+}
+
+func TestWhitespaceOnlyItemsPassStructuralValidationForPerItemRejection(t *testing.T) {
+	frame, err := DecodeFrame([]byte(`{"type":"send_batch","version":1,"chatId":"` + batchChat + `","items":[{"requestId":"` + batchFirst + `","body":"first"},{"requestId":"01ARZ3NDEKTSV4RRFFQ69G5FB2","body":"   "},{"requestId":"01ARZ3NDEKTSV4RRFFQ69G5FB3","body":"third"}]}`))
+	if err != nil || len(frame.Items) != 3 {
+		t.Fatalf("whitespace-only item blocked its neighbours: %v", err)
+	}
+}
+
+func TestRepeatedRequestIDsReachSQLDeduplication(t *testing.T) {
+	frame, err := DecodeFrame([]byte(`{"type":"send_batch","version":1,"chatId":"` + batchChat + `","items":[` + batchItem(10) + `,` + batchItem(10) + `]}`))
+	if err != nil || len(frame.Items) != 2 {
+		t.Fatalf("repeated request ID blocked the envelope: %v", err)
 	}
 }

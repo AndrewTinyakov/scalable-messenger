@@ -6,6 +6,7 @@ import { ulid } from '../support/fixtures.mjs';
 import { connect, sendBatchProtocol } from '../support/socket-client.mjs';
 
 const password = 'long-demo-password';
+const enabled = process.env.MESSENGER_SEND_BATCH === '1';
 
 async function register(prefix) {
   const suffix = randomBytes(5).toString('hex');
@@ -16,7 +17,7 @@ const saved = (socket, requestId) => socket.waitFor((frame) => frame.type === 'm
 const queued = (socket, requestId) => socket.waitFor((frame) => frame.type === 'queued' && frame.requestId === requestId);
 const rejected = (socket, requestId) => socket.waitFor((frame) => frame.type === 'send_rejected' && frame.requestId === requestId);
 
-test('a negotiated socket sends ordered same-chat envelopes with per-item outcomes', { timeout: 120000 }, async (t) => {
+test('a negotiated socket sends ordered same-chat envelopes with per-item outcomes', { timeout: 120000, skip: !enabled }, async (t) => {
   const alice = await register('alice');
   const bob = await register('bob');
   const aliceSocket = await connect(alice.cookie, { sendBatch: true });
@@ -46,19 +47,23 @@ test('a negotiated socket sends ordered same-chat envelopes with per-item outcom
 
   const first = ulid();
   const broken = ulid();
+  const blank = ulid();
   const second = ulid();
   const third = ulid();
+  const missingTarget = ulid();
   aliceSocket.send({
     type: 'send_batch',
     chatId,
     items: [
       { requestId: first, body: 'mixed 1' },
-      { requestId: broken, body: 'reply to nothing', replyToMessageId: ulid() },
+      { requestId: blank, body: '   ' },
+      { requestId: broken, body: 'reply to nothing', replyToMessageId: missingTarget },
       { requestId: second, body: 'mixed 2' },
       { requestId: third, body: 'mixed 3' },
     ],
   });
-  for (const requestId of [first, broken, second, third]) await queued(aliceSocket, requestId);
+  for (const requestId of [first, blank, broken, second, third]) await queued(aliceSocket, requestId);
+  assert.equal(((await rejected(aliceSocket, blank)).event ?? await rejected(aliceSocket, blank)).reason, 'EMPTY_BODY');
   const rejection = await rejected(aliceSocket, broken);
   assert.equal((rejection.event ?? rejection).reason, 'INVALID_REPLY_TARGET');
   const mixed = [];
@@ -69,18 +74,22 @@ test('a negotiated socket sends ordered same-chat envelopes with per-item outcom
   const messagesBefore = (await api(`/chats/${chatId}/messages?afterSeq=0`, { cookie: bob.cookie })).messages;
   assert.deepEqual(messagesBefore.map((message) => message.body), ['draft 1', 'draft 2', 'draft 3', 'mixed 1', 'mixed 2', 'mixed 3']);
   const resentAt = aliceSocket.frames.length;
+  const sentinel = ulid();
   aliceSocket.send({
     type: 'send_batch',
     chatId,
     items: [
       { requestId: first, body: 'mixed 1' },
-      { requestId: broken, body: 'reply to nothing', replyToMessageId: ulid() },
+      { requestId: broken, body: 'reply to nothing', replyToMessageId: missingTarget },
       { requestId: second, body: 'mixed 2' },
+      { requestId: sentinel, body: 'sentinel' },
     ],
   });
-  for (const requestId of [first, broken, second]) await aliceSocket.waitFor((frame) => frame.type === 'queued' && frame.requestId === requestId, 20000, resentAt);
+  for (const requestId of [first, broken, second, sentinel]) await aliceSocket.waitFor((frame) => frame.type === 'queued' && frame.requestId === requestId, 20000, resentAt);
+  assert.equal(((await saved(bobSocket, sentinel)).event ?? await saved(bobSocket, sentinel)).sequence, '7');
   const messagesAfter = (await api(`/chats/${chatId}/messages?afterSeq=0`, { cookie: bob.cookie })).messages;
-  assert.deepEqual(messagesAfter.map((message) => message.id), messagesBefore.map((message) => message.id));
+  assert.deepEqual(messagesAfter.map((message) => message.id), [...messagesBefore.map((message) => message.id), messagesAfter.at(-1).id]);
+  assert.equal(messagesAfter.at(-1).body, 'sentinel');
 
   const conflicting = aliceSocket.frames.length;
   aliceSocket.send({ type: 'send_batch', chatId, items: [{ requestId: first, body: 'different text' }, { requestId: ulid(), body: 'neighbour' }] });
@@ -102,7 +111,7 @@ test('envelopes stay unavailable to sockets that did not select the capability',
   for (const requestId of ids) assert.equal((await api(`/sends/${requestId}`, { cookie: alice.cookie })).status, 'UNKNOWN');
 });
 
-test('an envelope from a removed member is rejected per item without consuming sequences', { timeout: 120000 }, async (t) => {
+test('an envelope from a removed member is rejected per item without consuming sequences', { timeout: 120000, skip: !enabled }, async (t) => {
   const owner = await register('owner');
   const member = await register('member');
   const ownerSocket = await connect(owner.cookie, { sendBatch: true });

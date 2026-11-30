@@ -96,7 +96,7 @@ The gateway publishes send envelopes only when `WS_SEND_BATCH_MAX_ITEMS` is 8 to
 2. Set `WS_SEND_BATCH_MAX_ITEMS=16` on the gateways and restart them. Browsers that offer the capability then use it on their next connection; older browsers keep single frames.
 3. Deploy the client that offers `messenger-send-batch.v1`. It can be deployed before step 2, because it falls back when the gateway does not select the subprotocol.
 
-To roll back, set the flag to 0 and restart the gateways. New connections stop using envelopes at once and queued envelopes still drain. Do not remove envelope support from processors until `messenger_ws_send_batch_items` stops advancing and the send queues are empty, or the older processor dead-letters the remaining envelopes.
+To roll back, set the flag to 0 and restart the gateways. New connections stop using envelopes at once and queued envelopes still drain. Do not roll processors back until `messenger_ws_send_batch_items` stops advancing and every send partition and `messenger.send.dead` is empty, including delayed and unacknowledged deliveries. An older processor cannot decode an envelope, so it can neither process one nor record `PROCESSING_FAILED` for an exhausted one.
 
 ## Credentials and first initialization
 

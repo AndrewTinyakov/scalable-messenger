@@ -148,22 +148,42 @@ test('latest revocation fences pending and running work and prevents an older di
 test('latest revocation checks a selected chat and closes it only when the detail request denies access', async t => {
   for (const authorized of [true, false]) {
     await t.test(authorized ? 'authorized' : 'removed', async t => {
+      const roster = deferred();
       const { device, calls } = fixture(t, path => {
         if (path.startsWith('/chats?')) return { chats: [row(other)] };
         if (!authorized) throw new Fault('http404');
-        return { id, members: [{ id: user }], memberCount: 3 };
+        return roster.promise;
       });
       const chat = device.directory[0];
       device.selected = chat;
       device.subscribedTo = id;
       device.confirmedStreams.add(id);
+      const previousMember = value.items[0].data.senderId;
+      const nextMember = value.items[0].data.messageId;
+      const watches = [];
+      if (authorized) {
+        chat.members = [{ id: previousMember }];
+        Object.defineProperty(device, 'connected', { value: true });
+        device.socket = { presenceTargets: new Map([[previousMember, {}]]), onlineCountChat: id, close: async () => {} };
+        device.sidebar = () => {};
+        device.offerWatch = frame => watches.push(frame);
+      }
       device.onFrame(revoked);
+      if (authorized) {
+        await turn();
+        assert.deepEqual(device.directory.map(row => row.id), [other]);
+        assert.deepEqual(watches, []);
+        roster.resolve({ id, members: [{ id: nextMember }], memberCount: 3 });
+      }
       await drain(device);
       assert.equal(calls.filter(([, path]) => path === '/chats/' + id).length, 1);
       assert.equal(device.selected, authorized ? chat : null);
       assert.equal(device.subscribedTo, authorized ? id : null);
       assert.equal(device.confirmedStreams.has(id), authorized);
       assert.deepEqual(device.directory.map(row => row.id), [other]);
+      if (authorized) {
+        assert.deepEqual(watches, [{ type: 'watch_presence', add: [nextMember], remove: [previousMember] }]);
+      }
     });
   }
 });
@@ -180,6 +200,26 @@ test('a failed directory refresh releases work for a newer invalidation', async 
   await drain(device);
   assert.deepEqual(calls.map(([, path]) => path), ['/chats?limit=100', '/chats?limit=100']);
   assert.deepEqual(device.directory.map(row => [row.id, row.lastSequence]), [[other, '43']]);
+});
+
+test('a still-selected chat rechecks revocation when a membership change supersedes the first attempt', async t => {
+  const first = deferred();
+  let rosterRequests = 0;
+  const { device } = fixture(t, path => {
+    if (path.startsWith('/chats?')) return { chats: [row(other)] };
+    if (++rosterRequests === 1) return first.promise;
+    throw new Fault('http404');
+  });
+  device.selected = device.directory[0];
+  device.subscribedTo = id;
+  device.onFrame(revoked);
+  await turn();
+  device.onFrame({ type: 'membership_changed', chatId: id });
+  first.reject(new Fault('http404'));
+  await drain(device);
+  assert.equal(rosterRequests, 2);
+  assert.equal(device.selected, null);
+  assert.equal(device.subscribedTo, null);
 });
 
 test('an exact estimate repair keeps its quiet delay and detail request', async t => {
@@ -241,6 +281,22 @@ test('overflow falls back to the directory and keeps the next batch within the A
     ['POST', '/chats/summaries', { chatIds: rows.slice(1, 100).map(row => row.id) }],
   ]);
   assert.equal(metrics.counts['sidebar.summaryOverflow'], 1);
+});
+
+test('a superseded batch still reports terminal HTTP failures', async t => {
+  const first = deferred();
+  let attempts = 0;
+  const { device, metrics } = fixture(t, () => ++attempts === 1 ? first.promise : { summaries: [summary(id)] });
+  device.onFrame(stale);
+  t.mock.timers.tick(700);
+  await turn();
+  device.onFrame(stale);
+  first.reject(new Fault('http400'));
+  await drain(device);
+  t.mock.timers.tick(700);
+  await drain(device);
+  assert.equal(device.directory[0].unreadCount, 1);
+  assert.equal(metrics.failures['sidebar.summary/http400'], 1);
 });
 
 test('roster details from an old selection or membership generation cannot install', async t => {

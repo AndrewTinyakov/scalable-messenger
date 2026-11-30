@@ -202,7 +202,7 @@ export class SidebarRepairs {
         }
       } else {
         this.failures = 0;
-        if (fallback || this.inFlight.size) this.metrics.failure('sidebar.summary', error);
+        this.metrics.failure('sidebar.summary', error);
       }
     } finally {
       this.inFlight.clear();

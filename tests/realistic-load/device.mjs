@@ -778,13 +778,14 @@ export class Device {
     const current = () => selected() && (!this.sidebarRepairs || request === this.rosterRevision);
     try {
       const details = await this.get(chatPath(chat.id));
-      if (!current()) return;
+      if (!current()) return 'superseded';
       check(details?.id === chat.id && Array.isArray(details.members), 'invalidChatMembers');
       chat.members = details.members;
       chat.memberCount = details.memberCount;
       this.dirtyRosters.delete(chat);
+      return 'installed';
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return 'superseded';
       if (this.sidebarRepairs && error instanceof Fault && error.code === 'http404') this.revokeSidebarRow(chat.id, true);
       else throw error;
     }
@@ -977,7 +978,14 @@ export class Device {
         if (!this.refreshes.has(key)) {
           this.markRosterDirty(chat);
           const selected = this.selectionOwner(chat);
-          this.backgroundTask(key, () => this.refreshRoster(chat, selected));
+          this.backgroundTask(key, async () => {
+            while (selected()) {
+              const result = await this.refreshRoster(chat, selected);
+              if (result === 'superseded') continue;
+              if (result === 'installed' && selected()) this.refreshPresence();
+              return;
+            }
+          });
         }
       }
     }

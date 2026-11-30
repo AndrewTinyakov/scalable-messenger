@@ -13,7 +13,7 @@ const optionsSpec = {
   remote: { type: 'boolean' },
   ...Object.fromEntries(
   ['profile', 'seed', 'output', 'plan', 'manifest', 'compose-project', 'report', 'api', 'ws', 'origin', 'auth-rate', 'ticket-rate',
-    'workers', 'shard', 'start-at']
+    'workers', 'shard', 'start-at', 'sidebar-repair']
     .map(name => [name, { type: 'string' }])),
 };
 
@@ -54,7 +54,7 @@ async function coordinate(values, workers) {
     check(total >= workers, 'rateBelowWorkers');
     return String(Math.max(1, Math.floor(total / workers) + (index < total % workers ? 1 : 0)));
   };
-  const pass = ['plan', 'manifest', 'api', 'ws', 'origin', 'compose-project'].flatMap(name =>
+  const pass = ['plan', 'manifest', 'api', 'ws', 'origin', 'compose-project', 'sidebar-repair'].flatMap(name =>
     values[name] === undefined ? [] : ['--' + name, values[name]]).concat(values.remote ? ['--remote'] : []);
   const codes = await Promise.all(parts.map((report, index) => new Promise(resolve => {
     const child = spawn(process.execPath, [script, 'run', ...pass, '--report', report, '--shard', `${index}/${workers}`,
@@ -71,6 +71,8 @@ async function coordinate(values, workers) {
 async function main() {
   const { positionals: [command, ...rest], values } = parseArgs({ options: optionsSpec, allowPositionals: true });
   check(['plan', 'setup', 'run', 'merge'].includes(command) && (command === 'merge' || rest.length === 0), 'command');
+  const sidebarRepair = values['sidebar-repair'] ?? 'batched';
+  check(values['sidebar-repair'] === undefined || command === 'run' && ['batched', 'historical'].includes(sidebarRepair), 'sidebarRepair');
   if (command === 'merge') {
     check(values.report && rest.length > 0, 'reportAndShards');
     const report = mergeReports(await Promise.all(rest.map(path => json(path, 512 * 2 ** 20))));
@@ -117,6 +119,7 @@ async function main() {
     authRate: Number(values['auth-rate'] ?? 1),
     ticketRate: Number(values['ticket-rate'] ?? 4),
     capacity: Math.ceil(plan.population.length / shardCount / 1000),
+    sidebarRepair,
   };
   check(options.authRate >= 1 && options.authRate <= 200 && options.ticketRate >= 1 && options.ticketRate <= 500, 'rateBounds');
   const metrics = new Measurements();
@@ -136,7 +139,7 @@ async function main() {
       const { run } = await import('./run.mjs');
       const report = {
         ...await run(plan, manifest, http, metrics, { shard: { index: shardIndex, count: shardCount }, startAt }),
-        fingerprint, startAt: startAt ?? null,
+        fingerprint, startAt: startAt ?? null, sidebarRepair,
         manifestFingerprint,
       };
       await writeFile(values.report, JSON.stringify(report, null, 2) + '\n');

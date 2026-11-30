@@ -12,7 +12,7 @@ const fields = (value, allowed) => value !== null && typeof value === 'object' &
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const isWatched = (id, watched) => isId(id) && watched?.has(id);
 
-function validDateTime(value) {
+export function validDateTime(value) {
   if (typeof value !== 'string') return false;
   const match = dateTime.exec(value);
   return Boolean(match && Number.isFinite(Date.parse(value)) && new Date(match[1]).toISOString().startsWith(match[1]));

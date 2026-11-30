@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { MAX_PRESENCE_TARGETS } from '../features-load/presence.mjs';
+import { MAX_PRESENCE_TARGETS, validDateTime } from '../features-load/presence.mjs';
 import { ulid } from '../support/fixtures.mjs';
+import { SidebarRepairs } from './sidebar-repairs.mjs';
 import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
 
 const LINGER_MS = 120_000;
@@ -14,6 +15,11 @@ const rejections = new Set(['NOT_A_MEMBER', 'CHAT_NOT_FOUND', 'RECIPIENT_NOT_FOU
   'BODY_TOO_LONG', 'REQUEST_ID_CONFLICT', 'PROCESSING_FAILED', 'INVALID_REPLY_TARGET', 'INVALID_FORWARD_SOURCE']);
 export const pageSize = 50;
 export const chatPath = id => '/chats/' + id;
+const latestChatId = channel => /^group:([0-7][0-9A-HJKMNP-TV-Z]{25}):latest$/.exec(channel)?.[1];
+const validLatestData = data => Object.keys(data).length === 2 || Object.keys(data).length === 7 &&
+  isId(data.messageId) && isId(data.senderId) && typeof data.senderUsername === 'string' &&
+  /^[a-z0-9_]{3,40}$/.test(data.senderUsername) && validDateTime(data.createdAt) &&
+  typeof data.preview === 'string' && data.preview.length > 0 && [...data.preview].length <= 160;
 
 export function orderedMessages(page, id, ordered = true) {
   check(Array.isArray(page?.messages) && page.messages.length <= 100);
@@ -77,9 +83,11 @@ export class Device {
   sessionWork = Promise.resolve();
   connectionRevision = 0;
   appRevision = 0;
+  rosterRevision = 0;
 
   constructor(state, credentials, actor, watchPace = { nextAt: 0 }) {
     Object.assign(this, { state, credentials, actor, watchPace });
+    if (state.http?.options?.sidebarRepair !== 'historical') this.sidebarRepairs = new SidebarRepairs(this);
   }
 
   get connected() { return this.socket?.opened && this.socket.ws.readyState === WebSocket.OPEN; }
@@ -139,17 +147,29 @@ export class Device {
   }
 
   async refreshDirectory() {
+    const revision = this.sidebarRepairs?.begin();
     const result = await this.get('/chats', { limit: 100 });
     check(Array.isArray(result?.chats) && result.chats.length <= 100 && result.chats.every(chat => isId(chat.id)));
-    this.directory = result.chats;
+    if (this.sidebarRepairs) {
+      if (!this.sidebarRepairs.installDirectory(result.chats, revision)) return this.directory;
+    } else this.directory = result.chats;
     if (this.phase === 'open') {
       this.refreshPresence();
       this.sidebar();
     }
-    return result.chats;
+    return this.directory;
+  }
+
+  refreshDirectoryLater() {
+    if (this.sidebarRepairs) this.sidebarRepairs.refreshDirectoryLater();
+    else this.backgroundTask('sidebar.directory', () => this.refreshDirectory());
   }
 
   summaryLater(id, jitter, sequence = null) {
+    if (this.sidebarRepairs) {
+      this.sidebarRepairs.queue(id, jitter, sequence);
+      return;
+    }
     const queued = this.summaries.get(id);
     if (queued === undefined && this.summaries.size >= 100) return;
     if (queued === undefined) this.summaries.set(id, sequence);
@@ -175,16 +195,44 @@ export class Device {
   }
 
   estimateLater(id) {
-    clearTimeout(this.estimates.get(id));
+    this.cancelEstimate(id);
     this.estimates.set(id, setTimeout(() => {
       this.estimates.delete(id);
-      if (this.phase !== 'closed') this.summaryLater(id, false);
+      if (this.phase === 'closed') return;
+      if (this.sidebarRepairs) this.refreshEstimate(id);
+      else this.summaryLater(id, false);
     }, 5000));
   }
 
-  replaceRow(chat) {
+  cancelEstimate(id) {
+    clearTimeout(this.estimates.get(id));
+    this.estimates.delete(id);
+  }
+
+  refreshEstimate(id) {
+    const repairs = this.sidebarRepairs;
+    const revision = repairs.begin();
+    const connection = this.connectionRevision;
+    this.backgroundTask('sidebar.estimate/' + id + '/' + revision, async () => {
+      if (repairs.closed || !repairs.row(id)?.unreadEstimated) return;
+      this.state.metrics.count('sidebar.estimateFetched');
+      try {
+        const result = await this.get(chatPath(id));
+        check(result?.id === id && isSeq(result.lastSequence), 'invalidChat');
+        if (connection === this.connectionRevision) repairs.installSummary(result, revision);
+      } catch (error) {
+        if (connection === this.connectionRevision && repairs.canInstall(repairs.row(id), revision)) throw error;
+      }
+    });
+  }
+
+  replaceRow(chat, revision) {
     check(isId(chat?.id) && isSeq(chat.lastSequence), 'invalidChat');
-    this.directory = this.directory.map(row => row.id === chat.id ? { ...row, ...chat } : row);
+    this.directory = this.directory.map(row => {
+      if (row.id !== chat.id) return row;
+      const updated = { ...row, ...chat };
+      return this.sidebarRepairs?.mark(updated, revision) ?? updated;
+    });
   }
 
   applyActivity(id, sequence, message, skipped) {
@@ -213,7 +261,10 @@ export class Device {
   }
 
   activityMessage(frame) {
-    const sender = this.directory.find(row => row.id === frame.chatId)?.members?.find(member => member.id === frame.senderId);
+    const row = this.directory.find(row => row.id === frame.chatId);
+    const members = this.sidebarRepairs && this.selected?.id === frame.chatId && this.selected.members?.length
+      ? this.selected.members : row?.members;
+    const sender = members?.find(member => member.id === frame.senderId);
     return sender ? { ...frame, senderUsername: sender.username, preview: [...frame.body].slice(0, 160).join('') } : null;
   }
 
@@ -325,7 +376,10 @@ export class Device {
 
   fencePreviews(id, through) {
     const current = this.fences.get(id);
-    if (current === undefined || greater(through, current)) this.fences.set(id, through);
+    if (current !== undefined && !greater(through, current)) return;
+    this.fences.set(id, through);
+    const row = this.sidebarRepairs?.row(id);
+    if (row?.lastMessage && !greater(row.lastMessage.sequence, through)) this.replaceRow({ ...row, lastMessage: null });
   }
 
   leaveStream(chat) {
@@ -455,6 +509,7 @@ export class Device {
     this.selected = null;
     this.watch.clear();
     this.summaries.clear();
+    this.sidebarRepairs?.reset();
     await this.disconnect();
   }
 
@@ -696,12 +751,21 @@ export class Device {
 
   async refreshFeatures(chat, force = false) {
     if (!chat || !this.connected) return;
+    const selection = this.selection;
     const row = this.directory.find(item => item.id === chat.id);
     if (chat.members.length === 0 || (row && row.memberCount !== chat.memberCount)) {
-      const details = await this.get(chatPath(chat.id));
-      check(details?.id === chat.id && Array.isArray(details.members), 'invalidChatMembers');
-      chat.members = details.members;
-      chat.memberCount = details.memberCount;
+      const request = ++this.rosterRevision;
+      const current = () => !this.sidebarRepairs || this.selected === chat && selection === this.selection && request === this.rosterRevision;
+      try {
+        const details = await this.get(chatPath(chat.id));
+        if (!current()) return;
+        check(details?.id === chat.id && Array.isArray(details.members), 'invalidChatMembers');
+        chat.members = details.members;
+        chat.memberCount = details.memberCount;
+      } catch (error) {
+        if (current()) throw error;
+        return;
+      }
     }
     if (this.selected === chat) this.refreshPresence();
     if (force || this.view(chat.id).stateAt === null || performance.now() - this.view(chat.id).stateAt >= STATE_CHECK_MS) await this.sync(chat.id);
@@ -781,15 +845,24 @@ export class Device {
     metrics.count('frame.' + type);
     if (type === 'latest') {
       for (const item of frame.items) {
-        const latestChat = /^group:([0-7][0-9A-HJKMNP-TV-Z]{25}):latest$/.exec(item.channel)?.[1];
+        const latestChat = latestChatId(item.channel);
+        if (latestChat && item.stale === true && this.sidebarRepairs) {
+          metrics.count('sidebar.stale');
+          this.sidebarRepairs.invalidate(latestChat);
+          this.summaryLater(latestChat, true);
+          continue;
+        }
         const data = item.data;
         if (!latestChat || data?.chatId !== latestChat || !isSeq(data.sequence)) continue;
+        if (this.sidebarRepairs && (data.sequence === '0' || !validLatestData(data))) continue;
         if (!data.messageId || !this.applyActivity(latestChat, data.sequence, data, item.skipped)) this.summaryLater(latestChat, true, data.sequence);
       }
       return;
     }
     if (type === 'unsubscribed') {
-      this.backgroundTask('sidebar.directory', () => this.refreshDirectory());
+      const id = latestChatId(frame.channel);
+      if (id && this.sidebarRepairs) this.revokeSidebarRow(id, frame.reason === 'closed');
+      else this.refreshDirectoryLater();
       return;
     }
     if (type === 'subscribed') this.confirmedStreams.add(chatId);
@@ -801,20 +874,30 @@ export class Device {
       this.watchRejected(frame.code);
       return;
     }
+    if (this.sidebarRepairs && (type === 'chat_deleted' || type === 'member_removed' && frame.memberId === this.credentials.userId)) {
+      this.revokeSidebarRow(chatId, true);
+      return;
+    }
+    if (this.sidebarRepairs && ['membership_changed', 'member_removed'].includes(type) && this.selected?.id === chatId) {
+      this.rosterRevision++;
+    }
     if (type === 'history_changed' && frame.memberSeq !== undefined) this.fencePreviews(chatId, frame.sequence);
     if (type === 'message_saved') {
       this.observeLingering(chatId);
       const message = this.activityMessage(frame);
-      if (!message || !this.applyActivity(chatId, frame.sequence, message)) this.summaryLater(chatId, false, frame.sequence);
+      if (this.sidebarRepairs && !this.sidebarRepairs.row(chatId)) this.refreshDirectoryLater();
+      else if (!message || !this.applyActivity(chatId, frame.sequence, message)) this.summaryLater(chatId, false, frame.sequence);
     } else if (type === 'message_changed' || type === 'history_changed' ||
         (type === 'reads_changed' && frame.memberSeq !== undefined)) {
+      this.sidebarRepairs?.invalidate(chatId);
       this.summaryLater(chatId, false);
     } else if (type === 'chat_preferences_changed') {
+      this.sidebarRepairs?.invalidate(chatId);
       if (this.directory.some(row => row.id === chatId)) this.summaryLater(chatId, false);
-      else this.backgroundTask('sidebar.directory', () => this.refreshDirectory());
+      else this.refreshDirectoryLater();
     }
     if (['history_changed', 'chat_created', 'membership_changed', 'member_removed'].includes(type)) {
-      this.backgroundTask('sidebar.directory', () => this.refreshDirectory());
+      this.refreshDirectoryLater();
     }
     if (type === 'message_saved') {
       this.state.notification(this, frame);
@@ -860,5 +943,23 @@ export class Device {
     } else if (type === 'error') {
       metrics.failure('socket.server', new Fault(statusCodes.has(frame.code) ? frame.code : 'socketError'));
     }
+  }
+
+  revokeSidebarRow(id, closeSelection) {
+    if (this.selected?.id === id) {
+      this.rosterRevision++;
+      if (closeSelection) {
+        this.endSelection();
+        this.selected = null;
+        this.subscribedTo = null;
+        this.refreshPresence();
+      }
+    }
+    if (closeSelection) {
+      this.resumeStream(id);
+      this.confirmedStreams.delete(id);
+    }
+    this.sidebarRepairs.revoke(id);
+    if (this.phase === 'open') this.sidebar();
   }
 }

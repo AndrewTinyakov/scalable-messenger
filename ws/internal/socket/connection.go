@@ -217,7 +217,7 @@ func (c *Connection) readLoop() {
 			err = c.enqueueCommand(frame, len(data))
 		}
 		if err != nil {
-			c.handleError(err, frame.RequestIDs()...)
+			c.handleError(err, frame)
 		}
 	}
 }
@@ -238,7 +238,7 @@ func (c *Connection) paceInbound(size int) bool {
 	}
 }
 
-func (c *Connection) handleError(err error, requestIDs ...string) {
+func (c *Connection) handleError(err error, frame protocol.Frame) {
 	code := protocol.ErrorDependencyUnavailable
 	if errors.Is(err, errPublishCommand) {
 		code = protocol.ErrorPublishFailed
@@ -258,7 +258,10 @@ func (c *Connection) handleError(err error, requestIDs ...string) {
 	if errors.Is(err, errInvalidACK) || errors.Is(err, errInvalidWatch) {
 		code = protocol.ErrorInvalidFrame
 	}
-	c.errorEach(code, requestIDs)
+	if code == protocol.ErrorDependencyUnavailable {
+		c.server.metrics.RecordDependencyFailure(frame.Type, err)
+	}
+	c.errorEach(code, frame.RequestIDs())
 }
 
 func (c *Connection) errorEach(code protocol.ErrorCode, requestIDs []string) {

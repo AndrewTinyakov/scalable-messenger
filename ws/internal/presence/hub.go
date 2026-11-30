@@ -126,12 +126,12 @@ func (h *Hub) Watch(ctx context.Context, w Watcher, add, remove []string, reset 
 	}
 	if err := h.awaitBucketSubscriptions(ctx, requested); err != nil {
 		h.abandonAdds(wt, requested)
-		return err
+		return monitoring.AtCommandStage(monitoring.PresenceFeed, err)
 	}
 	visibility, err := h.auth.PresenceVisibility(ctx, w.PresenceSession(), requested)
 	if err != nil {
 		h.abandonAdds(wt, requested)
-		return err
+		return monitoring.AtCommandStage(monitoring.PresenceAuthorization, err)
 	}
 	h.mu.Lock()
 	h.finishAddsLocked(wt, requested)

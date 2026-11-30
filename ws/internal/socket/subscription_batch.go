@@ -3,7 +3,6 @@ package socket
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	roomregistry "messenger/ws/internal/room"
@@ -76,7 +75,7 @@ func (subscriptions *chatSubscriptions) subscribeContext(base context.Context, i
 		subscriptions.leave(chatID)
 	}
 	if err != nil {
-		return err
+		return monitoring.AtCommandStage(monitoring.GroupAuthorization, err)
 	}
 	if len(authorization.denied) > 0 {
 		return grpcauth.ErrUnauthorized
@@ -105,7 +104,7 @@ func (subscriptions *chatSubscriptions) chargeSubscriptionAttempts(base context.
 		allowed, err = subscriptions.subscribeLimiter.AllowSubscribe(ctx, subscriptions.connection.session.UserID, subscriptions.config.SubscribeRate, subscriptions.config.SubscribeWindow)
 	}
 	if err != nil {
-		return fmt.Errorf("limit subscriptions: %w", err)
+		return monitoring.AtCommandStage(monitoring.SubscriptionAdmission, err)
 	}
 	if !allowed {
 		subscriptions.metrics.RecordSubscriptionRefusal(monitoring.SubscriptionRefusedUserLimit)
@@ -261,7 +260,7 @@ func (subscriptions *chatSubscriptions) joinAuthorized(ctx context.Context, chat
 	}
 	recipient := subscriptions.recipient(grant)
 	if err := subscriptions.roomCoordinator.Join(ctx, recipient, room, chatID, epoch, streamID); err != nil {
-		return err
+		return monitoring.AtCommandStage(monitoring.RoomJoin, err)
 	}
 	if kind == protocol.ChatGroup {
 		if !subscriptions.allowGroupJoin(chatID, grant) {
@@ -271,7 +270,7 @@ func (subscriptions *chatSubscriptions) joinAuthorized(ctx context.Context, chat
 		validateCtx, cancel, err := subscriptions.groupAuthorizationContext(ctx)
 		if err != nil {
 			subscriptions.roomCoordinator.LeaveChat(recipient, room, chatID)
-			return err
+			return monitoring.AtCommandStage(monitoring.GroupReauthorization, err)
 		}
 		validatedRoom, err := subscriptions.groupAuth.AuthorizeGroup(validateCtx, subscriptions.connection.session.SessionID, chatID)
 		if err == nil {
@@ -283,7 +282,7 @@ func (subscriptions *chatSubscriptions) joinAuthorized(ctx context.Context, chat
 			if err == nil {
 				return grpcauth.ErrUnauthorized
 			}
-			return err
+			return monitoring.AtCommandStage(monitoring.GroupReauthorization, err)
 		}
 		if !subscriptions.commitGroupJoin(chatID, room, grant) {
 			subscriptions.roomCoordinator.LeaveChat(recipient, room, chatID)

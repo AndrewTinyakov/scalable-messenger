@@ -3,6 +3,7 @@ package socket
 import (
 	"context"
 
+	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/protocol"
 )
 
@@ -82,7 +83,7 @@ func (c *Connection) applyActivity() {
 func (c *Connection) allowWatch(ctx context.Context) error {
 	allowed, err := c.server.watchLimiter.AllowPresenceWatch(ctx, c.session.UserID)
 	if err != nil {
-		return err
+		return monitoring.AtCommandStage(monitoring.WatchAdmission, err)
 	}
 	if !allowed {
 		return errRateLimited

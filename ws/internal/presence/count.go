@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"messenger/ws/internal/grpcauth"
+	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/protocol"
 )
 
@@ -88,7 +89,7 @@ func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent c
 	}()
 	total, members, err := h.auth.OnlineCountMembers(ctx, wt.watcher.PresenceSession(), chatID, h.config.MaxCountGroup)
 	if err != nil {
-		return err
+		return monitoring.AtCommandStage(monitoring.PresenceAuthorization, err)
 	}
 	h.mu.Lock()
 	if h.watches[wt.watcher] != wt || wt.countGeneration != generation {

@@ -96,6 +96,8 @@ cAdvisor exports container CPU, memory, network, disk I/O and CPU throttling fro
 
 No user, chat, session, connection or request IDs appear as metric labels.
 
+The gateway counts generic socket dependency errors in `messenger_ws_dependency_failures_total` by command operation, stage and reason. For example, a send can time out before it starts in `command_queue` or during the Redis rate check in `send_admission`. Subscription and presence operations identify the failing admission, authorization, room join, feed or snapshot stage. The existing frame counter still records `DEPENDENCY_UNAVAILABLE`. RabbitMQ publish failures and uncertain confirmations keep their own frame codes. These counts locate the failing call. Use that dependency's metrics to investigate its underlying cause.
+
 ## Redis budgets and recovery
 
 Each Redis node defaults to 128 MiB maxmemory with noeviction and a 256 MiB container limit. Override MESSENGER_REDIS_MAXMEMORY and MESSENGER_REDIS_CONTAINER_MEMORY together for the intended dataset. Redis also stores security/admission leases, so arbitrary key eviction is unsuitable. Exhaustion can stop writes and increase SQL outbox backlog; memory and publication alerts must remain enabled.

@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { collectStageMetrics } from './stage-metrics.mjs';
+
+test('server metrics use the common traffic windows and distinguish idle, absent and failed measurements', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const { searchParams } = new URL(url);
+    const query = searchParams.get('query');
+    calls.push([Number(searchParams.get('time')), query]);
+    if (query.includes('rabbitmq_detailed_queue_messages_unacked')) return new Response(null, { status: 503 });
+    const result = query.includes('messenger_send_batch_transaction_seconds_bucket')
+      ? [{ metric: { outcome: 'committed' }, value: [0, 'NaN'] }]
+      : query.includes('messenger_ws_command_items') ? [{ metric: {}, value: [0, '0'] }] : [];
+    return Response.json({ status: 'success', data: { result } });
+  });
+
+  const report = { trafficStartedAt: 100_000, durationMs: 30_000, metrics: {
+    stages: [{ atMs: 0, users: 20 }, { atMs: 10_000, users: 40 }],
+  } };
+  const { stages } = await collectStageMetrics('http://localhost:9090', report);
+  assert.deepEqual(stages.map(({ startMs, endMs }) => [startMs, endMs]), [[100_000, 110_000], [110_000, 130_000]]);
+  assert.ok(calls.every(([time, query]) => time === 109.999 && query.includes('[10000ms') ||
+    time === 129.999 && query.includes('[20000ms')));
+  assert.ok(calls.some(([, query]) => query.includes('messenger_database_query_seconds_bucket{job="api"}')));
+  assert.ok(calls.some(([, query]) => query.includes('messenger_outbox_publication_age_seconds_bucket')));
+  const metrics = stages[0].metrics;
+  assert.deepEqual(metrics['messenger_ws_command_items.peak'].series, [{ labels: {}, value: 0 }]);
+  assert.deepEqual(metrics['messenger_ws_dependency_failures_total.increase'].series, []);
+  assert.deepEqual(metrics['rabbitmq_detailed_queue_messages_unacked.peak'], { error: 'http503' });
+  assert.equal(metrics['messenger_send_batch_transaction_seconds.p99'].series[0].value, null);
+});

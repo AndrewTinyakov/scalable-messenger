@@ -23,6 +23,7 @@ class JooqMessageVisibilityRepository(
         db.select(
             CHATS.NEXT_SEQUENCE,
             mutationSeq(chatId),
+            CHATS.MUTATION_FLOOR,
             CHAT_MEMBERS.VISIBILITY_SEQ,
             CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE,
             CHATS.CLEARED_THROUGH_SEQUENCE,
@@ -33,10 +34,11 @@ class JooqMessageVisibilityRepository(
                 VisibilitySnapshot(
                     snapshotSequence = it.value1()!! - 1,
                     mutationSeq = it.value2()!!,
-                    visibilitySeq = it.value3()!!,
-                    clearedThroughSequence = it.value4()!!,
-                    globalClearedThroughSequence = it.value5()!!,
-                    hidden = it.value6() == true,
+                    mutationFloor = it.value3()!!,
+                    visibilitySeq = it.value4()!!,
+                    clearedThroughSequence = it.value5()!!,
+                    globalClearedThroughSequence = it.value6()!!,
+                    hidden = it.value7() == true,
                 )
             }
 

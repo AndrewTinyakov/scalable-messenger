@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/redisroom"
 	"messenger/ws/internal/roomname"
 )
@@ -180,13 +181,13 @@ func (h *Hub) loadSnapshotsAfterSubscribe(ctx context.Context, ids []string) err
 		return nil
 	}
 	if err := h.awaitBucketSubscriptions(ctx, ids); err != nil {
-		return err
+		return monitoring.AtCommandStage(monitoring.PresenceFeed, err)
 	}
 	for start := 0; start < len(ids); start += h.config.MaxWatched {
 		chunk := ids[start:min(start+h.config.MaxWatched, len(ids))]
 		states, sequences, err := h.store.PresenceSnapshot(ctx, chunk)
 		if err != nil {
-			return err
+			return monitoring.AtCommandStage(monitoring.PresenceSnapshot, err)
 		}
 		now := time.Now()
 		h.mu.Lock()

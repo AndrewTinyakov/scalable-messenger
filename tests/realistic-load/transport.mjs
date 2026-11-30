@@ -222,6 +222,19 @@ const chatEvents = new Set([
   'member_removed', 'recovery_failed', 'subscription_expired', 'chat_deleted',
 ]);
 const knownEvents = new Set([...chatEvents, 'queued', 'send_rejected', 'error', 'presence', 'online_count', 'presence_config', 'session_revoked', 'latest', 'unsubscribed']);
+const latestChannel = /^[a-z]{1,32}:[0-7][0-9A-HJKMNP-TV-Z]{25}:latest$/;
+
+function validLatest(frame) {
+  if (Object.keys(frame).length !== 3 || !Array.isArray(frame.items) || !frame.items.length || frame.items.length > 100) return false;
+  const channels = new Set();
+  for (const item of frame.items) {
+    if (!item || typeof item.channel !== 'string' || !latestChannel.test(item.channel) ||
+        channels.has(item.channel) || !Number.isSafeInteger(item.skipped) || item.skipped < 0 || Object.keys(item).length !== 3) return false;
+    if (Object.hasOwn(item, 'stale') ? item.stale !== true : !item.data || typeof item.data !== 'object' || Array.isArray(item.data)) return false;
+    channels.add(item.channel);
+  }
+  return true;
+}
 
 export class Socket {
   closed = false;
@@ -254,6 +267,9 @@ export class Socket {
         if (chatEvents.has(frame.type)) check(isId(frame.chatId), 'frameChat');
         if (frame.type === 'online_count') check(validOnlineCount(frame), 'frameOnlineCount');
         if (frame.type === 'presence_config') check(validPresenceConfig(frame), 'framePresenceConfig');
+        if (frame.type === 'latest') check(validLatest(frame), 'frameLatest');
+        if (frame.type === 'unsubscribed') check(Object.keys(frame).length === 4 && typeof frame.channel === 'string' &&
+          latestChannel.test(frame.channel) && ['revoked', 'closed'].includes(frame.reason), 'frameUnsubscribed');
         if (frame.type === 'message_saved' || frame.type === 'message_changed') {
           check(isId(frame.messageId) && isId(frame.senderId) && isSeq(frame.sequence) && isSeq(frame.messageVersion), 'frameMessage');
         }

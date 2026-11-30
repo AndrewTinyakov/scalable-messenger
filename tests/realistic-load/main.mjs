@@ -13,6 +13,7 @@ import { check, Fault, Http, Measurements } from './transport.mjs';
 
 const optionsSpec = {
   remote: { type: 'boolean' },
+  'sidebar-repair': { type: 'string' },
   ...Object.fromEntries(
   ['profile', 'seed', 'output', 'plan', 'manifest', 'compose-project', 'report', 'api', 'ws', 'origin', 'auth-rate', 'ticket-rate',
     'workers', 'shard', 'start-at', 'prometheus', 'sample-every']
@@ -58,6 +59,7 @@ async function coordinate(values, workers) {
   };
   const pass = ['plan', 'manifest', 'api', 'ws', 'origin', 'compose-project', 'sample-every'].flatMap(name =>
     values[name] === undefined ? [] : ['--' + name, values[name]]).concat(values.remote ? ['--remote'] : []);
+  if (values['sidebar-repair'] !== undefined) pass.push('--sidebar-repair', values['sidebar-repair']);
   const codes = await Promise.all(parts.map((report, index) => new Promise(resolve => {
     const child = spawn(process.execPath, [script, 'run', ...pass, '--report', report, '--shard', `${index}/${workers}`,
       '--start-at', String(startAt), '--auth-rate', share(values['auth-rate'], 1, index), '--ticket-rate', share(values['ticket-rate'], 4, index)],
@@ -72,6 +74,8 @@ async function coordinate(values, workers) {
 
 async function main() {
   const { positionals: [command, ...rest], values } = parseArgs({ options: optionsSpec, allowPositionals: true });
+  const sidebarRepair = values['sidebar-repair'] ?? 'batched';
+  check(values['sidebar-repair'] === undefined || command === 'run' && ['batched', 'historical'].includes(sidebarRepair), 'sidebarRepair');
   check(['plan', 'setup', 'run', 'merge'].includes(command) && (command === 'merge' || rest.length === 0), 'command');
   const prometheus = values.prometheus && endpoint(values.prometheus, ['http:', 'https:'], values.remote);
   check(!prometheus || command === 'merge' || command === 'run' && !values.shard, 'prometheusNeedsCoordinator');
@@ -124,6 +128,7 @@ async function main() {
     ticketRate: Number(values['ticket-rate'] ?? 4),
     sampleEvery: Number(values['sample-every'] ?? defaultSampleEvery),
     capacity: Math.ceil(plan.population.length / shardCount / 1000),
+    sidebarRepair,
   };
   check(Number.isInteger(options.sampleEvery) && options.sampleEvery >= 1 && options.sampleEvery <= 65536, 'sampleEvery');
   check(options.authRate >= 1 && options.authRate <= 200 && options.ticketRate >= 1 && options.ticketRate <= 500, 'rateBounds');
@@ -144,7 +149,7 @@ async function main() {
       const { run } = await import('./run.mjs');
       const report = {
         ...await run(plan, manifest, http, metrics, { shard: { index: shardIndex, count: shardCount }, startAt }),
-        fingerprint, startAt: startAt ?? null,
+        fingerprint, startAt: startAt ?? null, sidebarRepair,
         manifestFingerprint,
       };
       report.serverMetrics = await collectStageMetrics(prometheus, report);

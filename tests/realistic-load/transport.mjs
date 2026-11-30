@@ -2,7 +2,8 @@ import WebSocket from 'ws';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TicketAdmission } from '../features-load/tickets.mjs';
 import { Histogram } from '../features-load/metrics.mjs';
-import { isId, PresenceWatch, validOnlineCount, validPresenceConfig } from '../features-load/presence.mjs';
+import { isId, validPresenceConfig } from '../features-load/presence.mjs';
+import { PresenceWatch } from './presence-watch.mjs';
 
 export { isId };
 
@@ -238,17 +239,26 @@ function validLatest(frame) {
 
 export class Socket {
   closed = false;
-  onlineCountChat = null;
+  controller = new AbortController();
+  presenceReset = true;
+  countReset = false;
 
   constructor(http, credentials, receive) {
     Object.assign(this, { http, credentials, receive });
-    this.presence = new PresenceWatch(
-      (name, count) => http.metrics.count(name, count),
-      () => http.metrics.failure('presence.snapshot', new Fault('missing')),
-    );
+    this.presence = new PresenceWatch(http.metrics, () => http.metrics.failure('presence.snapshot', new Fault('missing')));
   }
 
-  get presenceTargets() { return this.presence.initialized ? this.presence.targets : null; }
+  get signal() { return this.controller.signal; }
+  get presenceTargets() { return this.presenceReset ? null : this.presence.targets; }
+  get onlineCountChat() { return this.countReset ? undefined : this.presence.countChat; }
+
+  retire() { this.controller.abort(); }
+
+  resetPresence() {
+    this.presence.finish();
+    this.presenceReset = true;
+    this.countReset = true;
+  }
 
   async open() {
     const ticket = await this.http.request(this.credentials, '/auth/ws-ticket', 'POST');
@@ -265,7 +275,6 @@ export class Socket {
         const frame = JSON.parse(data);
         check(frame.version === 1 && knownEvents.has(frame.type), 'frameType');
         if (chatEvents.has(frame.type)) check(isId(frame.chatId), 'frameChat');
-        if (frame.type === 'online_count') check(validOnlineCount(frame), 'frameOnlineCount');
         if (frame.type === 'presence_config') check(validPresenceConfig(frame), 'framePresenceConfig');
         if (frame.type === 'latest') check(validLatest(frame), 'frameLatest');
         if (frame.type === 'unsubscribed') check(Object.keys(frame).length === 4 && typeof frame.channel === 'string' &&
@@ -274,13 +283,16 @@ export class Socket {
           check(isId(frame.messageId) && isId(frame.senderId) && isSeq(frame.sequence) && isSeq(frame.messageVersion), 'frameMessage');
         }
         if (frame.requestId !== undefined && frame.requestId !== null) check(isId(frame.requestId), 'frameRequest');
-        check(this.presence.receive(frame), 'framePresence');
+        const presenceFault = this.presence.receive(frame);
+        check(!presenceFault, presenceFault);
         this.receive(frame);
       } catch (error) {
         this.http.metrics.failure('socket.decode', error);
       }
     });
     ws.addEventListener('close', () => {
+      this.retire();
+      this.presence.finish();
       if (!this.closed && this.opened) this.http.metrics.failure('socket.close', new Fault('unexpectedClose'));
     });
     await new Promise((resolve, reject) => {
@@ -309,10 +321,12 @@ export class Socket {
     check(this.ws.bufferedAmount + Buffer.byteLength(payload) <= 65536, 'writerCapacity');
     this.ws.send(payload);
     this.presence.sent(frame);
-    if (frame.type === 'watch_online_count') this.onlineCountChat = frame.chatId ?? null;
+    if (frame.type === 'watch_presence') this.presenceReset = false;
+    if (frame.type === 'watch_online_count') this.countReset = false;
   }
 
   async close() {
+    this.retire();
     this.presence.finish();
     this.closed = true;
     const ws = this.ws;

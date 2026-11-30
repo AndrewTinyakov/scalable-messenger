@@ -25,7 +25,7 @@ function validStatus(status, watched) {
   return !Object.hasOwn(status, 'lastSeen') || lastSeenBuckets.has(status.lastSeen);
 }
 
-export function validPresence(frame, watched) {
+export function validPresence(frame, watched = { has: isId }) {
   if (frame?.type !== 'presence' || frame.version !== 1 || !fields(frame, ['type', 'version', 'statuses', 'unavailable']) ||
       !Array.isArray(frame.statuses) || frame.statuses.length > MAX_PRESENCE_TARGETS ||
       !frame.statuses.every(status => validStatus(status, watched))) return false;

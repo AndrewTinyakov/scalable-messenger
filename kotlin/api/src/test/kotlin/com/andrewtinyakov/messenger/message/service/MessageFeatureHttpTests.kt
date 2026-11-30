@@ -5,6 +5,7 @@ import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.auth.service.AuthenticationService
 import com.andrewtinyakov.messenger.chat.service.ChatService
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGES
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGE_CHANGES
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.id.newId
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -22,6 +23,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import java.time.OffsetDateTime
 
 @SpringBootTest(
     classes = [ApiApplication::class],
@@ -35,6 +37,7 @@ class MessageFeatureHttpTests
         private val authentication: AuthenticationService,
         private val chats: ChatService,
         private val sends: MessageSendService,
+        private val retention: MessageChangeRetentionService,
         private val mapper: ObjectMapper,
     ) : MessengerIntegrationTest() {
         private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
@@ -99,6 +102,67 @@ class MessageFeatureHttpTests
             assertEquals(404, request("/$chat/messages", member.second).statusCode())
             assertEquals(404, request("/$chat/messages/changes?afterSeq=0", member.second).statusCode())
             assertEquals(404, request("/$chat/messages/around?messageId=$id", member.second).statusCode())
+        }
+
+        @Test
+        fun `HTTP changes page whole mutation batches and checks cursors against chat sequence`() {
+            val owner = account()
+            val member = account()
+            val outsider = account()
+            val chat = chats.createGroup(UserId(owner.first), "HTTP change cursors", listOf(UserId(member.first))).id
+            val path = "/$chat/messages/changes"
+
+            sends.process(command(owner.first, newId(), "first", chat = chat))
+            val first = db.select(MESSAGES.ID).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chat)).fetchSingle().value1()
+            assertEquals(
+                200,
+                request("/$chat/messages/$first", owner.second, "PATCH", """{"body":"old edit","expectedVersion":"1"}""").statusCode(),
+            )
+            sends.process(command(owner.first, newId(), "second", chat = chat))
+            val second = db.select(MESSAGES.ID).from(MESSAGES)
+                .where(MESSAGES.CHAT_ID.eq(chat), MESSAGES.SEQUENCE.eq(3L)).fetchSingle().value1()
+            val deletion = request(
+                "/$chat/deletions",
+                owner.second,
+                "POST",
+                """{"requestId":"${newId()}","scope":"EVERYONE","target":"MESSAGES","messageIds":["$first","$second"]}""",
+            )
+            assertEquals(200, deletion.statusCode(), deletion.body())
+            sends.process(command(owner.first, newId(), "saved later", chat = chat))
+
+            db.update(MESSAGE_CHANGES).set(MESSAGE_CHANGES.CHANGED_AT, OffsetDateTime.now().minusDays(8))
+                .where(MESSAGE_CHANGES.CHAT_ID.eq(chat), MESSAGE_CHANGES.SEQ.eq(2L)).execute()
+            retention.pruneExpiredChanges()
+
+            val atFloor = request("$path?afterSeq=2&limit=1", member.second)
+            assertEquals(200, atFloor.statusCode(), atFloor.body())
+            val page = mapper.readTree(atFloor.body())
+            assertEquals("5", page.path("lastSeq").stringValue())
+            assertEquals("5", page.path("snapshotSequence").stringValue())
+            assertEquals("4", page.path("nextSeq").stringValue())
+            assertEquals("4", page.path("mutationSeq").stringValue())
+            assertFalse(page.path("resetRequired").booleanValue())
+            val changes = page.path("changes").toList()
+            assertEquals(listOf(first, second), changes.map { it.path("messageId").stringValue() })
+            assertEquals(listOf("4", "4"), changes.map { it.path("seq").stringValue() })
+            assertEquals(listOf("REMOVED", "REMOVED"), changes.map { it.path("kind").stringValue() })
+
+            for ((after, resetRequired) in listOf(1 to true, 4 to false, 5 to false, 6 to true)) {
+                val response = request("$path?afterSeq=$after&limit=1", member.second)
+                assertEquals(200, response.statusCode(), response.body())
+                val terminal = mapper.readTree(response.body())
+                assertEquals("5", terminal.path("lastSeq").stringValue(), "afterSeq=$after")
+                assertEquals("5", terminal.path("nextSeq").stringValue(), "afterSeq=$after")
+                assertEquals("4", terminal.path("mutationSeq").stringValue(), "afterSeq=$after")
+                assertEquals(resetRequired, terminal.path("resetRequired").booleanValue(), "afterSeq=$after")
+                val terminalChanges = terminal.path("changes")
+                assertTrue(terminalChanges.isArray, "afterSeq=$after")
+                assertEquals(0, terminalChanges.size(), "afterSeq=$after")
+            }
+
+            assertEquals(404, request("$path?afterSeq=2", outsider.second).statusCode())
+            assertEquals(204, request("/$chat/members/${member.first}", owner.second, "DELETE").statusCode())
+            assertEquals(404, request("$path?afterSeq=2", member.second).statusCode())
         }
 
         @Test

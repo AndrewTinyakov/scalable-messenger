@@ -305,13 +305,12 @@ fun VisibilitySnapshot.toResolveResponse(messages: List<Message>): MessageResolv
 
 fun VisibilitySnapshot.toChangesResponse(
     changes: List<MessageChangeResponse>,
-    lastSeq: Long,
     nextSeq: Long,
     resetRequired: Boolean,
 ): MessageChangesResponse = toVisibilityResponse().let { visibility ->
     MessageChangesResponse(
         changes = changes,
-        lastSeq = lastSeq.toString(),
+        lastSeq = visibility.snapshotSequence,
         nextSeq = nextSeq.toString(),
         resetRequired = resetRequired,
         snapshotSequence = visibility.snapshotSequence,

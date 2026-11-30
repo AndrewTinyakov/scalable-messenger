@@ -1,16 +1,13 @@
 package com.andrewtinyakov.messenger.message.repository
 
-import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
-import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGE_CHANGES
 import com.andrewtinyakov.messenger.message.model.MessageId
 import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
 import com.andrewtinyakov.messenger.message.model.change.MessageChangePage
-import com.andrewtinyakov.messenger.message.model.change.MutationCursor
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -20,18 +17,6 @@ import java.time.OffsetDateTime
 class JooqMessageChangeRepository(
     private val db: DSLContext,
 ) : MessageChangeRepository {
-    override fun cursor(chatId: ChatId, userId: UserId): MutationCursor? =
-        db.select(CHATS.NEXT_SEQUENCE, CHATS.MUTATION_FLOOR)
-            .from(CHATS)
-            .where(CHATS.ID.eq(chatId.value), CHATS.DELETED_AT.isNull)
-            .and(
-                DSL.exists(
-                    DSL.selectOne().from(CHAT_MEMBERS)
-                        .where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(userId.value)),
-                ),
-            )
-            .fetchOne { MutationCursor(it.value1()!! - 1, it.value2()!!) }
-
     override fun page(chatId: ChatId, afterSeq: Long, throughSeq: Long, limit: Int): MessageChangePage {
         val rows = changes(chatId, afterSeq, throughSeq, limit + 1)
         if (rows.size <= limit) return MessageChangePage(rows, throughSeq)

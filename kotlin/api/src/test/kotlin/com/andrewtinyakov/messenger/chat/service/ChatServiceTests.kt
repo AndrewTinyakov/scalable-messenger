@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.chat.model.MemberChatDetails
 import com.andrewtinyakov.messenger.chat.repository.ChatRepository
 import com.andrewtinyakov.messenger.chat.repository.directory.ChatDirectoryRepository
 import com.andrewtinyakov.messenger.chat.repository.membership.GroupMembershipRepository
+import com.andrewtinyakov.messenger.chat.web.payload.toResponse
 import com.andrewtinyakov.messenger.generated.messaging.event.SendRejectionReason
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
@@ -195,6 +196,49 @@ class ChatServiceTests
             assertEquals(null, chatService.get(ChatId(chat.id), UserId(owner)).lastMessage)
             chatMembershipService.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
             assertThrows(ApiException::class.java) { chatService.get(ChatId(chat.id), UserId(member)) }
+        }
+
+        @Test
+        fun `batch summaries reuse the viewer's summary and omit unreadable chats`() {
+            val owner = user("batch-summary-owner")
+            val member = user("batch-summary-member")
+            val chat = chatService.createGroup(UserId(owner), "Batch summary", listOf(member).map(::UserId))
+            val closed = chatService.createGroup(UserId(owner), "Batch closed", listOf(member).map(::UserId))
+            messageSendService.process(command(member, newId(), "First", chat = chat.id))
+            messageSendService.process(command(member, newId(), "Second", chat = chat.id))
+            db.update(CHATS).set(CHATS.DELETED_AT, DSL.currentOffsetDateTime()).where(CHATS.ID.eq(closed.id)).execute()
+
+            fun summary(viewer: String) =
+                chatService.summaries(UserId(viewer), listOf(ChatId(chat.id), ChatId(closed.id), ChatId(newId())))
+            assertEquals(listOf(chat.id), summary(owner).map { it.id.value })
+
+            fun matchesGet(viewer: String) {
+                val single = chatService.get(ChatId(chat.id), UserId(viewer))
+                val batched = summary(viewer).single().toResponse(members = emptyList())
+                assertEquals(single.lastSequence, batched.lastSequence)
+                assertEquals(single.lastMessage, batched.lastMessage)
+                assertEquals(single.unreadCount, batched.unreadCount)
+                assertEquals(single.unreadCountCapped, batched.unreadCountCapped)
+                assertEquals(single.activityAt, batched.activityAt)
+            }
+            matchesGet(owner)
+            assertEquals(2, summary(owner).single().unreadCount)
+            hideMessages(chat.id, owner, 1L, 2L)
+            matchesGet(owner)
+            assertEquals(1L, summary(owner).single().lastMessage!!.sequence)
+            db.update(CHAT_MEMBERS).set(CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE, 2L)
+                .where(CHAT_MEMBERS.CHAT_ID.eq(chat.id), CHAT_MEMBERS.USER_ID.eq(member)).execute()
+            matchesGet(member)
+            assertEquals(null, summary(member).single().lastMessage)
+            chatMembershipService.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
+            assertEquals(emptyList<Any>(), summary(member))
+            assertThrows(ApiException::class.java) { chatService.summaries(UserId(owner), emptyList()) }
+            assertThrows(ApiException::class.java) {
+                chatService.summaries(UserId(owner), listOf(ChatId(chat.id), ChatId(chat.id)))
+            }
+            assertThrows(ApiException::class.java) {
+                chatService.summaries(UserId(owner), List(Chat.MAX_SUMMARY_LOOKUP_IDS + 1) { ChatId(newId()) })
+            }
         }
 
         @Test

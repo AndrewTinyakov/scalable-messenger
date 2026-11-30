@@ -4,7 +4,7 @@ import type { ChatRecovery } from '../entities/message/chatRecovery'
 import type { Message } from '../entities/message/model'
 import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
 import { EventType } from '../shared/api/generated/socket-vocabulary'
-import type { api } from '../shared/api/http'
+import { isWaitingFailure, type api } from '../shared/api/http'
 import {
   decodeChatActivity,
   latestChannelChat,
@@ -14,7 +14,7 @@ import {
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
 import { reconnectDelay } from '../shared/lib/reconnect'
-import type { PreviewFence } from './useChatDirectory'
+import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 
 interface MessengerSocketOptions {
   onFeatureEvent(event: SocketEvent): boolean
@@ -36,7 +36,8 @@ interface MessengerSocketOptions {
   reconcilePending(retryUnknown?: boolean): Promise<void>
   refreshChats(full?: boolean, invalidated?: boolean): Promise<Chat[]>
   listChats(): Chat[]
-  refreshChatSummary(chatId: string): Promise<void>
+  refreshChatSummaries(chatIds: string[]): Promise<SupersededSummary[]>
+  discardSummaryResponses(chatId: string): void
   applyActivity(
     chatId: string,
     sequence: string,
@@ -54,6 +55,7 @@ interface MessengerSocketOptions {
 }
 
 const PREVIEW_LENGTH = 160
+const SUMMARY_BATCH = 100
 
 function activityMessage(
   frame: Extract<SocketEvent, { type: typeof EventType.MESSAGE_SAVED }>,
@@ -111,7 +113,8 @@ export function useMessengerSocket({
   reconcilePending,
   refreshChats,
   listChats,
-  refreshChatSummary,
+  refreshChatSummaries,
+  discardSummaryResponses,
   applyActivity,
   fencePreviews,
   catchUp,
@@ -136,31 +139,53 @@ export function useMessengerSocket({
         } = { phase: 'idle' }
     const disposed = () => summary.phase === 'closed'
     const summaryChats = new Map<string, string | null>()
+    let summaryFailures = 0
+    let requestedSummaries = new Set<string>()
     const refreshSummaries = async () => {
       if (disposed() || summary.phase === 'refreshing') return
       summary = { phase: 'refreshing' }
-      const batch = [...summaryChats].slice(0, 10)
+      const batch = [...summaryChats].slice(0, SUMMARY_BATCH)
       for (const [id] of batch) summaryChats.delete(id)
       const rows = listChats()
-      await Promise.all(
-        batch.map(async ([id, sequence]) => {
+      const ids = batch
+        .filter(([id, sequence]) => {
           const row = rows.find((chat) => chat.id === id)
-          if (sequence !== null && row && BigInt(row.lastSequence) >= BigInt(sequence)) return
-          try {
-            if (!disposed()) await refreshChatSummary(id)
-          } catch {}
-        }),
-      )
+          return row && (sequence === null || BigInt(row.lastSequence) < BigInt(sequence))
+        })
+        .map(([id]) => id)
+      requestedSummaries = new Set(ids)
+      let superseded: SupersededSummary[] = []
+      try {
+        superseded = await refreshChatSummaries(ids)
+        summaryFailures = 0
+      } catch (cause) {
+        if (disposed()) return
+        if (isWaitingFailure(cause)) {
+          summaryFailures += 1
+          for (const [id, sequence] of batch)
+            if (requestedSummaries.has(id)) invalidateSummary(id, false, sequence)
+        }
+      }
       if (disposed()) return
+      for (const { chatId, lastSequence } of superseded)
+        if (requestedSummaries.has(chatId)) invalidateSummary(chatId, false, lastSequence)
+      requestedSummaries = new Set()
       summary = summaryChats.size
         ? {
             phase: 'scheduled',
-            timer: setTimeout(() => void refreshSummaries(), 500 + Math.random() * 1500),
+            timer: setTimeout(
+              () => void refreshSummaries(),
+              summaryFailures > 0 ? reconnectDelay(summaryFailures) : 500 + Math.random() * 1500,
+            ),
           }
         : { phase: 'idle' }
     }
     const invalidateSummary = (id: string, jitter = false, sequence: string | null = null) => {
-      if (disposed() || (summaryChats.size >= 100 && !summaryChats.has(id))) return
+      if (disposed()) return
+      if (summaryChats.size >= SUMMARY_BATCH && !summaryChats.has(id)) {
+        void refreshChats(true, true)
+        return
+      }
       const queued = summaryChats.get(id)
       if (queued === undefined) summaryChats.set(id, sequence)
       else if (queued === null || sequence === null) summaryChats.set(id, null)
@@ -198,7 +223,12 @@ export function useMessengerSocket({
         if (frame.type === EventType.LATEST) {
           for (const item of frame.items) {
             const chatId = latestChannelChat(item.channel)
-            const activity = chatId ? decodeChatActivity(chatId, item.data) : null
+            if (chatId && item.stale) {
+              discardSummaryResponses(chatId)
+              invalidateSummary(chatId, true)
+              continue
+            }
+            const activity = chatId && item.data ? decodeChatActivity(chatId, item.data) : null
             if (!chatId || !activity) continue
             if (
               !activity.message ||
@@ -209,9 +239,17 @@ export function useMessengerSocket({
           return
         }
         if (frame.type === EventType.UNSUBSCRIBED) {
+          const chatId = latestChannelChat(frame.channel)
+          if (chatId) {
+            summaryChats.delete(chatId)
+            requestedSummaries.delete(chatId)
+            discardSummaryResponses(chatId)
+          }
           void refreshChats(false, true)
           return
         }
+        if (frame.type === 'history_changed' || frame.type === 'message_changed')
+          discardSummaryResponses(frame.chatId)
         if (frame.type === 'history_changed' && frame.memberSeq !== undefined)
           fencePreviews(frame.chatId, { through: frame.sequence })
         if (frame.type === EventType.MESSAGE_SAVED) {
@@ -386,7 +424,8 @@ export function useMessengerSocket({
     sessionApi,
     userId,
     listChats,
-    refreshChatSummary,
+    refreshChatSummaries,
+    discardSummaryResponses,
     applyActivity,
     fencePreviews,
     removeChat,

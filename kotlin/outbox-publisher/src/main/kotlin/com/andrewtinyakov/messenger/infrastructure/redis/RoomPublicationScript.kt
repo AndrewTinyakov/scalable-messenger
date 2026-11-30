@@ -79,6 +79,8 @@ internal class RoomPublicationScript(
 
             RoomEventType.CHAT_DELETED.value -> LatestPublicationV1(control = LatestControl.CLOSE)
 
+            RoomEventType.HISTORY_CHANGED.value if event.hasNonNull("seq") -> LatestPublicationV1(stale = true)
+
             else -> LatestPublicationV1()
         }
         return mapper.writeValueAsString(publication)

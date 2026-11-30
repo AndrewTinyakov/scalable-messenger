@@ -27,6 +27,7 @@ type Update struct {
 	Data             []byte
 	Control          Control
 	UserIDs          []string
+	Stale            bool
 }
 
 func (e *Engine) currentFeedLocked(name string, feed uint64) *channel {
@@ -123,15 +124,18 @@ func (e *Engine) Publish(name string, feed uint64, update Update, now time.Time)
 		}
 		return
 	}
-	if len(update.Data) == 0 {
+	switch {
+	case update.Stale:
+		ch.stale++
+	case len(update.Data) == 0:
 		return
-	}
-	if len(update.Data) > e.config.MaxDataBytes {
+	case len(update.Data) > e.config.MaxDataBytes:
 		e.observer.ObserveLatest(OutcomeOversize, 1)
 		return
+	default:
+		ch.counter++
+		ch.data = update.Data
 	}
-	ch.counter++
-	ch.data = update.Data
 	previous := ch.publishedAt
 	ch.publishedAt = now
 	candidates := ch.unscheduled

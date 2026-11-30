@@ -124,6 +124,13 @@ class ChatService(
         return details.chat.toResponse(members = details.members)
     }
 
+    fun summaries(userId: UserId, chatIds: List<ChatId>): List<Chat> {
+        if (chatIds.size !in 1..Chat.MAX_SUMMARY_LOOKUP_IDS || chatIds.size != chatIds.toSet().size) {
+            invalidInput("chatIds", "Provide 1 to ${Chat.MAX_SUMMARY_LOOKUP_IDS} distinct chat IDs")
+        }
+        return chatDirectoryRepository.findSummaries(userId = userId, chatIds = chatIds).map { it.chat }
+    }
+
     fun addMembers(
         chatId: ChatId,
         userId: UserId,

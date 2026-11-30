@@ -9,7 +9,7 @@ import (
 var latestOutcomes = []latest.Outcome{
 	latest.OutcomeFrame, latest.OutcomeLeading, latest.OutcomeTrailing, latest.OutcomeDeferred, latest.OutcomeSkipped,
 	latest.OutcomeOversize, latest.OutcomeRevoked, latest.OutcomeClosed, latest.OutcomeGap, latest.OutcomeFeedLost,
-	latest.OutcomeLeaseExpired, latest.OutcomeAuthRetry,
+	latest.OutcomeLeaseExpired, latest.OutcomeAuthRetry, latest.OutcomeStale,
 }
 
 type LatestMetrics struct {
@@ -19,7 +19,7 @@ type LatestMetrics struct {
 func newLatestMetrics(registry *prometheus.Registry) *LatestMetrics {
 	m := &LatestMetrics{latest: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "messenger_ws_latest_total",
-		Help: "Latest subscription work by outcome: frames written, items by trigger, skipped values, dropped oversize data, removals, pauses and authorization retries.",
+		Help: "Latest subscription work by outcome: frames written, items by trigger, skipped values, stale items, dropped oversize data, removals, pauses and authorization retries.",
 	}, []string{"outcome"})}
 	for _, outcome := range latestOutcomes {
 		m.latest.WithLabelValues(string(outcome))

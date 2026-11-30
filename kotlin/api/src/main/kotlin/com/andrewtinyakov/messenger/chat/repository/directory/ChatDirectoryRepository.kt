@@ -17,6 +17,8 @@ interface ChatDirectoryRepository {
         pinned: Boolean = false,
     ): List<MemberChat>
 
+    fun findSummaries(userId: UserId, chatIds: List<ChatId>): List<MemberChat>
+
     fun findMembersByChatIds(chatIds: List<ChatId>): Map<ChatId, List<UserSummary>>
 
     fun findById(chatId: ChatId): Chat?

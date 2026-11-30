@@ -31,14 +31,22 @@ properties:
     items:
       type: string
       pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+  stale:
+    type: boolean
+    const: true
 description: >-
   One publication on a room's latest channel, published by the room script in the same call and slot as
   the live event. Every room publication that passes the order check yields one envelope with the live
   event's cursor, so a subscriber detects a missed publication from previousStreamId. data carries the
-  compact value, control a revocation or closure, and neither only advances the cursor.
+  compact value, control a revocation or closure, stale a bodyless invalidation of earlier values, and
+  none of them only advances the cursor.
 allOf:
   - not:
       required: [data, control]
+  - not:
+      required: [data, stale]
+  - not:
+      required: [control, stale]
   - if:
       properties:
         control:

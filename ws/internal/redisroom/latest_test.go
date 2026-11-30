@@ -38,6 +38,10 @@ func TestLatestEnvelopeDecodesSharedFixtures(t *testing.T) {
 	if err != nil || revoke.Latest.Control != latest.ControlRevoke || len(revoke.Latest.UserIDs) != 1 || revoke.Latest.Data != nil {
 		t.Fatalf("decoded revocation = %+v (%v)", revoke.Latest, err)
 	}
+	stale, err := decodeLatest(readLatestFixture(t, "latest-envelope-stale.json"))
+	if err != nil || !stale.Latest.Stale || stale.Latest.Data != nil || stale.Latest.Control != latest.ControlNone || stale.Latest.StreamID != "1732874130125-0" {
+		t.Fatalf("decoded stale marker = %+v (%v)", stale.Latest, err)
+	}
 }
 
 func TestLatestEnvelopeRejectsMalformedPublications(t *testing.T) {
@@ -57,6 +61,11 @@ func TestLatestEnvelopeRejectsMalformedPublications(t *testing.T) {
 		"empty order":          `{` + cursor + `,"groupPublicationOrder":""}`,
 		"text order":           `{` + cursor + `,"groupPublicationOrder":"next"}`,
 		"repeated user":        `{` + cursor + `,"control":"REVOKE","userIds":["01BX5ZZKBKACTAV9WEVGEMMVS0","01BX5ZZKBKACTAV9WEVGEMMVS0"]}`,
+		"false stale":          `{` + cursor + `,"stale":false}`,
+		"null stale":           `{` + cursor + `,"stale":null}`,
+		"stale data":           `{` + cursor + `,"stale":true,"data":{}}`,
+		"stale control":        `{` + cursor + `,"stale":true,"control":"CLOSE"}`,
+		"stale revocation":     `{` + cursor + `,"stale":true,"control":"REVOKE","userIds":["01BX5ZZKBKACTAV9WEVGEMMVS0"]}`,
 	} {
 		if _, err := decodeLatest(payload); err == nil {
 			t.Errorf("%s accepted", name)

@@ -119,7 +119,9 @@ const activityMessageFields = [
   'preview',
 ] as const
 const USERNAME = /^[a-z0-9_]{3,40}$/
-export type LatestItem = { channel: string; data: Record<string, unknown>; skipped: number }
+export type LatestItem = { channel: string; skipped: number } & (
+  { data: Record<string, unknown>; stale?: never } | { stale: true; data?: never }
+)
 export type ChatActivity = { chatId: string; sequence: string; message?: ActivityMessage }
 export type SocketEvent = { version: 1 } & (
   | { type: typeof EventType.LATEST; items: LatestItem[] }
@@ -264,7 +266,7 @@ function isLatestItem(item: unknown): boolean {
     Object.keys(item).length === 3 &&
     typeof item.channel === 'string' &&
     LATEST_CHANNEL.test(item.channel) &&
-    isRecord(item.data) &&
+    (isRecord(item.data) || item.stale === true) &&
     isCount(item.skipped)
   )
 }

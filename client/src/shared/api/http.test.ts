@@ -75,6 +75,66 @@ describe('HTTP transport', () => {
     await expect(authenticated.chat(id)).resolves.toMatchObject({ lastMessage: null })
   })
 
+  it('retries a summary repair after a transient failure', async () => {
+    vi.useFakeTimers()
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ message: 'Unavailable' }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ summaries: [] }))
+    vi.stubGlobal('fetch', fetch)
+    const repaired = authenticated.chatSummaries(['01ARZ3NDEKTSV4RRFFQ69G5FAW'])
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(repaired).resolves.toEqual([])
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('posts bounded summary repairs and accepts only requested rows without members', async () => {
+    const requested = ['01ARZ3NDEKTSV4RRFFQ69G5FAW', '01ARZ3NDEKTSV4RRFFQ69G5FAX']
+    const summary = {
+      id: requested[0],
+      lastSequence: '9',
+      lastMessage: {
+        id: requested[1],
+        sequence: '8',
+        senderId: session.user.id,
+        senderUsername: 'alice',
+        createdAt: '2026-11-04T10:00:00Z',
+        bodyPreview: 'Edited',
+        deleted: false,
+      },
+      unreadCount: 1,
+      unreadCountCapped: false,
+      activityAt: '2026-11-04T10:00:00Z',
+      pinnedRank: null,
+      mutedUntil: null,
+      mutedForever: false,
+      markedUnread: false,
+    }
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ summaries: [summary] }),
+    )
+    vi.stubGlobal('fetch', fetch)
+    await expect(authenticated.chatSummaries(requested)).resolves.toEqual([summary])
+    const [url, init] = fetch.mock.calls[0]
+    expect(String(url)).toMatch(/\/v1\/chats\/summaries$/)
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(String(init?.body))).toEqual({ chatIds: requested })
+    for (const summaries of [
+      [{ ...summary, id: '01ARZ3NDEKTSV4RRFFQ69G5FAY' }],
+      [summary, summary],
+      [{ ...summary, members: [] }],
+      [{ ...summary, lastMessage: undefined }],
+      [{ ...summary, unreadCount: 257 }],
+      [{ ...summary, lastSequence: 9 }],
+      [{ ...summary, lastMessage: { ...summary.lastMessage, bodyPreview: '' } }],
+    ]) {
+      fetch.mockResolvedValueOnce(Response.json({ summaries }))
+      await expect(authenticated.chatSummaries(requested)).rejects.toThrow(
+        'Invalid response from server',
+      )
+    }
+  })
+
   it('accepts certified sparse and empty history while rejecting inconsistent coverage', async () => {
     const id = session.user.id
     const row = {

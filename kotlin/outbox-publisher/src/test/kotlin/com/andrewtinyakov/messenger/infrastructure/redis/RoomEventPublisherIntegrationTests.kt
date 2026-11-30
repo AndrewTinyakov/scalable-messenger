@@ -5,7 +5,9 @@ import com.andrewtinyakov.messenger.auth.repository.UserRepository
 import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.chat.repository.ChatRepository
 import com.andrewtinyakov.messenger.generated.messaging.event.ChatDeletedEventV1
+import com.andrewtinyakov.messenger.generated.messaging.event.HistoryChangedEventV1
 import com.andrewtinyakov.messenger.generated.messaging.event.MemberRemovedEventV1
+import com.andrewtinyakov.messenger.generated.messaging.event.PinsChangedEventV1
 import com.andrewtinyakov.messenger.infrastructure.outbox.EventId
 import com.andrewtinyakov.messenger.infrastructure.outbox.MemoryOutbox
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
@@ -104,7 +106,7 @@ class RoomEventPublisherIntegrationTests {
     }
 
     @Test
-    fun `group publications mirror onto the latest channel in room order with controls and one cursor`() {
+    fun `group publications mirror onto the latest channel in room order with controls and stale markers on one cursor`() {
         withRedis { factory ->
             val mapper = JsonMapper.builder().build()
             val chatId = newId()
@@ -149,20 +151,38 @@ class RoomEventPublisherIntegrationTests {
             val deletion = OutboxMessage(
                 EventId(deletionId),
                 room,
-                mapper.writeValueAsString(ChatDeletedEventV1.create(eventId = deletionId, room = room, chatId = chatId, seq = "5")),
-                groupPublicationOrder = 4,
+                mapper.writeValueAsString(ChatDeletedEventV1.create(eventId = deletionId, room = room, chatId = chatId, seq = "7")),
+                groupPublicationOrder = 6,
             )
             val later = saved(3, "4")
+            val editId = newId()
+            val edit = OutboxMessage(
+                EventId(editId),
+                room,
+                mapper.writeValueAsString(
+                    HistoryChangedEventV1.create(eventId = editId, room = room, chatId = chatId, sequence = "5", seq = "5"),
+                ),
+                groupPublicationOrder = 4,
+            )
+            val pinId = newId()
+            val pin = OutboxMessage(
+                EventId(pinId),
+                room,
+                mapper.writeValueAsString(PinsChangedEventV1.create(eventId = pinId, room = room, chatId = chatId, seq = "6")),
+                groupPublicationOrder = 5,
+            )
             withShardMessages(factory, "messenger:{$room}:live", "messenger:{$room}:latest") { received ->
                 val publisher = roomPublisher(ReactiveStringRedisTemplate(factory))
                 publisher.publish(saved(1, "2", latestValue))
                 publisher.publish(removal)
                 publisher.publish(later)
                 publisher.publish(later)
+                publisher.publish(edit)
+                publisher.publish(pin)
                 publisher.publish(deletion)
                 val messages = generateSequence { received.poll(500, TimeUnit.MILLISECONDS) }.toList()
                 assertEquals(
-                    List(4) { listOf("messenger:{$room}:live", "messenger:{$room}:latest") }.flatten(),
+                    List(6) { listOf("messenger:{$room}:live", "messenger:{$room}:latest") }.flatten(),
                     messages.map { it.first },
                 )
                 val pairs = messages.chunked(2).map { (live, latest) ->
@@ -176,11 +196,20 @@ class RoomEventPublisherIntegrationTests {
                     )) {
                         assertEquals(live[field], latest[field], "$field of $index")
                     }
-                    assertEquals((listOf(1, 2, 3, 4)[index]).toString(), latest["groupPublicationOrder"])
+                    assertEquals((index + 1).toString(), latest["groupPublicationOrder"])
                     assertTrue(
                         latest.keys.all {
                             it in
-                                setOf("epoch", "streamId", "previousStreamId", "groupPublicationOrder", "data", "control", "userIds")
+                                setOf(
+                                    "epoch",
+                                    "streamId",
+                                    "previousStreamId",
+                                    "groupPublicationOrder",
+                                    "data",
+                                    "control",
+                                    "userIds",
+                                    "stale",
+                                )
                         },
                     )
                 }
@@ -190,8 +219,11 @@ class RoomEventPublisherIntegrationTests {
                 assertEquals("REVOKE", pairs[1].second["control"])
                 assertEquals(listOf(removed), pairs[1].second["userIds"])
                 assertEquals(mapOf("chatId" to chatId, "sequence" to "4"), pairs[2].second["data"])
-                assertEquals("CLOSE", pairs[3].second["control"])
-                assertTrue(pairs[3].second["data"] == null && pairs[3].second["userIds"] == null)
+                assertEquals(true, pairs[3].second["stale"])
+                assertTrue(pairs[3].second.keys.none { it in setOf("data", "control", "userIds") })
+                assertTrue(pairs[4].second.keys.none { it in setOf("data", "control", "userIds", "stale") })
+                assertEquals("CLOSE", pairs[5].second["control"])
+                assertTrue(pairs[5].second.keys.none { it in setOf("data", "userIds", "stale") })
                 val retained = StringRedisTemplate(
                     factory,
                 ).opsForStream<String, String>().range("messenger:{$room}:stream", Range.unbounded())

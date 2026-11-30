@@ -102,10 +102,10 @@ func validClusterSlots(slots []redis.ClusterSlot) bool {
 	return true
 }
 
-func (c *Client) AllowSend(ctx context.Context, userID string) (bool, error) {
-	const script = `local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],1) end; return n`
+func (c *Client) AllowSend(ctx context.Context, userID string, count int) (bool, error) {
+	const script = `local n=redis.call('INCRBY',KEYS[1],ARGV[1]); if n==tonumber(ARGV[1]) then redis.call('EXPIRE',KEYS[1],1) end; return n`
 	key := "messenger:rate:{" + userID + "}:send"
-	n, err := c.redis.Eval(ctx, script, []string{key}).Int64()
+	n, err := c.redis.Eval(ctx, script, []string{key}, count).Int64()
 	if err != nil {
 		return false, err
 	}

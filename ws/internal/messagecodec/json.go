@@ -12,11 +12,13 @@ import (
 )
 
 func Encode(value any) ([]byte, error) {
-	payload, err := json.Marshal(value)
-	if err != nil {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
 		return nil, fmt.Errorf("encode JSON: %w", err)
 	}
-	return payload, nil
+	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
 }
 
 func Decode[T any](payload []byte) (T, error) { return decode[T](payload, nil) }

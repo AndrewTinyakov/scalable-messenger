@@ -72,6 +72,10 @@ func (g *gatedCommands) Publish(ctx context.Context, command protocol.SendComman
 	return g.hold(ctx, command.RequestID)
 }
 
+func (g *gatedCommands) PublishBatch(ctx context.Context, command protocol.SendBatchCommand) error {
+	return g.hold(ctx, command.Items[0].RequestID)
+}
+
 func (g *gatedCommands) Watch(ctx context.Context, _ presence.Watcher, add, _ []string, _ bool) error {
 	return g.hold(ctx, add[0])
 }

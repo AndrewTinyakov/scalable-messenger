@@ -35,6 +35,10 @@ func (j jitteredCommands) Publish(ctx context.Context, _ protocol.SendCommand) e
 	return j.pause(ctx)
 }
 
+func (j jitteredCommands) PublishBatch(ctx context.Context, _ protocol.SendBatchCommand) error {
+	return j.pause(ctx)
+}
+
 func (j jitteredCommands) Watch(ctx context.Context, _ presence.Watcher, _, _ []string, _ bool) error {
 	return j.pause(ctx)
 }

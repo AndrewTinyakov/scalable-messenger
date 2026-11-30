@@ -88,6 +88,16 @@ docker compose --env-file /secure/messenger.env \
 
 The API and gateway validate the configured origin at startup. The API proxy checks that the origin is safe to insert in nginx configuration. Use `compose config` to check interpolation and structure, then verify load balancer reachability and TLS separately.
 
+## Ordered send envelopes
+
+The gateway publishes send envelopes only when `WS_SEND_BATCH_MAX_ITEMS` is 8 to 16. It defaults to 0, which keeps the previous single-send behavior. Roll out in this order:
+
+1. Deploy every command processor with envelope support, including any replica started during a rollback window.
+2. Set `WS_SEND_BATCH_MAX_ITEMS=16` on the gateways and restart them. Browsers that offer the capability then use it on their next connection; older browsers keep single frames.
+3. Deploy the client that offers `messenger-send-batch.v1`. It can be deployed before step 2, because it falls back when the gateway does not select the subprotocol.
+
+To roll back, set the flag to 0 and restart the gateways. New connections stop using envelopes at once and queued envelopes still drain. Do not roll processors back until `messenger_ws_send_batch_items` stops advancing and every send partition and `messenger.send.dead` is empty, including delayed and unacknowledged deliveries. An older processor cannot decode an envelope, so it can neither process one nor record `PROCESSING_FAILED` for an exhausted one.
+
 ## Credentials and first initialization
 
 For development, `scripts/dev-up.sh` requires Node.js 24.15 or later, Go, OpenSSL and Docker Compose. On first run `scripts/prepare-dev-env.mjs` generates independent 32-byte random hexadecimal credentials for Postgres admin, migrator, API, command processor, outbox publisher and exporter, Redis, RabbitMQ, the Erlang cluster cookie, metrics, Grafana and WS tickets. It appends missing settings to the ignored `.env` file, preserves existing values and sets mode `0600`. The generated `MESSENGER_SESSION_COOKIE_SECURE=true` matches the HTTPS workflow. To migrate an older `.env`, follow the [local setup instructions](../README.md).

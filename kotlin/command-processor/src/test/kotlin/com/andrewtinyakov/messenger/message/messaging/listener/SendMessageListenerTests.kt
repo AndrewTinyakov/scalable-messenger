@@ -1,8 +1,11 @@
 package com.andrewtinyakov.messenger.message.messaging.listener
 
+import com.andrewtinyakov.messenger.generated.messaging.command.SendCommandItemV1
+import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageBatchCommandV1
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
 import com.andrewtinyakov.messenger.infrastructure.messaging.monitoring.CommandMetrics
 import com.andrewtinyakov.messenger.message.model.CommandResult
+import com.andrewtinyakov.messenger.message.model.SendBatch
 import com.andrewtinyakov.messenger.message.monitoring.MessageSendMetrics
 import com.andrewtinyakov.messenger.message.service.MessageSendBatchService
 import com.andrewtinyakov.messenger.message.service.MessageSendService
@@ -36,6 +39,7 @@ class SendMessageListenerTests {
     private val listener = SendMessageListener(service, batches, CommandMetrics(metrics), mapper)
     private val sender = newId()
     private val chat = newId()
+    private val envelopeSentAt = OffsetDateTime.now(ZoneOffset.UTC)
 
     @Test
     fun `acknowledgements happen after one shared commit`() {
@@ -180,12 +184,131 @@ class SendMessageListenerTests {
         Mockito.verifyNoMoreInteractions(service)
     }
 
-    private fun command() = SendMessageCommandV1.create(
+    @Test
+    fun `an envelope commits its items in order in one transaction and is acknowledged once`() {
+        val commands = List(3) { command(envelopeSentAt) }
+        Mockito.`when`(service.processBatchInTransaction(commands)).thenReturn(List(3) { CommandResult.SAVED })
+
+        listener.onSendCommand(listOf(envelope(commands, 7L)), channel)
+
+        assertEquals(1, transactions.commits)
+        Mockito.verify(service).processBatchInTransaction(commands)
+        Mockito.verifyNoMoreInteractions(service)
+        Mockito.verify(channel).basicAck(7L, false)
+        Mockito.verifyNoMoreInteractions(channel)
+    }
+
+    @Test
+    fun `a failed envelope resolves its items in order and stops at the first failure so later items never overtake it`() {
+        val commands = List(3) { command(envelopeSentAt) }
+        Mockito.`when`(service.processBatchInTransaction(commands)).thenThrow(TransientDataAccessResourceException("unavailable"))
+        Mockito.`when`(service.processBatchInTransaction(listOf(commands[0]))).thenReturn(listOf(CommandResult.SAVED))
+        Mockito.`when`(
+            service.processBatchInTransaction(listOf(commands[1])),
+        ).thenThrow(TransientDataAccessResourceException("unavailable"))
+
+        listener.onSendCommand(listOf(envelope(commands, 7L)), channel)
+
+        val order = Mockito.inOrder(service)
+        order.verify(service).processBatchInTransaction(commands)
+        order.verify(service).processBatchInTransaction(listOf(commands[0]))
+        order.verify(service).processBatchInTransaction(listOf(commands[1]))
+        Mockito.verifyNoMoreInteractions(service)
+        Mockito.verify(channel).basicReject(7L, true)
+        Mockito.verifyNoMoreInteractions(channel)
+    }
+
+    @Test
+    fun `duplicate results of a redelivered envelope are acknowledged and counted`() {
+        val commands = List(3) { command(envelopeSentAt) }
+        Mockito.`when`(
+            service.processBatchInTransaction(commands),
+        ).thenReturn(listOf(CommandResult.DUPLICATE, CommandResult.SAVED, CommandResult.SAVED))
+
+        listener.onSendCommand(listOf(envelope(commands, 9L)), channel)
+
+        Mockito.verify(channel).basicAck(9L, false)
+        assertEquals(1.0, metrics.get("messenger.command.result").tag("result", "duplicate").counter().count())
+        assertEquals(2.0, metrics.get("messenger.command.result").tag("result", "saved").counter().count())
+    }
+
+    @Test
+    fun `an envelope arriving between singles keeps delivery order across the poll`() {
+        val before = command()
+        val inside = List(2) { command(envelopeSentAt) }
+        val after = command()
+        Mockito.`when`(service.processBatchInTransaction(Mockito.anyList())).thenAnswer { invocation ->
+            List(invocation.getArgument<List<SendMessageCommandV1>>(0).size) { CommandResult.SAVED }
+        }
+
+        listener.onSendCommand(listOf(message(before, 1L), envelope(inside, 2L), message(after, 3L)), channel)
+
+        val order = Mockito.inOrder(service, channel)
+        order.verify(service).processBatchInTransaction(listOf(before))
+        order.verify(channel).basicAck(1L, false)
+        order.verify(service).processBatchInTransaction(inside)
+        order.verify(channel).basicAck(2L, false)
+        order.verify(service).processBatchInTransaction(listOf(after))
+        order.verify(channel).basicAck(3L, false)
+    }
+
+    @Test
+    fun `an envelope above the bound or without a target is rejected permanently without touching SQL`() {
+        val oversized = SendMessageBatchCommandV1.create(
+            chatId = chat,
+            senderId = sender,
+            sentAt = OffsetDateTime.now(ZoneOffset.UTC),
+            items = List(SendBatch.MAX_SIZE + 1) { SendCommandItemV1(requestId = newId(), body = "hello") },
+        )
+        val targetless = oversized.copy(chatId = null, items = oversized.items.take(1))
+
+        listener.onSendCommand(listOf(envelopeMessage(oversized, 1L), envelopeMessage(targetless, 2L)), channel)
+
+        Mockito.verifyNoInteractions(service)
+        Mockito.verify(channel).basicReject(1L, false)
+        Mockito.verify(channel).basicReject(2L, false)
+        Mockito.verifyNoMoreInteractions(channel)
+    }
+
+    @Test
+    fun `an exhausted envelope rejects every item that has no result`() {
+        val commands = List(3) { command(envelopeSentAt) }
+        val dead = MessageProperties().apply {
+            deliveryTag = 5L
+            type = SendBatch.ENVELOPE_TYPE
+            headers["x-death"] = listOf(mapOf("reason" to "delivery_limit"))
+        }
+
+        listener.onExhaustedCommand(Message(mapper.writeValueAsBytes(envelopeCommand(commands)), dead), channel)
+
+        commands.forEach { Mockito.verify(service).rejectExhausted(it) }
+        Mockito.verifyNoMoreInteractions(service)
+        Mockito.verify(channel).basicAck(5L, false)
+    }
+
+    private fun envelopeCommand(commands: List<SendMessageCommandV1>) = SendMessageBatchCommandV1.create(
+        chatId = commands.first().chatId,
+        senderId = commands.first().senderId,
+        sentAt = commands.first().sentAt,
+        items = commands.map { SendCommandItemV1(requestId = it.requestId, body = it.body) },
+    )
+
+    private fun envelope(commands: List<SendMessageCommandV1>, tag: Long) = envelopeMessage(envelopeCommand(commands), tag)
+
+    private fun envelopeMessage(envelope: SendMessageBatchCommandV1, tag: Long) = Message(
+        mapper.writeValueAsBytes(envelope),
+        MessageProperties().apply {
+            deliveryTag = tag
+            type = SendBatch.ENVELOPE_TYPE
+        },
+    )
+
+    private fun command(sentAt: OffsetDateTime = OffsetDateTime.now(ZoneOffset.UTC)) = SendMessageCommandV1.create(
         chatId = chat,
         requestId = newId(),
         senderId = sender,
         body = "hello",
-        sentAt = OffsetDateTime.now(ZoneOffset.UTC),
+        sentAt = sentAt,
     )
 
     private fun message(command: SendMessageCommandV1, tag: Long) = Message(

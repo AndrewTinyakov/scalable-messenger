@@ -11,6 +11,7 @@ const DeadQueue = "messenger.send.dead"
 const Partitions = 4
 const QueueLength = 10000
 const DeliveryLimit = 20
+const SendBatchMessageType = "messenger.send.batch.v1"
 
 func Route(key string) string {
 	h := fnv.New32a()

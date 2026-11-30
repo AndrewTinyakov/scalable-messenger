@@ -1,7 +1,7 @@
 import { isNetworkOnline, subscribeNetwork } from '../lib/network'
 import { reconnectDelay } from '../lib/reconnect'
 import { ApiError } from './http'
-import { decodeSocketEvent, type SocketEvent } from './socket'
+import { decodeSocketEvent, SEND_BATCH_PROTOCOL, type SocketEvent } from './socket'
 
 export type ConnectionState = 'connecting' | 'connected' | 'offline'
 
@@ -73,7 +73,11 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
           : ticket
       if (lifecycle !== request || !isNetworkOnline()) return
       ticket = freshTicket
-      const active = new WebSocket(options.url, ['messenger', `messenger-ticket.${ticket.token}`])
+      const active = new WebSocket(options.url, [
+        SEND_BATCH_PROTOCOL,
+        'messenger',
+        `messenger-ticket.${ticket.token}`,
+      ])
       const owned = () =>
         (lifecycle.phase === 'handshake' || lifecycle.phase === 'connected') &&
         lifecycle.socket === active

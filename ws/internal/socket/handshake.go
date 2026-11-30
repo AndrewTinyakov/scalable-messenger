@@ -18,6 +18,7 @@ import (
 
 const (
 	messengerSubprotocol = "messenger"
+	sendBatchSubprotocol = "messenger-send-batch.v1"
 	ticketSubprotocol    = "messenger-ticket."
 	maxTicketBytes       = 4096
 )
@@ -64,7 +65,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 	h.setup.NextStage(monitoring.HandshakeHTTPUpgrade)
 	upgrader := websocket.Upgrader{
 		WriteBufferPool:  &s.writeBuffers,
-		Subprotocols:     []string{messengerSubprotocol},
+		Subprotocols:     s.subprotocols(),
 		HandshakeTimeout: s.config.WriteTimeout,
 		CheckOrigin:      s.originAllowed,
 	}
@@ -75,6 +76,9 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	h.setup.CompleteStage()
 	c := newConnection(s, ws, h.identity)
+	if ws.Subprotocol() == sendBatchSubprotocol {
+		c.sendBatchMaxItems = s.config.SendBatchMaxItems
+	}
 	h.admission = handshakeAdmissionTransferred
 	if !s.register(c) {
 		c.Close()
@@ -286,6 +290,13 @@ func (s *Server) releaseUpgrade() {
 	s.metrics.PendingUpgrades.Dec()
 	s.mu.Unlock()
 	s.upgradeWG.Done()
+}
+
+func (s *Server) subprotocols() []string {
+	if s.config.SendBatchMaxItems > 0 {
+		return []string{sendBatchSubprotocol, messengerSubprotocol}
+	}
+	return []string{messengerSubprotocol}
 }
 
 func ticketProtocol(r *http.Request) string {

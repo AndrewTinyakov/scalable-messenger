@@ -4,6 +4,7 @@ export const FrameType = {
   DISMISSED: "dismissed",
   RECEIVED_MESSAGE: "received_message",
   SEND: "send",
+  SEND_BATCH: "send_batch",
   SUBSCRIBE: "subscribe",
   SUBSCRIBE_MANY: "subscribe_many",
   UNSUBSCRIBE: "unsubscribe",

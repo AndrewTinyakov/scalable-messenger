@@ -2,7 +2,8 @@
 
 These checks exercise the running messenger through its public HTTP and WebSocket endpoints. Kotlin, Go, client and contract unit/integration tests stay in their owning projects.
 
-- `system/` covers authentication, saved messages and group membership.
+- `system/` covers authentication, saved messages, send envelopes and group membership.
+- `envelope-burst/` compares single-send and send-envelope lanes for a burst within the per-user send limit: `node tests/envelope-burst/burst.mjs --conversations=24 --messages=16 --rounds=3` against a stack started with `WS_SEND_BATCH_MAX_ITEMS=16`. The send-envelope system cases that need the capability run only with `MESSENGER_SEND_BATCH=1` against such a stack; the fallback case always runs.
 - `resilience/` covers gateway drain, stopped processors, lost send receipts, RabbitMQ failover and Redis recovery.
 - `support/` holds runtime settings, clients and fixtures shared by those scenarios.
 - `monitoring/` checks live Prometheus targets, metrics and Grafana dashboards.

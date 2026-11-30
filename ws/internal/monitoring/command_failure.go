@@ -30,6 +30,7 @@ const (
 
 var commandDependencyStages = map[protocol.FrameType][]CommandStage{
 	protocol.FrameSend:          {SendAdmission},
+	protocol.FrameSendBatch:     {SendAdmission},
 	protocol.FrameSubscribe:     {SubscriptionAdmission, GroupAuthorization, GroupReauthorization, RoomJoin},
 	protocol.FrameSubscribeMany: {SubscriptionAdmission, GroupAuthorization, GroupReauthorization, RoomJoin},
 	protocol.FrameUnsubscribe:   nil,

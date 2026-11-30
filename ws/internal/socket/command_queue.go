@@ -20,7 +20,7 @@ const (
 var commandClasses = [...]commandClass{commandSend, commandSubscription}
 
 func classifyCommand(frame protocol.FrameType) commandClass {
-	if frame == protocol.FrameSend {
+	if frame == protocol.FrameSend || frame == protocol.FrameSendBatch {
 		return commandSend
 	}
 	return commandSubscription
@@ -71,7 +71,7 @@ type queuedCommand struct {
 
 func (c *Connection) enqueueCommand(frame protocol.Frame, bytes int) error {
 	timeout := c.server.config.APITimeout
-	if frame.Type == protocol.FrameSend {
+	if classifyCommand(frame.Type) == commandSend {
 		timeout = c.server.config.ConfirmTimeout
 	}
 	if timeout <= 0 {

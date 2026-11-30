@@ -62,10 +62,11 @@ type Server struct {
 
 type CommandPublisher interface {
 	Publish(context.Context, protocol.SendCommand) error
+	PublishBatch(context.Context, protocol.SendBatchCommand) error
 }
 
 type SendLimiter interface {
-	AllowSend(context.Context, string) (bool, error)
+	AllowSend(context.Context, string, int) (bool, error)
 }
 
 type GroupAuthorizer interface {

@@ -1,0 +1,32 @@
+$schema: http://json-schema.org/draft-07/schema#
+title: SocketSendBatchV1
+x-messenger-direction: client
+type: object
+additionalProperties: false
+required:
+  - type
+  - version
+  - items
+oneOf:
+  - required:
+      - chatId
+  - required:
+      - recipientId
+properties:
+  type:
+    const: send_batch
+  version:
+    type: integer
+    const: 1
+  chatId:
+    type: string
+    pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+  recipientId:
+    type: string
+    pattern: ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
+  items:
+    type: array
+    minItems: 1
+    maxItems: 16
+    items:
+      $ref: ../../message/command/send-command-item-v1.yaml

@@ -22,22 +22,23 @@ class JooqPresenceRepository(
     private val db: DSLContext,
 ) : PresenceRepository {
     override fun presenceVisibility(sessionId: SessionId, userIds: List<UserId>, now: OffsetDateTime): List<PresenceVisibility>? {
-        val viewerId = viewer(sessionId, now) ?: return null
         val viewer = CHAT_MEMBERS.`as`("viewer")
         val subject = CHAT_MEMBERS.`as`("subject")
         val sharesChat = DSL.exists(
-            DSL.selectOne().from(viewer)
-                .join(subject).on(subject.CHAT_ID.eq(viewer.CHAT_ID), subject.USER_ID.eq(USERS.ID))
-                .join(CHATS).on(CHATS.ID.eq(viewer.CHAT_ID), CHATS.DELETED_AT.isNull)
-                .where(viewer.USER_ID.eq(viewerId)),
+            DSL.selectOne().from(subject)
+                .join(viewer).on(viewer.CHAT_ID.eq(subject.CHAT_ID), viewer.USER_ID.eq(SESSIONS.USER_ID))
+                .join(CHATS).on(CHATS.ID.eq(subject.CHAT_ID), CHATS.DELETED_AT.isNull)
+                .where(subject.USER_ID.eq(USERS.ID)),
         )
-        val visible = DSL.field(USERS.ID.eq(viewerId).or(sharesChat))
-        val rows = db.select(USERS.ID, USERS.LAST_SEEN_AT, visible).from(USERS)
-            .where(USERS.ID.`in`(userIds.map(UserId::value)))
+        val visible = DSL.field(USERS.ID.eq(SESSIONS.USER_ID).or(sharesChat))
+        val rows = db.select(USERS.ID, USERS.LAST_SEEN_AT, visible).from(SESSIONS)
+            .leftJoin(USERS).on(USERS.ID.`in`(userIds.map(UserId::value)))
+            .where(liveSession(sessionId, now))
             .fetch()
-            .associateBy { it.get(USERS.ID) }
+        if (rows.isEmpty()) return null
+        val subjects = rows.associateBy { it.get(USERS.ID) }
         return userIds.map { userId ->
-            val row = rows[userId.value]
+            val row = subjects[userId.value]
             if (row == null || row.get(visible) != true) {
                 PresenceVisibility(userId, PresenceLevel.NONE, null)
             } else {
@@ -47,20 +48,28 @@ class JooqPresenceRepository(
     }
 
     override fun onlineCountMembers(sessionId: SessionId, chatId: ChatId, limit: Int, now: OffsetDateTime): OnlineCountMembers? {
-        val viewerId = viewer(sessionId, now) ?: return null
         val member = CHAT_MEMBERS.`as`("member")
-        val chat = db.select(CHATS.ID).from(CHATS)
-            .join(CHAT_MEMBERS).on(CHAT_MEMBERS.CHAT_ID.eq(CHATS.ID), CHAT_MEMBERS.USER_ID.eq(viewerId))
-            .where(CHATS.ID.eq(chatId.value), CHATS.KIND.eq(ChatKind.GROUP), CHATS.DELETED_AT.isNull)
-            .fetchOne() ?: return null
-        val members = db.select(member.USER_ID).from(member)
-            .where(member.CHAT_ID.eq(chat.value1()))
+        val boundedMembers = DSL.select(member.USER_ID).from(member)
+            .where(member.CHAT_ID.eq(CHATS.ID))
             .orderBy(member.USER_ID)
             .limit(limit + 1)
-            .fetch(member.USER_ID)
-        if (members.size <= limit) return OnlineCountMembers(members.size, members.map(::UserId))
-        val count = db.fetchCount(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID.eq(chatId.value))
-        return OnlineCountMembers(count, emptyList())
+        val memberArray = DSL.array(boundedMembers)
+        val roster = DSL.name("roster").fields("member_ids").asMaterialized(
+            DSL.select(memberArray).from(SESSIONS)
+                .join(CHAT_MEMBERS).on(CHAT_MEMBERS.USER_ID.eq(SESSIONS.USER_ID), CHAT_MEMBERS.CHAT_ID.eq(chatId.value))
+                .join(CHATS).on(CHATS.ID.eq(CHAT_MEMBERS.CHAT_ID), CHATS.KIND.eq(ChatKind.GROUP), CHATS.DELETED_AT.isNull)
+                .where(liveSession(sessionId, now)),
+        )
+        val memberIds = roster.field(0, memberArray.dataType)!!
+        val boundedCount = DSL.cardinality(memberIds)
+        val overflow = boundedCount.gt(limit)
+        val exactCount = DSL.field(
+            DSL.selectCount().from(CHAT_MEMBERS).where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value)),
+        )
+        val count = DSL.`when`(overflow, exactCount).otherwise(boundedCount)
+        val ids = DSL.`when`(overflow.not(), memberIds)
+        val row = db.with(roster).select(count, ids).from(roster).fetchOne() ?: return null
+        return OnlineCountMembers(row.value1()!!, row.value2()?.map(::UserId).orEmpty())
     }
 
     override fun recordLastSeen(entries: List<LastSeen>) {
@@ -84,8 +93,6 @@ class JooqPresenceRepository(
             .execute()
     }
 
-    private fun viewer(sessionId: SessionId, now: OffsetDateTime): String? =
-        db.select(SESSIONS.USER_ID).from(SESSIONS)
-            .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.EXPIRES_AT.gt(now))
-            .fetchOne(SESSIONS.USER_ID)
+    private fun liveSession(sessionId: SessionId, now: OffsetDateTime) =
+        SESSIONS.TOKEN_HASH.eq(sessionId.value).and(SESSIONS.EXPIRES_AT.gt(now))
 }

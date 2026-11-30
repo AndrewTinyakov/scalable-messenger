@@ -15,12 +15,19 @@ import com.andrewtinyakov.messenger.generated.grpc.PresenceVisibilityRequest
 import com.andrewtinyakov.messenger.generated.grpc.PresenceVisibilityResponse
 import com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenRequest
 import com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenResponse
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.SESSIONS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.ChatKind
 import com.andrewtinyakov.messenger.message.model.RequestId
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.id.newId
 import io.grpc.Status
 import io.grpc.stub.StreamObserver
+import org.jooq.ExecuteContext
+import org.jooq.ExecuteListener
+import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -50,32 +57,61 @@ class PresenceTests
             val stranger = credentials()
             val chat = chats.createGroup(viewer.session.userId, "Presence", listOf(member, removed).map { it.session.userId })
             memberships.removeMember(ChatId(chat.id), viewer.session.userId, removed.session.userId)
-            val subjects = listOf(viewer, member, removed, stranger).map { it.session.userId.value } + newId()
+            val missing = newId()
+            val subjects = listOf(missing) + listOf(member, removed, viewer, stranger).map { it.session.userId.value }
+            val session = viewer.session.sessionId.value
+            val seenAt = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+            record(member.session.userId.value to seenAt, stranger.session.userId.value to seenAt)
 
-            val levels = visibility(viewer.session.sessionId.value, subjects).associate { it.userId to it.level }
+            val visible = withSingleQuery { visibility(session, subjects) }
+            assertEquals(subjects, visible.map { it.userId })
 
             assertEquals(
                 listOf(
-                    PresenceLevel.PRESENCE_LEVEL_FULL,
+                    PresenceLevel.PRESENCE_LEVEL_NONE,
                     PresenceLevel.PRESENCE_LEVEL_FULL,
                     PresenceLevel.PRESENCE_LEVEL_NONE,
-                    PresenceLevel.PRESENCE_LEVEL_NONE,
+                    PresenceLevel.PRESENCE_LEVEL_FULL,
                     PresenceLevel.PRESENCE_LEVEL_NONE,
                 ),
-                subjects.map { levels[it] },
+                visible.map { it.level },
             )
+            assertEquals(listOf(0L, seenAt.toEpochMilli(), 0L, 0L, 0L), visible.map { it.lastSeenUnixMs })
+            val missingSubject = withSingleQuery { visibility(session, listOf(missing)) }.single()
+            assertEquals(missing, missingSubject.userId)
+            assertEquals(PresenceLevel.PRESENCE_LEVEL_NONE, missingSubject.level)
             deletion.deleteChat(ChatId(chat.id), viewer.session.userId, RequestId(chat.id), DeletionScope.EVERYONE)
+            val formerChat = visibility(session, listOf(viewer.session.userId.value, member.session.userId.value))
             assertEquals(
-                PresenceLevel.PRESENCE_LEVEL_NONE,
-                visibility(viewer.session.sessionId.value, listOf(member.session.userId.value)).single().level,
+                listOf(PresenceLevel.PRESENCE_LEVEL_FULL, PresenceLevel.PRESENCE_LEVEL_NONE),
+                formerChat.map { it.level },
             )
         }
 
         @Test
-        fun `visibility requires a live session and bounded distinct subjects`() {
+        fun `presence reads reject malformed unknown expired and revoked sessions with their existing statuses`() {
             val viewer = credentials()
+            val expired = credentials()
+            val chat = chats.createGroup(viewer.session.userId, "Sessions", listOf(expired.session.userId))
+            val subjects = listOf(viewer.session.userId.value)
+            db.update(SESSIONS).set(SESSIONS.EXPIRES_AT, OffsetDateTime.now().minusHours(1))
+                .where(SESSIONS.TOKEN_HASH.eq(expired.session.sessionId.value)).execute()
             authentication.logout(viewer.token)
-            assertStatus(Status.Code.UNAUTHENTICATED) { visibilityCall(viewer.session.sessionId.value, listOf(newId()), it) }
+
+            assertStatus(Status.Code.UNAUTHENTICATED) { visibilityCall("invalid", subjects, it) }
+            assertStatus(Status.Code.UNAUTHENTICATED) { onlineCountCall("invalid", chat.id, 2, it) }
+            for (session in listOf("0".repeat(64), expired.session.sessionId.value, viewer.session.sessionId.value)) {
+                withSingleQuery {
+                    assertStatus(Status.Code.UNAUTHENTICATED) { visibilityCall(session, subjects, it) }
+                }
+                withSingleQuery {
+                    assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(session, chat.id, 2, it) }
+                }
+            }
+        }
+
+        @Test
+        fun `visibility requires bounded distinct subjects`() {
             val active = credentials().session.sessionId.value
             assertStatus(Status.Code.INVALID_ARGUMENT) { visibilityCall(active, emptyList(), it) }
             assertStatus(Status.Code.INVALID_ARGUMENT) { visibilityCall(active, List(501) { newId() }, it) }
@@ -134,17 +170,69 @@ class PresenceTests
             val chat = chats.createGroup(owner.session.userId, "Count", members.map { it.session.userId })
             val session = members.first().session.sessionId.value
 
-            val small = onlineCount(session, chat.id, 10)
-            assertEquals(4, small.memberCount)
-            assertEquals((members + owner).map { it.session.userId.value }.sorted(), small.memberIdsList)
+            for (limit in listOf(4, 5)) {
+                val small = withSingleQuery { onlineCount(session, chat.id, limit) }
+                assertEquals(4, small.memberCount)
+                assertEquals((members + owner).map { it.session.userId.value }.sorted(), small.memberIdsList)
+            }
 
-            val large = onlineCount(session, chat.id, 2)
-            assertEquals(4, large.memberCount)
-            assertEquals(emptyList<String>(), large.memberIdsList)
+            for (limit in listOf(2, 3)) {
+                val large = withSingleQuery { onlineCount(session, chat.id, limit) }
+                assertEquals(4, large.memberCount)
+                assertEquals(emptyList<String>(), large.memberIdsList)
+            }
 
             memberships.removeMember(ChatId(chat.id), owner.session.userId, members.first().session.userId)
-            assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(session, chat.id, 10, it) }
+            withSingleQuery {
+                assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(session, chat.id, 10, it) }
+            }
+            val remaining = onlineCount(owner.session.sessionId.value, chat.id, 3)
+            assertEquals(3, remaining.memberCount)
+            assertEquals((members.drop(1) + owner).map { it.session.userId.value }.sorted(), remaining.memberIdsList)
             assertStatus(Status.Code.INVALID_ARGUMENT) { onlineCountCall(session, chat.id, 201, it) }
+
+            deletion.deleteChat(ChatId(chat.id), owner.session.userId, RequestId(chat.id), DeletionScope.EVERYONE)
+            withSingleQuery {
+                assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(owner.session.sessionId.value, chat.id, 10, it) }
+            }
+        }
+
+        @Test
+        fun `a shared direct chat grants visibility and is ineligible for the group roster`() {
+            val viewer = credentials()
+            val peer = credentials()
+            val directChat = newId()
+            val session = viewer.session.sessionId.value
+            val peerId = peer.session.userId.value
+            db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.DIRECT_PAIR_KEY)
+                .values(directChat, ChatKind.DIRECT, "pair_$directChat").execute()
+            db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
+                .values(directChat, viewer.session.userId.value).values(directChat, peerId).execute()
+
+            assertEquals(PresenceLevel.PRESENCE_LEVEL_FULL, visibility(session, listOf(peerId)).single().level)
+            withSingleQuery {
+                assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(session, directChat, 200, it) }
+            }
+        }
+
+        private fun <T> withSingleQuery(action: () -> T): T {
+            var count = 0
+            val owner = Thread.currentThread()
+            val listener = object : ExecuteListener {
+                override fun executeStart(ctx: ExecuteContext) {
+                    if (Thread.currentThread() == owner) count++
+                }
+            }
+            val configuration = db.configuration()
+            val previous = configuration.executeListenerProviders()
+            configuration.set(*previous, DefaultExecuteListenerProvider(listener))
+            val result = try {
+                action()
+            } finally {
+                configuration.set(*previous)
+            }
+            assertEquals(1, count, "SQL statements per authorization call")
+            return result
         }
 
         private fun credentials() = authentication.register("presence_${newId().lowercase()}", "test-password")

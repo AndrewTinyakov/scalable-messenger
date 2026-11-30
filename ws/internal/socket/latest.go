@@ -9,6 +9,7 @@ import (
 
 	"messenger/ws/internal/grpcauth"
 	"messenger/ws/internal/latest"
+	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/protocol"
 )
 
@@ -194,7 +195,7 @@ func (p *latestCoordinator) watch(c *Connection, f protocol.Frame) error {
 func (c *Connection) watchLatest(base context.Context, f protocol.Frame) error {
 	p := c.server.latest
 	if p == nil {
-		return errors.New("latest subscriptions unavailable")
+		return monitoring.AtCommandStage(monitoring.LatestWatch, errors.New("latest subscriptions unavailable"))
 	}
 	ctx, cancel := context.WithTimeout(base, c.server.config.APITimeout)
 	defer cancel()
@@ -208,7 +209,7 @@ func (c *Connection) watchLatest(base context.Context, f protocol.Frame) error {
 	if c.ctx.Err() != nil {
 		p.engine.RemoveSubscriber(c)
 	}
-	return err
+	return monitoring.AtCommandStage(monitoring.LatestWatch, err)
 }
 
 func (c *Connection) UserID() string           { return c.session.UserID }

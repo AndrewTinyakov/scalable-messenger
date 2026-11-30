@@ -49,7 +49,7 @@ func (subscriptions *chatSubscriptions) joinSubscriptionBatch(base context.Conte
 			subscriptions.leave(chatID)
 		}
 		if err != nil {
-			return err
+			return monitoring.AtCommandStage(monitoring.GroupReauthorization, err)
 		}
 		if len(final.denied) > 0 {
 			return grpcauth.ErrUnauthorized
@@ -98,7 +98,7 @@ func (subscriptions *chatSubscriptions) joinGroup(base context.Context, item pro
 	}
 	cancel()
 	if err != nil {
-		return err
+		return monitoring.AtCommandStage(monitoring.RoomJoin, err)
 	}
 	if !subscriptions.allowGroupJoin(item.ChatID, grant) {
 		return grpcauth.ErrUnauthorized

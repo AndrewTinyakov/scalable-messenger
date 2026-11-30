@@ -1,3 +1,4 @@
+import { mergeSendTimings } from './send-timings.mjs';
 import { check, Measurements } from './transport.mjs';
 
 export function mergeReports(parts) {
@@ -18,6 +19,8 @@ export function mergeReports(parts) {
       ...totals, maximumRequestsPerSecond, peakPending,
       intervalMs: maximumRequestsPerSecond ? 1000 / maximumRequestsPerSecond : first.ticketAdmission.intervalMs,
     }))({ ...sum('ticketAdmission'), peakPending: Math.max(...parts.map(part => part.ticketAdmission.peakPending ?? 0)) }),
+    sendTimings: mergeSendTimings(parts),
+    readTimelinesOmitted: parts.reduce((total, part) => total + (part.readTimelinesOmitted ?? 0), 0),
     diagnostics: parts.flatMap(part => part.diagnostics ?? []).slice(0, 280),
     ...(first.verificationRawMetrics ? { verificationMetrics: Measurements.merge(parts.map(part => part.verificationRawMetrics)).report() } : {}),
     verificationRawMetrics: undefined,

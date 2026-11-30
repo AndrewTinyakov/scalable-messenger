@@ -88,7 +88,7 @@ func (c *Connection) admitSend(ctx context.Context) error {
 	}
 	c.server.metrics.SendAdmission.WithLabelValues(result).Observe(time.Since(started).Seconds())
 	if err != nil {
-		return fmt.Errorf("rate limit: %w", err)
+		return monitoring.AtCommandStage(monitoring.SendAdmission, err)
 	}
 	if !allowed {
 		return errRateLimited

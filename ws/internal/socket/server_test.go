@@ -200,7 +200,7 @@ func TestSocketErrorCodesKeepWireAndMetricValues(t *testing.T) {
 			server := newTestServer(t, config.Config{MaxGroupAuths: 1, QueueItems: 8, QueueBytes: 4096}, testDependencies(&sessionRooms{}))
 			connection := newConnection(server, nil, ticket.Identity{})
 			t.Cleanup(connection.Close)
-			connection.handleError(test.err, raceChatID)
+			connection.handleError(test.err, protocol.Frame{Type: protocol.FrameSend, RequestID: raceChatID})
 			frame := (<-connection.out).frame
 			if frame.Event().Type != protocol.EventError || frame.Event().Code != test.code || !strings.Contains(string(frame.Payload()), `"code":"`+test.wireCode+`"`) || frame.Event().RequestID != raceChatID {
 				t.Fatalf("error frame = %s", frame.Payload())

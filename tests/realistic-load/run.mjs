@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { ulid } from '../support/fixtures.mjs';
+import { defaultSampleEvery, SendTimings, sendTiming } from './send-timings.mjs';
+import { ReadTimelines } from './read-timelines.mjs';
 import { chatPath, Device, orderedMessages, pageSize } from './device.mjs';
 import { authenticate, messageText, workers } from './setup.mjs';
 import { resolveReference, schedule } from './schedule.mjs';
@@ -17,6 +19,7 @@ export class Run {
   reads = new Map();
   readFrontiers = new Map();
   readWork = new Map();
+  readTimelines = new ReadTimelines();
   verificationMetrics = new Measurements();
   diagnostics = [];
   background = new Set();
@@ -24,10 +27,12 @@ export class Run {
   failedSamples = [];
 
   early = new Map();
+  started = performance.now();
 
   constructor(plan, manifest, http, metrics, shard = { index: 0, count: 1 }) {
     Object.assign(this, { plan, manifest, http, metrics, shard, signal: http.controller.signal, capacity: http.options.capacity ?? 1 });
     this.remoteSightings = new Set();
+    this.sendTimings = new SendTimings(http.options.sampleEvery ?? defaultSampleEvery);
     this.devices = manifest.devices.map((devices, actor) => {
       const watchPace = { nextAt: 0 };
       return devices.map(credentials => new Device(this, credentials, actor, watchPace));
@@ -43,6 +48,10 @@ export class Run {
         (this.messages.has(result.messageId) && this.messages.get(result.messageId) !== record)) {
       metrics.count('correctness.conflictingTerminal');
       return;
+    }
+    if (live && record.timing && !record.liveSavedObserved) {
+      record.liveSavedObserved = true;
+      sendTiming(record, 'liveSaved');
     }
     if (record.saved) return;
     record.saved = {
@@ -121,6 +130,7 @@ export class Run {
       const value = record.actor === device.actor ? status.throughSequence : status.maxOtherReadSequence;
       if (greater(record.through, value)) continue;
       record.observed = true;
+      this.readTimelines.forget(record);
       record.observedAt = performance.now();
       if (record.confirmed) this.metrics.observe('read.propagated', record.observedAt - record.started);
     }
@@ -149,12 +159,19 @@ export class Run {
         finish(message);
       },
     };
+    this.sendTimings.start(record, this.started);
     this.sends.set(requestId, record);
     device.pendingSends.add(record);
     let abort;
     let timeout;
     try {
-      socket.send({ type: 'send', requestId, ...frame });
+      try {
+        socket.send({ type: 'send', requestId, ...frame });
+      } catch (error) {
+        if (record.timing) sendTiming(record, 'sendError', { code: error instanceof Fault ? error.code : 'unexpected' });
+        throw error;
+      }
+      if (record.timing) sendTiming(record, 'send');
       const wait = new Promise(resolve => {
         abort = () => resolve(null);
         this.signal.addEventListener('abort', abort, { once: true });
@@ -223,16 +240,21 @@ export class Run {
     };
     if (!this.reads.has(id)) this.reads.set(id, []);
     this.reads.get(id).push(record);
+    this.readTimelines.start(record, id);
     try {
       const progress = await device.change(chatPath(id) + '/reads', 'POST', { throughSequence: through });
       check(isSeq(progress?.throughSequence) && !greater(through, progress.throughSequence), 'readDidNotAdvance');
       record.confirmed = progress.throughSequence === through;
       if (greater(progress.throughSequence, this.readFrontiers.get(key) ?? '0')) this.readFrontiers.set(key, progress.throughSequence);
       this.metrics.count(record.confirmed ? 'read.frontierConfirmed' : 'read.noop');
+      if (record.confirmed) this.readTimelines.confirmed(record);
       if (record.confirmed && record.observed) this.metrics.observe('read.propagated', record.observedAt - record.started);
       this.metrics.observe('read.accepted', performance.now() - record.started);
     } finally {
-      if (!record.confirmed) this.reads.set(id, this.reads.get(id).filter(candidate => candidate !== record));
+      if (!record.confirmed) {
+        this.readTimelines.forget(record);
+        this.reads.set(id, this.reads.get(id).filter(candidate => candidate !== record));
+      }
     }
   }
 
@@ -478,6 +500,7 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
   };
   if (plan.profile.ramp) metrics.startStages(plan.profile.ramp.stages);
   sampleRss();
+  state.started = startAt === undefined ? performance.now() : startAt - performance.timeOrigin;
   const rssTimer = setInterval(sampleRss, 1000);
   let scheduleResult;
   let correctness;
@@ -514,7 +537,8 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
       [persona.name, plan.population.filter(user => user.persona === persona.name).length])),
     sessions: plan.sessions.length, plannedActions: actions.length,
     schedule: { ...scheduleResult, lagLimitMs: plan.profile.timing.lagLimitMs },
-    diagnostics: state.diagnostics, verificationMetrics: state.verificationMetrics.report(),
+    trafficStartedAt: startAt ?? performance.timeOrigin + state.started, sendTimings: state.sendTimings.report(),
+    diagnostics: state.diagnostics, readTimelinesOmitted: state.readTimelines.omitted, verificationMetrics: state.verificationMetrics.report(),
     ...(shard.count > 1 ? { verificationRawMetrics: state.verificationMetrics.raw() } : {}),
     ticketAdmission: http.tickets.report(), failedActionSamples: state.failedSamples, correctness, passed, metrics: metrics.report(),
     ...(shard.count > 1 ? { rawMetrics: metrics.raw() } : {}),

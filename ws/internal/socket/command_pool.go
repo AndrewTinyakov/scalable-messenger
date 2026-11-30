@@ -132,7 +132,7 @@ func (pool *commandPool) execute(connection *Connection, command queuedCommand) 
 	workers := metrics.CommandWorkers.WithLabelValues(pool.class.String())
 	workers.Inc()
 	ctx, cancel := context.WithDeadline(connection.ctx, command.deadline)
-	err := ctx.Err()
+	err := monitoring.AtCommandStage(monitoring.CommandQueue, ctx.Err())
 	if err == nil {
 		err = connection.handleContext(ctx, command.frame)
 	}
@@ -144,6 +144,6 @@ func (pool *commandPool) execute(connection *Connection, command queuedCommand) 
 	}
 	metrics.CommandService.WithLabelValues(kind, result).Observe(time.Since(started).Seconds())
 	if err != nil && connection.ctx.Err() == nil {
-		connection.handleError(err, command.frame.RequestID)
+		connection.handleError(err, command.frame)
 	}
 }

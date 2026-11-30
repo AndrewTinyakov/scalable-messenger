@@ -374,3 +374,134 @@ test('selected history repair resumes mutation changes from its snapshot cursor'
   assert.equal(device.view(id).messages[0].messageVersion, '2');
   assert.deepEqual(Object.keys(state.metrics.failures), []);
 });
+
+test('a qualifying state frontier propagates while initial history is blocked', async () => {
+  const id = ulid();
+  const state = fixture(async () => ({ ...counters('4'), ownReadThrough: '3' }));
+  const device = state.devices[0][0];
+  device.selected = { id };
+  const opening = deferred();
+  device.view(id).ready = opening.promise;
+  const blocked = deferred();
+  const historyStarted = deferred();
+  device.catchUp = async () => { historyStarted.resolve(); await blocked.promise; };
+  const read = { actor: 0, through: '3', started: performance.now(), confirmed: true,
+    devices: [device], selections: new Map([[device, device.selection]]) };
+  state.reads.set(id, [read]);
+
+  const syncing = device.sync(id, { primary: true });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(device.view(id).reads, '3');
+    assert.equal(read.observed, true);
+    opening.resolve();
+    await historyStarted.promise;
+    assert.equal(read.observed, true);
+  } finally {
+    opening.resolve();
+    blocked.resolve();
+    await syncing;
+  }
+});
+
+test('a state request from an old selection cannot satisfy a read in a reopened chat', async () => {
+  const id = ulid();
+  const response = deferred();
+  const state = fixture(() => response.promise);
+  const device = state.devices[0][0];
+  device.selected = { id };
+  Object.assign(device.view(id), { loaded: true, baseline: '4', changesAfter: '0' });
+  const syncing = device.sync(id, { primary: true });
+  device.endSelection();
+  const read = { actor: 0, through: '3', started: performance.now(), confirmed: true,
+    devices: [device], selections: new Map([[device, device.selection]]) };
+  state.reads.set(id, [read]);
+  response.resolve({ ...counters('4'), ownReadThrough: '3' });
+  await syncing;
+  assert.equal(device.view(id).reads, '0');
+  assert.equal(read.observed, undefined);
+});
+
+test('send timings distinguish queue receipt, unknown publish, status results and live save', async () => {
+  const chatId = ulid();
+  const messageId = ulid();
+  const state = fixture(async (_, path) => {
+    assert.equal(path, '/sends/status');
+    return { results: [{ requestId, result }] };
+  });
+  state.sendTimings.sampleEvery = 1;
+  const device = state.devices[0][0];
+  let requestId;
+  device.requireSocket = () => ({ send(frame) { requestId = frame.requestId; } });
+  const sending = state.send(device, performance.now(), chatId, { body: 'fixture' }, []);
+  device.onFrame({ type: 'error', requestId, code: 'PUBLISH_UNKNOWN' });
+  device.onFrame({ type: 'queued', requestId });
+  let result = { status: 'UNKNOWN' };
+  await device.reconcile();
+  result = { status: 'SAVED', chatId, messageId, sequence: '1' };
+  await device.reconcile();
+  await sending;
+  state.notification(device, { requestId, chatId, messageId, sequence: '1' });
+
+  const [timing] = state.sendTimings.report().requests;
+  assert.equal(timing.requestId, requestId);
+  assert.equal(timing.outcome, 'saved');
+  assert.deepEqual(timing.events.map(({ kind, outcome, code }) => [kind, outcome ?? code ?? null]), [
+    ['send', null], ['gatewayError', 'PUBLISH_UNKNOWN'], ['queued', null],
+    ['status', 'UNKNOWN'], ['status', 'SAVED'], ['liveSaved', null],
+  ]);
+  assert.ok(timing.events.every((event, index, events) => event.atMs >= (events[index - 1]?.atMs ?? 0)));
+});
+
+test('a confirmed read missing after five seconds retains its peer state timeline', async () => {
+  const id = ulid();
+  const state = fixture(async () => counters('4'));
+  state.actions = [];
+  const device = state.devices[0][0];
+  device.selected = { id };
+  Object.assign(device.view(id), { loaded: true, baseline: '4', changesAfter: '0' });
+  const closingPeer = new device.constructor(state, { deviceId: 'closing' }, 0);
+  closingPeer.selected = { id };
+  const read = { actor: 0, through: '3', started: performance.now(), confirmed: true,
+    devices: [device, closingPeer], selections: new Map([[device, device.selection], [closingPeer, closingPeer.selection]]) };
+  state.reads.set(id, [read]);
+  state.readTimelines.start(read, id);
+  state.readTimelines.confirmed(read);
+  await closingPeer.close();
+  device.onFrame({ type: 'reads_changed', chatId: id });
+  await device.view(id).readCheck;
+  state.trafficCutoff = read.started + 5000;
+  state.measurementCutoff = new Map([[device, { selection: device.selection }]]);
+  const report = await state.verify();
+  assert.equal(report.readPropagationMissing, 1);
+  const [peer, closed] = state.diagnostics.find(row => row.kind === 'readPropagationMissing').timeline.peers;
+  assert.deepEqual(closed.events.map(event => event.kind), ['selectionEnded']);
+  assert.equal(peer.initial.baseline, '4');
+  assert.deepEqual(peer.events.map(event => event.kind), ['readsChanged', 'stateRequested', 'stateReceived']);
+  assert.equal(peer.events.at(-1).ownReadThrough, '0');
+});
+
+test('ending the last selected peer at the dwell boundary keeps the missed-read timeline', async t => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const state = fixture(async () => ({}));
+  state.actions = [];
+  const id = ulid();
+  const device = state.devices[0][0];
+  device.selected = { id };
+  const read = { actor: 0, through: '1', started: now, confirmed: true,
+    devices: [device], selections: new Map([[device, device.selection]]) };
+  const younger = { ...read, started: now + 1 };
+  state.reads.set(id, [read, younger]);
+  state.readTimelines.start(read, id);
+  state.readTimelines.start(younger, id);
+  now += 5000;
+  await device.close();
+  const result = await state.verify();
+
+  assert.equal(result.readPropagationMissing, 1);
+  assert.equal(result.readPropagationInterrupted, 1);
+  assert.equal(state.readTimelines.report(younger), null);
+  const [peer] = state.diagnostics.find(row => row.kind === 'readPropagationMissing').timeline.peers;
+  assert.deepEqual(peer.events, [{ kind: 'selectionEnded', elapsedMs: 5000 }]);
+});

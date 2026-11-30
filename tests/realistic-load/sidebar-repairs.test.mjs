@@ -145,6 +145,43 @@ test('latest revocation fences pending and running work and prevents an older di
   assert.deepEqual(device.directory.map(row => [row.id, row.lastSequence]), [[other, '43']]);
 });
 
+test('latest revocation checks a selected chat and closes it only when the detail request denies access', async t => {
+  for (const authorized of [true, false]) {
+    await t.test(authorized ? 'authorized' : 'removed', async t => {
+      const { device, calls } = fixture(t, path => {
+        if (path.startsWith('/chats?')) return { chats: [row(other)] };
+        if (!authorized) throw new Fault('http404');
+        return { id, members: [{ id: user }], memberCount: 3 };
+      });
+      const chat = device.directory[0];
+      device.selected = chat;
+      device.subscribedTo = id;
+      device.confirmedStreams.add(id);
+      device.onFrame(revoked);
+      await drain(device);
+      assert.equal(calls.filter(([, path]) => path === '/chats/' + id).length, 1);
+      assert.equal(device.selected, authorized ? chat : null);
+      assert.equal(device.subscribedTo, authorized ? id : null);
+      assert.equal(device.confirmedStreams.has(id), authorized);
+      assert.deepEqual(device.directory.map(row => row.id), [other]);
+    });
+  }
+});
+
+test('a failed directory refresh releases work for a newer invalidation', async t => {
+  const first = deferred();
+  let pages = 0;
+  const { device, calls } = fixture(t, () => ++pages === 1 ? first.promise : { chats: [row(other, '43')] });
+  device.onFrame({ type: 'membership_changed', chatId: other });
+  await turn();
+  device.onFrame({ type: 'membership_changed', chatId: other });
+  first.reject(new Fault('http503'));
+  await turn();
+  await drain(device);
+  assert.deepEqual(calls.map(([, path]) => path), ['/chats?limit=100', '/chats?limit=100']);
+  assert.deepEqual(device.directory.map(row => [row.id, row.lastSequence]), [[other, '43']]);
+});
+
 test('an exact estimate repair keeps its quiet delay and detail request', async t => {
   const { device, calls } = fixture(t, () => ({ ...row(id), ...summary(id, '44'), members: [{ id: user }] }));
   device.onFrame({ ...value, items: [{ ...value.items[0], skipped: 2, data: { ...value.items[0].data, sequence: '44' } }] });
@@ -160,14 +197,18 @@ test('an exact estimate repair keeps its quiet delay and detail request', async 
 });
 
 test('a transient batch failure backs off and a rejected batch releases the queue', async t => {
+  const first = deferred();
   let attempts = 0;
   const { device, calls, metrics } = fixture(t, () => {
-    if (++attempts === 1) throw new Fault('http503');
+    if (++attempts === 1) return first.promise;
     if (attempts === 2) throw new Fault('http400');
     return { summaries: [summary(other)] };
   });
   device.onFrame(stale);
   t.mock.timers.tick(700);
+  await turn();
+  device.onFrame(stale);
+  first.reject(new Fault('http503'));
   await drain(device);
   t.mock.timers.tick(999);
   assert.equal(calls.length, 1);
@@ -185,15 +226,17 @@ test('a transient batch failure backs off and a rejected batch releases the queu
 
 test('overflow falls back to the directory and keeps the next batch within the API limit', async t => {
   const rows = Array.from({ length: 101 }, (_, index) => row(String(index).padStart(26, '0')));
+  let pages = 0;
   const { device, calls, metrics } = fixture(t, path => path === '/chats/summaries'
-    ? { summaries: [] } : { chats: rows.slice(1) });
-  device.directory = rows;
-  for (const row of rows) device.onFrame({ type: 'chat_preferences_changed', chatId: row.id });
-  t.mock.timers.tick(500);
+    ? { summaries: [] } : { chats: ++pages === 1 ? rows.slice(0, 100) : rows.slice(1) });
+  await device.refreshDirectory();
+  for (const row of rows) device.onFrame({ ...stale, items: [{ ...stale.items[0], channel: `group:${row.id}:latest` }] });
+  t.mock.timers.tick(700);
   await drain(device);
   t.mock.timers.tick(700);
   await drain(device);
   assert.deepEqual(calls, [
+    ['GET', '/chats?limit=100', undefined],
     ['GET', '/chats?limit=100', undefined],
     ['POST', '/chats/summaries', { chatIds: rows.slice(1, 100).map(row => row.id) }],
   ]);
@@ -210,7 +253,8 @@ test('roster details from an old selection or membership generation cannot insta
   });
   Object.defineProperty(device, 'connected', { value: true });
   device.refreshPresence = device.sidebar = () => {};
-  device.sync = async () => {};
+  const stateChecks = [];
+  device.sync = async id => { stateChecks.push(id); };
   const chat = device.directory[0];
   device.selected = chat;
   const first = device.refreshFeatures(chat, true);
@@ -221,11 +265,14 @@ test('roster details from an old selection or membership generation cannot insta
   oldSelection.resolve({ id, members: [{ id: other }], memberCount: 3 });
   await first;
   assert.deepEqual(chat.members, []);
+  assert.deepEqual(stateChecks, []);
   const second = device.refreshFeatures(chat, true);
   device.onFrame({ type: 'membership_changed', chatId: id });
   oldMembership.resolve({ id, members: [{ id: other }], memberCount: 3 });
   await second;
   assert.deepEqual(chat.members, []);
+  assert.deepEqual(stateChecks, [id]);
+  chat.members = [{ id: other }];
   await device.refreshFeatures(chat, true);
   assert.deepEqual(chat.members, [{ id: user }]);
   assert.equal(calls.filter(([, path]) => path === '/chats/' + id).length, 3);

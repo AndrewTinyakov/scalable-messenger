@@ -41,6 +41,7 @@ export class SidebarRepairs {
   revision = 0;
   directoryApplied = 0;
   directoryFence = 0;
+  resetRevision = 0;
   directoryDirty = false;
   overflow = false;
   failures = 0;
@@ -119,16 +120,22 @@ export class SidebarRepairs {
   refreshDirectoryLater() {
     if (this.closed) return;
     this.directoryDirty = true;
-    this.device.backgroundTask('sidebar.directory', async () => {
+    const key = 'sidebar.directory';
+    if (this.device.refreshes.has(key)) return;
+    let started = false;
+    void this.device.backgroundTask(key, async () => {
+      started = true;
       while (this.directoryDirty && !this.closed) {
         this.directoryDirty = false;
         await this.device.refreshDirectory();
       }
+    }).finally(() => {
+      if (started && this.directoryDirty) this.refreshDirectoryLater();
     });
   }
 
   queue(id, jitter, sequence = null) {
-    if (this.closed || !this.row(id)) return;
+    if (this.closed) return;
     const requested = this.inFlight.get(id);
     if (sequence !== null && requested != null && !greater(sequence, requested)) return;
     const previous = this.pending.get(id);
@@ -183,8 +190,9 @@ export class SidebarRepairs {
       }
       this.failures = 0;
     } catch (error) {
-      if (this.closed || !fallback && !this.inFlight.size) return;
+      if (this.closed || revision < this.resetRevision) return;
       if (error instanceof Fault && /^(network|http(429|500|502|503|504)|httpCapacity)$/.test(error.code)) {
+        if (!fallback && !this.inFlight.size && !this.pending.size && !this.overflow) return;
         this.failures++;
         this.metrics.count('sidebar.summaryRetry');
         if (fallback) this.overflow = true;
@@ -194,7 +202,7 @@ export class SidebarRepairs {
         }
       } else {
         this.failures = 0;
-        this.metrics.failure('sidebar.summary', error);
+        if (fallback || this.inFlight.size) this.metrics.failure('sidebar.summary', error);
       }
     } finally {
       this.inFlight.clear();
@@ -208,6 +216,6 @@ export class SidebarRepairs {
     this.inFlight.clear();
     this.directoryDirty = this.overflow = false;
     this.failures = 0;
-    this.directoryFence = this.begin();
+    this.directoryFence = this.resetRevision = this.begin();
   }
 }

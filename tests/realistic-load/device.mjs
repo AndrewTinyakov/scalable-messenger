@@ -1,8 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_PRESENCE_TARGETS, validDateTime } from '../features-load/presence.mjs';
 import { ulid } from '../support/fixtures.mjs';
-import { SidebarRepairs } from './sidebar-repairs.mjs';
 import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
+import { SidebarRepairs } from './sidebar-repairs.mjs';
 
 const LINGER_MS = 120_000;
 const LINGER_MAX = 3;
@@ -84,6 +84,7 @@ export class Device {
   connectionRevision = 0;
   appRevision = 0;
   rosterRevision = 0;
+  dirtyRosters = new WeakSet();
 
   constructor(state, credentials, actor, watchPace = { nextAt: 0 }) {
     Object.assign(this, { state, credentials, actor, watchPace });
@@ -751,24 +752,42 @@ export class Device {
 
   async refreshFeatures(chat, force = false) {
     if (!chat || !this.connected) return;
-    const selection = this.selection;
+    const selected = this.selectionOwner(chat);
     const row = this.directory.find(item => item.id === chat.id);
-    if (chat.members.length === 0 || (row && row.memberCount !== chat.memberCount)) {
-      const request = ++this.rosterRevision;
-      const current = () => !this.sidebarRepairs || this.selected === chat && selection === this.selection && request === this.rosterRevision;
-      try {
-        const details = await this.get(chatPath(chat.id));
-        if (!current()) return;
-        check(details?.id === chat.id && Array.isArray(details.members), 'invalidChatMembers');
-        chat.members = details.members;
-        chat.memberCount = details.memberCount;
-      } catch (error) {
-        if (current()) throw error;
-        return;
-      }
+    if (this.dirtyRosters.has(chat) || chat.members.length === 0 || (row && row.memberCount !== chat.memberCount)) {
+      await this.refreshRoster(chat, selected);
     }
+    if (!selected()) return;
     if (this.selected === chat) this.refreshPresence();
     if (force || this.view(chat.id).stateAt === null || performance.now() - this.view(chat.id).stateAt >= STATE_CHECK_MS) await this.sync(chat.id);
+  }
+
+  selectionOwner(chat) {
+    const selection = this.selection;
+    return () => !this.sidebarRepairs || this.selected === chat && this.selection === selection;
+  }
+
+  markRosterDirty(chat) {
+    this.rosterRevision++;
+    this.dirtyRosters.add(chat);
+  }
+
+  async refreshRoster(chat, selected) {
+    if (!selected()) return;
+    const request = ++this.rosterRevision;
+    const current = () => selected() && (!this.sidebarRepairs || request === this.rosterRevision);
+    try {
+      const details = await this.get(chatPath(chat.id));
+      if (!current()) return;
+      check(details?.id === chat.id && Array.isArray(details.members), 'invalidChatMembers');
+      chat.members = details.members;
+      chat.memberCount = details.memberCount;
+      this.dirtyRosters.delete(chat);
+    } catch (error) {
+      if (!current()) return;
+      if (this.sidebarRepairs && error instanceof Fault && error.code === 'http404') this.revokeSidebarRow(chat.id, true);
+      else throw error;
+    }
   }
 
   async openChat(chat, started) {
@@ -879,7 +898,7 @@ export class Device {
       return;
     }
     if (this.sidebarRepairs && ['membership_changed', 'member_removed'].includes(type) && this.selected?.id === chatId) {
-      this.rosterRevision++;
+      this.markRosterDirty(this.selected);
     }
     if (type === 'history_changed' && frame.memberSeq !== undefined) this.fencePreviews(chatId, frame.sequence);
     if (type === 'message_saved') {
@@ -946,20 +965,29 @@ export class Device {
   }
 
   revokeSidebarRow(id, closeSelection) {
-    if (this.selected?.id === id) {
-      this.rosterRevision++;
+    this.sidebarRepairs.revoke(id);
+    const chat = this.selected;
+    if (chat?.id === id) {
       if (closeSelection) {
         this.endSelection();
         this.selected = null;
         this.subscribedTo = null;
-        this.refreshPresence();
+      } else {
+        const key = 'sidebar.revoked/' + id + '/' + this.selection;
+        if (!this.refreshes.has(key)) {
+          this.markRosterDirty(chat);
+          const selected = this.selectionOwner(chat);
+          this.backgroundTask(key, () => this.refreshRoster(chat, selected));
+        }
       }
     }
     if (closeSelection) {
       this.resumeStream(id);
       this.confirmedStreams.delete(id);
     }
-    this.sidebarRepairs.revoke(id);
-    if (this.phase === 'open') this.sidebar();
+    if (this.phase === 'open') {
+      this.refreshPresence();
+      this.sidebar();
+    }
   }
 }

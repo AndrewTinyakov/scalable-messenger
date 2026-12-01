@@ -501,7 +501,6 @@ describe('command-named watch failures', () => {
     failed('watch_online_count')
     await vi.advanceTimersByTimeAsync(1000)
     store.watchOnlineCount(id(8), 4)
-    expect(store.getSnapshot().onlineCounts.has(id(9))).toBe(true)
     await vi.advanceTimersByTimeAsync(2000)
     expect(counts()).toEqual([{ type: 'watch_online_count', version: 1, chatId: id(8) }])
     expect(store.getSnapshot().onlineCounts.has(id(9))).toBe(false)
@@ -562,18 +561,16 @@ describe('command-named watch failures', () => {
     await settle()
     store.setReleased(true)
     sent = []
-    for (const type of ['membership_changed', 'member_removed'])
-      store.onEvent({
-        type,
-        version: 1,
-        chatId: id(9),
-        memberId: id(5),
-        eventId: id(6),
-        room: `group:${id(9)}`,
-        epoch: 'e',
-        streamId: '1-0',
-        seq: '2',
-      } as never)
+    const live = { version: 1, room: `group:${id(9)}`, epoch: 'e', streamId: '1-0' } as const
+    store.onEvent({ ...live, type: 'membership_changed', chatId: id(9), eventId: id(6), seq: '2' })
+    store.onEvent({
+      ...live,
+      type: 'member_removed',
+      chatId: id(9),
+      memberId: id(5),
+      eventId: id(7),
+      seq: '3',
+    })
     await vi.advanceTimersByTimeAsync(10_000)
     expect(sent).toEqual([])
   })
@@ -596,5 +593,62 @@ describe('command-named watch failures', () => {
     } finally {
       Error.stackTraceLimit = limit
     }
+  })
+
+  it('keeps only the wanted group count however a release, clear and switch interleave', async () => {
+    const cached = () => [...store.getSnapshot().onlineCounts.keys()]
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.setReleased(true)
+    expect(cached()).toEqual([id(9)])
+    store.watchOnlineCount(id(8), 4)
+    expect(cached()).toEqual([])
+    store.setReleased(false)
+    await vi.advanceTimersByTimeAsync(2000)
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(8), online: 1, members: 4 })
+    failed('watch_online_count')
+    store.setReleased(true)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(counts().at(-1)).toEqual({ type: 'watch_online_count', version: 1 })
+    expect(cached()).toEqual([id(8)])
+    store.watchOnlineCount(id(9), 3)
+    expect(cached()).toEqual([])
+  })
+
+  it('does not restart the backoff for an error that arrives after its retry is due', async () => {
+    await settle()
+    for (let n = 0; n < 8; n++) store.setReleased(n % 2 === 0)
+    failed('watch_presence')
+    failed('watch_online_count')
+    sent = []
+    for (let step = 0; step < 200 && resets().length === 0; step++)
+      await vi.advanceTimersByTimeAsync(50)
+    expect(counts()).toEqual([])
+    const late = Date.now()
+    failed('watch_online_count')
+    for (let step = 0; step < 100 && counts().length === 0; step++)
+      await vi.advanceTimersByTimeAsync(100)
+    expect(counts()).toHaveLength(1)
+    expect(Date.now() - late).toBeLessThan(2000)
+  })
+
+  it('charges a reset once when its count frame is refused after the presence frame', async () => {
+    let accepted = 0
+    store = new PresenceStore(Date.now, () => 0)
+    store.setReleased(true)
+    store.connect((frame) => {
+      if (frame.type === 'watch_online_count') return false
+      accepted++
+      return true
+    })
+    expect(accepted).toBe(1)
+    store.setReleased(false)
+    sent = []
+    store.connect((frame) => sent.push(frame))
+    for (let n = 10; n < 14; n++) {
+      store.watch('header', header, [id(n)])
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(sent).toHaveLength(3)
   })
 })

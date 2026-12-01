@@ -21,6 +21,7 @@ type Event struct {
 	Epoch                string           `json:"epoch,omitempty"`
 	StreamID             string           `json:"streamId,omitempty"`
 	Code                 ErrorCode        `json:"code,omitempty"`
+	Command              FrameType        `json:"command,omitempty"`
 	MessageVersion       string           `json:"messageVersion,omitempty"`
 	Seq                  string           `json:"seq,omitempty"`
 	MemberSeq            string           `json:"memberSeq,omitempty"`

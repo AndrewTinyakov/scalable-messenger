@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
@@ -118,6 +118,10 @@ test('server socket frame schemas preserve durable and replay metadata', () => {
     type: 'recovery_failed', version: 1, chatId: savedEvent.chatId,
   }), true, JSON.stringify(socketRecoveryFailed.errors));
   assert.equal(socketError({ type: 'error', version: 1, code: 'INVALID_FRAME' }), true, JSON.stringify(socketError.errors));
+  for (const name of ['socket-watch-presence-error', 'socket-watch-online-count-error']) {
+    assert.equal(socketError(readJSON(`fixtures/valid/${name}.json`)), true, JSON.stringify(socketError.errors));
+  }
+  assert.equal(socketError(readJSON('fixtures/invalid/socket-error-unknown-command.json')), false);
   assert.equal(socketSaved({ ...savedEvent, ...cursor, sequence: 9007199254740993 }), false);
   assert.equal(socketRejected({ ...rejectedEvent, ...cursor, reason: 'MAYBE' }), false);
   assert.equal(socketQueued({ type: 'queued', version: 1, requestId: savedEvent.requestId }), false);
@@ -380,4 +384,14 @@ test('ordered same-conversation send envelopes carry per-item identity', () => {
   assert.equal(socketSendBatch({ ...frame, items: [{ requestId: frame.items[0].requestId, body: 'x', forwardFromChatId: batch.chatId }] }), false);
   assert.equal(batchCommand({ ...batch, items: [] }), false);
   assert.equal(batchCommand({ ...batch, items: [{ ...batch.items[0], extra: true }] }), false);
+});
+
+test('socket error commands name exactly the client frame types', () => {
+  const frames = readdirSync(new URL('schemas/socket/frame/', root))
+    .map((file) => YAML.parse(readFileSync(new URL(`schemas/socket/frame/${file}`, root), 'utf8')))
+    .filter((schema) => schema['x-messenger-direction'] === 'client')
+    .map((schema) => schema.properties.type.const);
+  const commands = YAML.parse(readFileSync(new URL('schemas/socket/frame/error-v1.yaml', root), 'utf8')).properties.command.enum;
+  assert.deepEqual([...commands].sort(), [...frames].sort());
+  assert.equal(new Set(commands).size, commands.length);
 });

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 const (
 	messengerSubprotocol = "messenger"
 	sendBatchSubprotocol = "messenger-send-batch.v1"
+	commandErrorsOffer   = "messenger-command-errors.v1"
 	ticketSubprotocol    = "messenger-ticket."
 	maxTicketBytes       = 4096
 )
@@ -79,6 +81,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request) {
 	if ws.Subprotocol() == sendBatchSubprotocol {
 		c.sendBatchMaxItems = s.config.SendBatchMaxItems
 	}
+	c.commandErrors = offersCommandErrors(r)
 	h.admission = handshakeAdmissionTransferred
 	if !s.register(c) {
 		c.Close()
@@ -297,6 +300,10 @@ func (s *Server) subprotocols() []string {
 		return []string{sendBatchSubprotocol, messengerSubprotocol}
 	}
 	return []string{messengerSubprotocol}
+}
+
+func offersCommandErrors(r *http.Request) bool {
+	return slices.Contains(websocket.Subprotocols(r), commandErrorsOffer)
 }
 
 func ticketProtocol(r *http.Request) string {

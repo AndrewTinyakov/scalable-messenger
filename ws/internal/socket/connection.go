@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"messenger/ws/internal/generated/messaging"
 	"messenger/ws/internal/grpcauth"
 	"messenger/ws/internal/protocol"
 	"messenger/ws/internal/rabbitmq"
@@ -48,6 +49,7 @@ type Connection struct {
 	presence          connectionPresence
 	visible           atomic.Bool
 	sendBatchMaxItems int
+	commandErrors     bool
 }
 
 func newConnection(server *Server, socket *websocket.Conn, session ticket.Identity) *Connection {
@@ -205,7 +207,7 @@ func (c *Connection) readLoop() {
 			err = errSendBatchUnavailable
 		}
 		if err != nil {
-			c.errorEach(protocol.ErrorInvalidFrame, frame.RequestIDs())
+			c.errorEach(protocol.ErrorInvalidFrame, frame)
 			continue
 		}
 		switch frame.Type {
@@ -259,22 +261,35 @@ func (c *Connection) handleError(err error, frame protocol.Frame) {
 	if code == protocol.ErrorDependencyUnavailable {
 		c.server.metrics.RecordDependencyFailure(frame.Type, err)
 	}
-	c.errorEach(code, frame.RequestIDs())
+	c.errorEach(code, frame)
 }
 
-func (c *Connection) errorEach(code protocol.ErrorCode, requestIDs []string) {
+func (c *Connection) errorEach(code protocol.ErrorCode, frame protocol.Frame) {
+	command := c.failedCommand(frame.Type)
+	requestIDs := frame.RequestIDs()
 	if len(requestIDs) == 0 {
-		c.error(code, "")
+		c.commandError(code, "", command)
 		return
 	}
 	for _, requestID := range requestIDs {
-		c.error(code, requestID)
+		c.commandError(code, requestID, command)
 	}
 }
 
+func (c *Connection) failedCommand(frame protocol.FrameType) protocol.FrameType {
+	if _, known := messaging.FrameShapes[frame]; c.commandErrors && known {
+		return frame
+	}
+	return ""
+}
+
 func (c *Connection) error(code protocol.ErrorCode, requestID string) {
+	c.commandError(code, requestID, "")
+}
+
+func (c *Connection) commandError(code protocol.ErrorCode, requestID string, command protocol.FrameType) {
 	c.server.metrics.RecordFrameError(code)
-	c.Enqueue(protocol.Event{Type: protocol.EventError, Version: 1, Code: code, RequestID: requestID})
+	c.Enqueue(protocol.Event{Type: protocol.EventError, Version: 1, Code: code, RequestID: requestID, Command: command})
 }
 
 func (c *Connection) noteClose(code int, reason string) {

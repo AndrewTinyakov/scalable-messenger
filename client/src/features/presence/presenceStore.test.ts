@@ -774,4 +774,39 @@ describe('command-named watch failures', () => {
     store.watchOnlineCount(id(9), 3)
     expect(store.getSnapshot().onlineCounts.get(id(9))).toEqual({ online: 2, members: 3 })
   })
+
+  it('keeps the accepted group count through a legacy resync until its replacement is sent', async () => {
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.watchOnlineCount(id(8), 4)
+    store.onEvent({ type: 'error', version: 1, code: 'RATE_LIMITED' })
+    sent = []
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sent).toEqual([{ type: 'watch_presence', version: 1, reset: true, add: [id(1)] }])
+    store.watchOnlineCount(id(9), 3)
+    expect(store.getSnapshot().onlineCounts.get(id(9))).toEqual({ online: 2, members: 3 })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(counts()).toEqual([{ type: 'watch_online_count', version: 1, chatId: id(9) }])
+  })
+
+  it('resends the count after a legacy resync even when the group is unchanged', async () => {
+    await settle()
+    store.onEvent({ type: 'error', version: 1, code: 'RATE_LIMITED' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(counts()).toEqual([{ type: 'watch_online_count', version: 1, chatId: id(9) }])
+  })
+
+  it('keeps the accepted group count when a release accepts the presence reset but refuses the clear', async () => {
+    let refusing = false
+    store = new PresenceStore(Date.now, () => jitter)
+    store.connect((frame) => !(refusing && frame.type === 'watch_online_count') && sent.push(frame))
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.watchOnlineCount(id(8), 4)
+    refusing = true
+    store.setReleased(true)
+    expect(sent).toEqual([{ type: 'watch_presence', version: 1, reset: true, add: [] }])
+    store.watchOnlineCount(id(9), 3)
+    expect(store.getSnapshot().onlineCounts.get(id(9))).toEqual({ online: 2, members: 3 })
+  })
 })

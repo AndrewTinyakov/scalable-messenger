@@ -142,8 +142,10 @@ export class PresenceStore {
   }
 
   private resetWatches(send: ((frame: OutgoingSocketFrame) => void) | null) {
-    this.countSent = this.countWanted === undefined ? undefined : null
-    this.pruneCounts()
+    if (send === null || send !== this.send) {
+      this.countSent = this.countWanted === undefined ? undefined : null
+      this.pruneCounts()
+    }
     this.countResend = false
     this.countRetry.phase = 'idle'
     this.send = send
@@ -343,7 +345,7 @@ export class PresenceStore {
     if (this.resyncAt !== undefined) {
       if (now < this.resyncAt) return this.schedule(this.resyncAt)
       this.resync(send)
-      if (!this.released && this.countSent === undefined) this.countSent = null
+      if (!this.released) this.countResend = true
       return this.schedule(this.now())
     }
     const presenceWaiting = this.retryPending(this.presenceRetry, now)

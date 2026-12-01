@@ -101,6 +101,7 @@ export class PresenceStore {
     const key = chatId ? `${chatId}:${members}` : undefined
     if (key === this.countWanted) return
     this.countWanted = key
+    this.pruneCounts()
     this.schedule(this.now())
   }
 
@@ -123,11 +124,15 @@ export class PresenceStore {
     this.countSent = key
     this.countResend = false
     this.countRetry.phase = 'idle'
-    const kept = [key, this.countWanted].map((value) => value?.split(':')[0])
-    const replaced = [...this.onlineCounts.keys()].filter((chatId) => !kept.includes(chatId))
-    if (!replaced.length) return
+    this.pruneCounts()
+  }
+
+  private pruneCounts() {
+    const kept = [this.countWanted, this.countSent].map((value) => value?.split(':')[0])
+    const stale = [...this.onlineCounts.keys()].filter((chatId) => !kept.includes(chatId))
+    if (!stale.length) return
     this.onlineCounts = new Map(this.onlineCounts)
-    replaced.forEach((chatId) => this.onlineCounts.delete(chatId))
+    stale.forEach((chatId) => this.onlineCounts.delete(chatId))
     this.publish()
   }
 
@@ -138,6 +143,7 @@ export class PresenceStore {
 
   private resetWatches(send: ((frame: OutgoingSocketFrame) => void) | null) {
     this.countSent = this.countWanted === undefined ? undefined : null
+    this.pruneCounts()
     this.countResend = false
     this.countRetry.phase = 'idle'
     this.send = send
@@ -152,6 +158,7 @@ export class PresenceStore {
     this.spend(this.now())
     if (this.released) {
       send({ type: 'watch_online_count', version: 1 })
+      if (this.send !== send) return
       this.countSentTo(undefined)
     }
     this.schedule(this.now())
@@ -350,6 +357,7 @@ export class PresenceStore {
       const resend = this.countResend || this.countRetry.phase === 'ready'
       if (!countWaiting && (resend || this.countSent !== undefined)) {
         send({ type: 'watch_online_count', version: 1 })
+        if (this.send !== send) return
         this.countSentTo(undefined)
         this.spend(now)
       }
@@ -376,6 +384,7 @@ export class PresenceStore {
     if (!countWaiting && (resend || this.countWanted !== this.countSent)) {
       const chatId = this.countWanted?.split(':')[0]
       send({ type: 'watch_online_count', version: 1, ...(chatId ? { chatId } : {}) })
+      if (this.send !== send) return
       this.countSentTo(this.countWanted)
       this.spend(now)
       this.schedule(now)

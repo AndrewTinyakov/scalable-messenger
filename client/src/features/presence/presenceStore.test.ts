@@ -741,4 +741,37 @@ describe('command-named watch failures', () => {
     }
     expect(sent).toHaveLength(3)
   })
+
+  it('drops a cleared group count once the selection moves on while released', async () => {
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.setReleased(true)
+    expect(store.getSnapshot().onlineCounts.has(id(9))).toBe(true)
+    store.watchOnlineCount(id(8), 4)
+    store.watchOnlineCount(id(9), 3)
+    expect(store.getSnapshot().onlineCounts.has(id(9))).toBe(false)
+  })
+
+  it('drops a count whose watch ended with the socket once another chat is open', async () => {
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.connect(null)
+    store.watchOnlineCount(undefined)
+    store.connect((frame) => sent.push(frame))
+    store.watchOnlineCount(id(9), 3)
+    expect(store.getSnapshot().onlineCounts.has(id(9))).toBe(false)
+  })
+
+  it('keeps the live group count when its replacement is refused', async () => {
+    let refusing = false
+    store = new PresenceStore(Date.now, () => jitter)
+    store.connect((frame) => !refusing && sent.push(frame))
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    refusing = true
+    store.watchOnlineCount(id(8), 4)
+    await vi.advanceTimersByTimeAsync(2000)
+    store.watchOnlineCount(id(9), 3)
+    expect(store.getSnapshot().onlineCounts.get(id(9))).toEqual({ online: 2, members: 3 })
+  })
 })

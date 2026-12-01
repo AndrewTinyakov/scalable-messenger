@@ -130,17 +130,19 @@ test('presence checks fresh snapshots on reconnect and allows in-flight updates 
   assert.equal(metrics.failures['socket.decode/framePresence'], undefined);
   assert.equal(device.socket.presence.receive({
     type: 'presence', version: 1, statuses: [{ userId: groupMember, online: true }],
-  }, performance.now() + 10000), false);
+  }, performance.now() + 10000), null);
+  assert.equal(metrics.counts['presence.lateFrames'], 2);
   assert.deepEqual(await stopCount, { type: 'watch_online_count', version: 1 });
   await status(peer, chatId, true);
-  assert.equal(metrics.failures['socket.decode/framePresence'], 1);
+  assert.equal(metrics.failures['socket.decode/unwatchedPresence'], 1);
 
   peer = await connect();
   assert.deepEqual(await nextFrame(peer, refreshPresence), reset);
   await device.close();
   assert.equal(metrics.counts['presence.snapshotChecks'], 2);
   assert.equal(metrics.counts['presence.snapshotPassed'], 1);
-  assert.equal(metrics.failures['presence.snapshot/missing'], 1);
+  assert.equal(metrics.counts['presence.snapshotInterrupted'], 1);
+  assert.equal(metrics.failures['presence.snapshot/missing'], undefined);
 });
 
 test('a watch retry from a replaced socket never reaches the replacement', { timeout: 8000 }, async () => {

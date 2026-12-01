@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_PRESENCE_TARGETS, validDateTime } from '../features-load/presence.mjs';
 import { ulid } from '../support/fixtures.mjs';
+import { retryableSendErrors } from './send-recovery.mjs';
 import { checkSendStatuses, sendTiming } from './send-timings.mjs';
 import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
 import { SidebarRepairs } from './sidebar-repairs.mjs';
@@ -11,6 +12,9 @@ const LINGER_RATE_WINDOW_MS = 10_000;
 const LINGER_MAX_RATE = 3;
 const STATE_CHECK_MS = 60_000;
 const LIVE_ONLINE_COUNT_MAX_MEMBERS = 200;
+const PRESENCE_RETRY_MS = 3000;
+const PRESENCE_RETRY_MAX_MS = 48_000;
+const PRESENCE_RETRY_QUIET_MS = 60_000;
 const statusCodes = new Set(['INVALID_FRAME', 'RATE_LIMITED', 'ROOM_LIMIT', 'UNAUTHORIZED', 'DEPENDENCY_UNAVAILABLE', 'PUBLISH_UNKNOWN', 'PUBLISH_FAILED']);
 const rejections = new Set(['NOT_A_MEMBER', 'CHAT_NOT_FOUND', 'RECIPIENT_NOT_FOUND', 'INVALID_RECIPIENT', 'EMPTY_BODY',
   'BODY_TOO_LONG', 'REQUEST_ID_CONFLICT', 'PROCESSING_FAILED', 'INVALID_REPLY_TARGET', 'INVALID_FORWARD_SOURCE']);
@@ -46,8 +50,12 @@ const recoveryState = (selection, view) => ({ selection, installation: view.inst
 
 export class Device {
   pendingSends = new Set();
+  sendLifetime = new AbortController();
+  connectionWaiters = new Set();
   socket = null;
   selected = null;
+  forwardSelection = null;
+  navigation = 0;
   foreground = true;
   directory = [];
   views = new Map();
@@ -62,6 +70,9 @@ export class Device {
   attemptedChannels = null;
   watchRetry = null;
   watchRetries = 0;
+  presenceRetry = null;
+  presenceRetryDelay = PRESENCE_RETRY_MS;
+  lastPresenceErrorAt = -Infinity;
   connection = 0;
   selection = 0;
   selectionEndedAt = new Map();
@@ -94,7 +105,8 @@ export class Device {
     if (state.http?.options?.sidebarRepair !== 'historical') this.sidebarRepairs = new SidebarRepairs(this);
   }
 
-  get connected() { return this.socket?.opened && this.socket.ws.readyState === WebSocket.OPEN; }
+  get connected() { return this.socket?.opened && !this.socket.signal?.aborted && this.socket.ws.readyState === WebSocket.OPEN; }
+  get plannedChat() { return this.forwardSelection?.destination ?? this.selected; }
 
   get(path, args) {
     return this.state.http.request(this.credentials, args ? query(path, args) : path);
@@ -295,6 +307,19 @@ export class Device {
     return this.socket;
   }
 
+  waitForConnection(signal) {
+    if (this.connected || signal.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+      const ready = () => {
+        this.connectionWaiters.delete(ready);
+        signal.removeEventListener('abort', ready);
+        resolve();
+      };
+      this.connectionWaiters.add(ready);
+      signal.addEventListener('abort', ready, { once: true });
+    });
+  }
+
   offerWatch(frame) {
     if (!this.connected) return;
     this.watch.set(frame.type, frame);
@@ -314,7 +339,7 @@ export class Device {
   }
 
   refreshPresence() {
-    if (!this.connected) return;
+    if (!this.connected || this.presenceRetry) return;
     const directPeers = this.directory.filter(chat => chat.kind === 'DIRECT').flatMap(chat => chat.members);
     const memberIds = [...(this.selected?.members ?? []), ...directPeers]
       .map(member => member.id).filter(id => id !== this.credentials.userId);
@@ -329,9 +354,30 @@ export class Device {
     const chat = this.selected;
     const countChat = chat?.kind === 'GROUP' && chat.memberCount >= 1 && chat.memberCount <= LIVE_ONLINE_COUNT_MAX_MEMBERS
       ? chat.id : null;
-    if (countChat !== (this.socket.onlineCountChat ?? null)) {
+    if (countChat !== this.socket.onlineCountChat) {
       this.offerWatch({ type: 'watch_online_count', ...(countChat ? { chatId: countChat } : {}) });
     } else this.watch.delete('watch_online_count');
+  }
+
+  resyncPresence() {
+    if (!this.connected) return;
+    const now = performance.now();
+    if (now - this.lastPresenceErrorAt >= PRESENCE_RETRY_QUIET_MS) this.presenceRetryDelay = PRESENCE_RETRY_MS;
+    this.lastPresenceErrorAt = now;
+    if (this.presenceRetry) return;
+    const socket = this.socket;
+    const wait = this.presenceRetryDelay + this.actor % 1000;
+    this.presenceRetryDelay = Math.min(this.presenceRetryDelay * 2, PRESENCE_RETRY_MAX_MS);
+    socket.resetPresence();
+    this.watch.delete('watch_presence');
+    this.watch.delete('watch_online_count');
+    this.presenceRetry = setTimeout(() => {
+      this.presenceRetry = null;
+      if (this.socket !== socket || !this.connected || this.state.acceptingEvents === false) return;
+      this.state.metrics.count('presence.resyncs');
+      this.refreshPresence();
+    }, wait);
+    this.presenceRetry.unref();
   }
 
   setForeground(foreground) {
@@ -376,6 +422,10 @@ export class Device {
 
   resetWatchState() {
     this.cancelWatchRetry();
+    clearTimeout(this.presenceRetry);
+    this.presenceRetry = null;
+    this.presenceRetryDelay = PRESENCE_RETRY_MS;
+    this.lastPresenceErrorAt = -Infinity;
     this.watchedChannels = null;
     this.attemptedChannels = null;
     this.watchRequest = null;
@@ -450,6 +500,7 @@ export class Device {
       if (this.socket) {
         this.connection++;
         this.endSelection();
+        this.resetForward();
         this.subscribedTo = null;
         this.watch.clear();
         this.resetWatchState();
@@ -464,6 +515,7 @@ export class Device {
         await socket.open();
         check(revision === this.connectionRevision, 'socketClosed');
         if (!this.foreground) this.send({ type: 'activity', active: false, visible: false });
+        for (const ready of this.connectionWaiters) ready();
       } catch (error) {
         await socket.close();
         if (this.socket === socket) this.socket = null;
@@ -475,7 +527,9 @@ export class Device {
   disconnect() {
     this.connectionRevision++;
     this.connection++;
+    this.socket?.retire?.();
     this.endSelection();
+    this.resetForward();
     this.subscribedTo = null;
     this.watch.clear();
     this.resetWatchState();
@@ -510,10 +564,14 @@ export class Device {
 
   async close() {
     this.phase = 'closed';
+    this.navigation++;
+    this.sendLifetime.abort();
+    this.sendLifetime = new AbortController();
     for (const timer of this.estimates.values()) clearTimeout(timer);
     this.estimates.clear();
     this.cancelWatchRetry();
     this.forgetStreams();
+    this.forwardSelection = null;
     this.selected = null;
     this.watch.clear();
     this.summaries.clear();
@@ -522,7 +580,7 @@ export class Device {
   }
 
   subscribe(chat) {
-    if (!this.connected) return;
+    if (!chat || !this.connected) return;
     const view = this.view(chat.id);
     if (view.dismissed !== '0') this.send({ type: 'dismissed', chatId: chat.id, sequence: view.dismissed });
     const room = chat.kind === 'GROUP' ? 'group:' + chat.id : 'user:' + this.credentials.userId;
@@ -816,6 +874,36 @@ export class Device {
   }
 
   async openChat(chat, started) {
+    const navigation = ++this.navigation;
+    if (typeof chat === 'function') chat = await chat();
+    if (navigation !== this.navigation) return;
+    this.forwardSelection = null;
+    return this.selectChat(chat, started);
+  }
+
+  beginForward(destination, navigation, connection) {
+    if (!this.connected || this.navigation !== navigation || this.connection !== connection || this.plannedChat?.id !== destination.id) return null;
+    return this.forwardSelection = { destination };
+  }
+
+  openForwardSource(owner, chat) {
+    if (owner && this.forwardSelection === owner) return this.selectChat(chat, performance.now());
+  }
+
+  restoreForward(owner) {
+    if (!owner || this.forwardSelection !== owner) return;
+    this.forwardSelection = null;
+    if (owner.destination && this.selected?.id !== owner.destination.id) {
+      return this.selectChat(owner.destination, performance.now());
+    }
+  }
+
+  resetForward() {
+    this.selected = this.plannedChat;
+    this.forwardSelection = null;
+  }
+
+  async selectChat(chat, started) {
     if (this.selected?.id === chat.id && (this.view(chat.id).ready || this.view(chat.id).changesAfter !== null)) {
       await this.view(chat.id).ready;
       this.state.metrics.observe('chatOpen.firstPageReady', performance.now() - started);
@@ -869,19 +957,43 @@ export class Device {
     view.detached = view.messages.find(message => message.id === result.anchorMessageId) ?? anchor;
   }
 
-  async reconcile() {
-    const incomplete = [...this.pendingSends].filter(record => !record.saved && !record.rejected);
-    if (!incomplete.length) return;
-    const batch = incomplete.slice(0, 100);
-    const result = await checkSendStatuses(batch, 'traffic', () =>
-      this.change('/sends/status', 'POST', { requestIds: batch.map(send => send.requestId) }));
-    check(Array.isArray(result?.results) && result.results.length <= 100);
-    for (const row of result.results) {
-      const record = this.state.sends.get(row.requestId);
-      if (record?.device !== this) continue;
-      if (row.result?.status === 'SAVED') this.state.saved(record, row.result, false);
-      if (row.result?.status === 'REJECTED') record.finish(null, 'rejectedByStatus');
+  async reconcile(target) {
+    while (target?.statusCheck) {
+      const { work, attempt } = target.statusCheck;
+      const result = (await work).get(target.requestId);
+      if (result !== 'UNKNOWN' || attempt === target.attempt) return result;
     }
+    const incomplete = [...this.pendingSends].filter(record => !record.saved && !record.rejected);
+    if (!incomplete.length || target && !incomplete.includes(target)) return;
+    const batch = [target, ...incomplete.filter(record => record !== target)]
+      .filter(record => record && !record.statusCheck).slice(0, 100);
+    if (batch.length) {
+      const work = this.sendStatuses(batch).finally(() => {
+        for (const record of batch) record.statusCheck = null;
+      });
+      for (const record of batch) record.statusCheck = { work, attempt: record.attempt };
+    }
+    if (target) return (await target.statusCheck.work).get(target.requestId);
+    await join([...new Set(incomplete.map(record => record.statusCheck?.work).filter(Boolean))]);
+  }
+
+  async sendStatuses(batch) {
+    const requestIds = batch.map(record => record.requestId);
+    this.state.metrics.count('send.statusRequests');
+    const response = await checkSendStatuses(batch, 'traffic', () =>
+      this.change('/sends/status', 'POST', { requestIds }));
+    check(Array.isArray(response?.results) && response.results.length === batch.length, 'invalidSendStatuses');
+    const results = new Map(response.results.map(row => [row?.requestId, row?.result]));
+    for (const requestId of requestIds) {
+      check(['SAVED', 'REJECTED', 'UNKNOWN'].includes(results.get(requestId)?.status), 'invalidSendStatuses');
+    }
+    for (const record of batch) {
+      const result = results.get(record.requestId);
+      if (result.status === 'SAVED') this.state.saved(record, result, false);
+      if (result.status === 'REJECTED') record.finish(null, 'rejectedByStatus');
+      results.set(record.requestId, result.status);
+    }
+    return results;
   }
 
   onFrame(frame) {
@@ -889,6 +1001,10 @@ export class Device {
     const { metrics } = this.state;
     const { type, chatId } = frame;
     metrics.count('frame.' + type);
+    if (type === 'error') {
+      metrics.failure('socket.server', new Fault(statusCodes.has(frame.code) ? frame.code : 'socketError'));
+      if (!frame.requestId && ['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE'].includes(frame.code)) this.resyncPresence();
+    }
     if (type === 'queued') {
       const record = this.state.sends?.get(frame.requestId);
       if (record?.device === this && record.timing) sendTiming(record, 'queued');
@@ -992,21 +1108,28 @@ export class Device {
         const code = type === 'error' ? frame.code : frame.reason;
         const outcome = statusCodes.has(code) || rejections.has(code) ? code : 'sendRejected';
         if (record.timing) sendTiming(record, type === 'error' ? 'gatewayError' : 'sendRejected', { code: outcome });
-        if (code !== 'PUBLISH_UNKNOWN') record.finish(null, outcome);
+        if (type === 'error' && retryableSendErrors.has(code)) {
+          if (code !== 'PUBLISH_UNKNOWN') record.wake?.abort();
+        } else record.finish(null, outcome);
       }
-    } else if (type === 'error') {
-      metrics.failure('socket.server', new Fault(statusCodes.has(frame.code) ? frame.code : 'socketError'));
     }
   }
 
   revokeSidebarRow(id, closeSelection) {
     this.sidebarRepairs.revoke(id);
+    if (closeSelection && this.forwardSelection?.destination?.id === id) {
+      if (this.selected && this.selected.id !== id && this.connected) this.leaveStream(this.selected);
+      this.selected = this.forwardSelection.destination;
+      this.forwardSelection = null;
+    }
     const chat = this.selected;
     if (chat?.id === id) {
       if (closeSelection) {
         this.endSelection();
         this.selected = null;
         this.subscribedTo = null;
+        const owner = this.forwardSelection;
+        if (owner) this.backgroundTask('live.forwardRestore', () => this.restoreForward(owner));
       } else {
         const key = 'sidebar.revoked/' + id + '/' + this.selection;
         if (!this.refreshes.has(key)) {

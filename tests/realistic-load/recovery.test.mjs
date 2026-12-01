@@ -123,10 +123,11 @@ test('final status detects a rejection after a saved result without changing tra
   device.requireSocket = () => ({ send() {} });
   const sending = state.send(device, performance.now(), id, { body: 'fixture' }, []);
   record = [...state.sends.values()][0];
+  record.finish(null);
+  await assert.rejects(sending, { code: 'sendPending' });
   await state.finishTraffic();
   const frozen = JSON.stringify(state.metrics.raw());
   const verified = await state.verify();
-  await sending;
   assert.equal(verified.saved, 1);
   assert.equal(verified.duplicates, 1);
   assert.equal(JSON.stringify(state.metrics.raw()), frozen);

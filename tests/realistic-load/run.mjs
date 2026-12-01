@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { ulid } from '../support/fixtures.mjs';
 import { defaultSampleEvery, SendTimings, sendTiming } from './send-timings.mjs';
+import { deliverSend } from './send-recovery.mjs';
 import { ReadTimelines } from './read-timelines.mjs';
 import { chatPath, Device, orderedMessages, pageSize } from './device.mjs';
 import { authenticate, messageText, workers } from './setup.mjs';
@@ -136,55 +137,8 @@ export class Run {
     }
   }
 
-  async send(device, due, chatId, frame, expected) {
-    const socket = device.requireSocket();
-    const lag = Math.max(0, performance.now() - due);
-    this.metrics.observe('send.wireSchedulingLag', lag);
-    if (lag > this.plan.profile.timing.lagLimitMs) this.metrics.count('lagExceeded');
-    const requestId = ulid();
-    let finish;
-    const done = new Promise(resolve => { finish = resolve; });
-    const record = {
-      requestId, device, chatId, expected, received: new Map(),
-      group: this.roster.get(chatId)?.kind === 'GROUP',
-      lifecycles: new Map(expected.map(recipient =>
-        [recipient, this.roster.get(chatId)?.kind === 'GROUP' ? recipient.selection : recipient.connection])),
-      sent: performance.now(), body: frame.body,
-      finish: (message, rejected) => {
-        device.pendingSends.delete(record);
-        if (rejected) {
-          if (record.saved) (this.acceptingEvents === false ? this.verificationMetrics : this.metrics).count('correctness.conflictingTerminal');
-          record.rejected = rejected;
-        }
-        finish(message);
-      },
-    };
-    this.sendTimings.start(record, this.started);
-    this.sends.set(requestId, record);
-    device.pendingSends.add(record);
-    let abort;
-    let timeout;
-    try {
-      try {
-        socket.send({ type: 'send', requestId, ...frame });
-      } catch (error) {
-        if (record.timing) sendTiming(record, 'sendError', { code: error instanceof Fault ? error.code : 'unexpected' });
-        throw error;
-      }
-      if (record.timing) sendTiming(record, 'send');
-      const wait = new Promise(resolve => {
-        abort = () => resolve(null);
-        this.signal.addEventListener('abort', abort, { once: true });
-        timeout = setTimeout(abort, 8000);
-      });
-      await Promise.race([done, wait]);
-      if (!record.saved && !record.rejected && !this.signal.aborted) await device.reconcile();
-      if (!record.saved) throw new Fault(record.rejected ?? 'sendPending');
-      return record.saved;
-    } finally {
-      clearTimeout(timeout);
-      if (abort) this.signal.removeEventListener('abort', abort);
-    }
+  send(device, due, chatId, frame, expected) {
+    return deliverSend(this, device, due, chatId, frame, expected);
   }
 
   expected(id, actor, peer) {
@@ -210,18 +164,20 @@ export class Run {
     return result;
   }
 
-  read(device, id) {
+  read(device, id, ownership = { navigation: device.navigation, connection: device.connection, socketSignal: device.socket?.signal }) {
     const key = device.actor + '/' + id;
-    const next = (this.readWork.get(key) ?? Promise.resolve()).catch(() => {}).then(() => this.readAccount(device, id));
+    const next = (this.readWork.get(key) ?? Promise.resolve()).catch(() => {}).then(() => this.readAccount(device, id, ownership));
     this.readWork.set(key, next);
     return next.finally(() => { if (this.readWork.get(key) === next) this.readWork.delete(key); });
   }
 
-  async readAccount(device, id) {
-    if (!device.foreground || device.selected?.id !== id) return;
+  async readAccount(device, id, { navigation, connection, socketSignal }) {
+    const current = () => device.foreground && device.plannedChat?.id === id &&
+      device.navigation === navigation && device.connection === connection && !socketSignal?.aborted;
+    if (!current()) return;
     const view = device.view(id);
     await view.ready;
-    if (view.detached) return;
+    if (!current() || view.detached) return;
     const message = view.messages.findLast(message => message.senderId !== device.credentials.userId);
     if (!message || !greater(message.sequence, view.reads)) return;
     const through = message.sequence;
@@ -285,16 +241,21 @@ export class Run {
     }
   }
 
-  async direct(device, action, due) {
+  async direct(device, action, due, { navigation, lifetime }) {
+    const current = () => device.navigation === navigation && !lifetime.aborted;
     const peer = this.manifest.devices[action.peer][0];
     const result = await device.get('/users', { query: peer.username });
     check(Array.isArray(result) ? result.some(user => user.id === peer.userId) : result?.users?.some(user => user.id === peer.userId), 'lookupMissingPeer');
+    check(!lifetime.aborted, 'socketClosed');
     const saved = await this.send(device, due, null, {
       recipientId: peer.userId, body: this.stamped(messageText(action.bytes, action.textSeed)),
     }, this.expected(null, action.actor, action.peer));
     this.roster.set(saved.chatId, { kind: 'DIRECT', members: [action.actor, action.peer] });
+    if (!current()) return saved;
     await device.refreshDirectory();
-    await device.openChat(await this.knownChat(device, saved.chatId), performance.now());
+    if (!current()) return saved;
+    const chat = await this.knownChat(device, saved.chatId);
+    if (current()) await device.openChat(chat, performance.now());
     return saved;
   }
 
@@ -317,13 +278,40 @@ export class Run {
     await join([device.get(path), device.get(path + '/members', { limit: 50 })]);
   }
 
+  async forward(device, due, destination, sourceIndex, { navigation, connection, lifetime }) {
+    const source = this.manifest.chats[sourceIndex];
+    const owner = device.beginForward(destination, navigation, connection);
+    let sent;
+    try {
+      const chat = await this.knownChat(device, source);
+      await device.openForwardSource(owner, chat);
+      const seed = this.plan.chats[sourceIndex].history.length;
+      const page = await device.get(chatPath(source) + '/messages', { beforeSeq: String(seed + 1), limit: pageSize });
+      const message = orderedMessages(page, source).at(-1);
+      check(message && !greater(message.sequence, String(seed)), 'forwardSourceUnavailable');
+      check(!lifetime.aborted, 'socketClosed');
+      sent = this.send(device, due, destination.id, {
+        chatId: destination.id, body: message.body,
+        forwardFromChatId: source, forwardFromMessageId: message.id,
+      }, this.expected(destination.id, device.actor));
+    } catch (error) {
+      sent = Promise.reject(error);
+    }
+    const [saved] = await join([sent, device.restoreForward(owner)]);
+    return saved;
+  }
+
   async perform(action, due) {
     const device = this.devices[action.actor][action.device];
     const id = action.chat === null ? null : this.manifest.chats[action.chat];
     const path = id && chatPath(id);
     const { type } = action;
+    const plannedChat = device.plannedChat;
+    const { navigation, connection } = device;
+    const socketSignal = device.socket?.signal;
+    const lifetime = device.sendLifetime.signal;
     if (id && !['chatOpen', 'disconnect', 'reconnect', 'background', 'foreground'].includes(type)) {
-      check(device.selected?.id === id, 'plannedChatUnavailable');
+      check(plannedChat?.id === id, 'plannedChatUnavailable');
       await device.view(id).ready;
     }
     switch (type) {
@@ -338,19 +326,21 @@ export class Run {
           device.catchUp(id), device.refreshFeatures(device.selected, true),
         ]);
       case 'disconnect': return device.disconnect();
-      case 'reconnect':
+      case 'reconnect': {
         await device.connect();
-        device.subscribe(device.selected);
+        const chat = device.selected;
+        device.subscribe(chat);
         device.refreshPresence();
         device.backgroundTask('sidebar.initial', async () => {
           await delay(250, undefined, { signal: this.signal });
           device.sidebar();
         });
-        await join([device.catchUp(id), device.refreshFeatures(device.selected, true), device.reconcile()]);
+        await join([chat && device.catchUp(chat.id), device.refreshFeatures(chat, true), device.reconcile()]);
         this.metrics.observe('reconnect.caughtUp', performance.now() - due);
         return;
-      case 'chatOpen': return device.openChat(await this.knownChat(device, id), due);
-      case 'chatRefresh': return device.refreshFeatures(device.selected);
+      }
+      case 'chatOpen': return device.openChat(() => this.knownChat(device, id), due);
+      case 'chatRefresh': return device.refreshFeatures(plannedChat);
       case 'scroll': {
         const first = device.view(id).messages[0];
         check(first, 'unresolvedReference');
@@ -382,29 +372,16 @@ export class Run {
           return;
         }
       }
-      case 'read': return this.read(device, id);
+      case 'read': return this.read(device, id, { navigation, connection, socketSignal });
       case 'send': {
         const reply = action.reference && await this.reference(action, device, id);
+        check(!lifetime.aborted, 'socketClosed');
         return this.send(device, due, id, {
           chatId: id, body: this.stamped(messageText(action.bytes, action.textSeed)),
           ...(reply ? { replyToMessageId: reply.id } : {}),
         }, this.expected(id, action.actor));
       }
-      case 'forward': {
-        const source = this.manifest.chats[action.source];
-        const destination = device.selected;
-        await device.openChat(await this.knownChat(device, source), performance.now());
-        const seed = this.plan.chats[action.source].history.length;
-        const page = await device.get(chatPath(source) + '/messages', { beforeSeq: String(seed + 1), limit: pageSize });
-        const message = orderedMessages(page, source).at(-1);
-        check(message && !greater(message.sequence, String(seed)), 'forwardSourceUnavailable');
-        const sent = this.send(device, due, id, {
-          chatId: id, body: message.body,
-          forwardFromChatId: source, forwardFromMessageId: message.id,
-        }, this.expected(id, action.actor));
-        const [saved] = await join([sent, device.openChat(destination, performance.now())]);
-        return saved;
-      }
+      case 'forward': return this.forward(device, due, plannedChat, action.source, { navigation, connection, lifetime });
       case 'edit':
       case 'deleteSelf':
       case 'deleteEveryone': return this.editOrDelete(device, action, id, path);
@@ -414,7 +391,7 @@ export class Run {
       }
       case 'pinMessage': {
         const message = await this.reference(action, device, id);
-        const scope = device.selected.kind === 'DIRECT' ? 'SELF' : 'EVERYONE';
+        const scope = plannedChat.kind === 'DIRECT' ? 'SELF' : 'EVERYONE';
         await device.change(path + '/pins/' + message.id, 'PUT', { scope });
         return device.get(path + '/pins', { limit: 50 });
       }
@@ -423,7 +400,7 @@ export class Run {
       case 'unread': return device.change(path + '/unread-mark', 'PUT');
       case 'sessions': return device.get('/auth/sessions');
       case 'lookup': return device.get('/users', { query: this.manifest.devices[action.peer][0].username });
-      case 'direct': return this.direct(device, action, due);
+      case 'direct': return this.direct(device, action, due, { navigation, lifetime });
       case 'group': return this.group(device, action);
       case 'logout': return device.session(async () => {
         await device.change('/auth/logout', 'POST');
@@ -531,7 +508,7 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
     !metrics.counts.lagExceeded && !correctness.missing && !correctness.pending &&
     !correctness.duplicates && !correctness.durableMismatches && !correctness.durableUnverified && !correctness.recipientsMissing && !correctness.readPropagationMissing;
   return {
-    format: 'messenger-realistic-load-report-v2', profile: plan.profile.name, seed: plan.seed, shard,
+    format: 'messenger-realistic-load-report-v2', driverRevision: 3, profile: plan.profile.name, seed: plan.seed, shard,
     users: plan.population.length, durationMs: plan.profile.durationMs,
     population: Object.fromEntries(plan.profile.personas.map(persona =>
       [persona.name, plan.population.filter(user => user.persona === persona.name).length])),

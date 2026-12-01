@@ -224,8 +224,14 @@ test('shard reports merge into the same totals as one combined run', () => {
   assert.equal(merged.schedule.lagLimitMs, 1500);
   assert.equal(merged.passed, false);
   assert.equal(merged.sidebarRepair, 'historical');
+  assert.equal(merged.driverRevision, 1);
   const batched = parts.map((part, index) => ({ ...report(part, index), sidebarRepair: 'batched' }));
   assert.equal(mergeReports(batched).sidebarRepair, 'batched');
+  const corrected = batched.map(part => ({ ...part, driverRevision: 2 }));
+  assert.equal(mergeReports(corrected).driverRevision, 2);
+  for (const pair of [[batched[0], corrected[1]], [corrected[0], batched[1]]]) {
+    assert.throws(() => mergeReports(pair), { code: 'driverRevisionMismatch' });
+  }
   assert.throws(() => mergeReports([report(parts[0], 0), batched[1]]), { code: 'sidebarRepairMismatch' });
   assert.throws(() => mergeReports([report(parts[0], 0), report(parts[1], 0)]));
   assert.throws(() => mergeReports([report(parts[0], 0), { ...report(parts[1], 1), fingerprint: 'other plan' }]));

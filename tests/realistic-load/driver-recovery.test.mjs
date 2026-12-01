@@ -1,0 +1,328 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+import WebSocket, { WebSocketServer } from 'ws';
+import { ulid } from '../support/fixtures.mjs';
+import { Run } from './run.mjs';
+import { Fault, Measurements } from './transport.mjs';
+
+const deferred = () => Promise.withResolvers();
+const action = (type, chat, fields = {}) => ({ type, chat, actor: 0, device: 0, ...fields });
+
+function fixture(request) {
+  const metrics = new Measurements();
+  const chats = Array.from({ length: 3 }, (_, id) => ({ id, kind: 'DIRECT', members: [0], history: [{}] }));
+  const ids = chats.map(() => ulid());
+  const state = new Run({ chats, profile: { timing: { lagLimitMs: 1500 } } }, {
+    chats: ids, devices: [[{ userId: ulid() }]],
+  }, { request, options: {}, controller: new AbortController(), metrics }, metrics);
+  const device = state.devices[0][0];
+  const rows = ids.map(id => ({ id, kind: 'DIRECT', members: [] }));
+  device.directory = rows;
+  device.selected = rows[0];
+  device.view(ids[0]).changesAfter = '0';
+  return { state, device, ids, rows, metrics };
+}
+
+function forwardFixture() {
+  const result = fixture(async () => { throw new Error('Unexpected HTTP request'); });
+  const { state, device } = result;
+  const sent = [];
+  const page = id => ({ messages: [{ id: ulid(), chatId: id, sequence: '1', messageVersion: '1', senderId: ulid(), body: 'seeded text' }],
+    coverageThroughSequence: '1', mutationSeq: '0', visibilitySeq: '0' });
+  const attach = () => {
+    device.socket = {
+      opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {},
+      send(frame) {
+        sent.push(frame);
+        if (frame.type === 'send') state.saved(state.sends.get(frame.requestId), { chatId: frame.chatId, messageId: ulid(), sequence: '2' }, true);
+      },
+    };
+  };
+  attach();
+  device.refreshFeatures = async () => {};
+  device.refreshChanges = () => {};
+  device.view(result.ids[0]).messages = page(result.ids[0]).messages;
+  return { ...result, sent, page, attach };
+}
+
+test('a forward leaves overlapping sends and reads on their planned chat and respects a newer selection', { timeout: 2000 }, async () => {
+  const { state, device, ids, sent, page } = forwardFixture();
+  const entered = deferred();
+  const seeded = deferred();
+  const reads = [];
+  device.get = async (path, args) => {
+    const id = path.split('/')[2];
+    if (args.beforeSeq) {
+      entered.resolve();
+      await seeded.promise;
+    }
+    return page(id);
+  };
+  device.change = async (path, method, body) => {
+    reads.push({ path, method, body });
+    return body;
+  };
+  const forward = state.perform(action('forward', 0, { source: 1 }), performance.now());
+  await entered.promise;
+  assert.equal(device.selected.id, ids[1]);
+  await Promise.all([
+    state.perform(action('send', 0, { bytes: 32, textSeed: 1 }), performance.now()),
+    state.perform(action('read', 0), performance.now()),
+  ]);
+  assert.deepEqual(reads, [{ path: '/chats/' + ids[0] + '/reads', method: 'POST', body: { throughSequence: '1' } }]);
+  await state.perform(action('chatOpen', 2), performance.now());
+  seeded.resolve();
+  await forward;
+  assert.equal(device.selected.id, ids[2]);
+  assert.deepEqual(sent.filter(frame => frame.type === 'send').map(frame => [frame.chatId, frame.forwardFromChatId]), [
+    [ids[0], undefined], [ids[0], ids[1]],
+  ]);
+  await assert.rejects(state.perform(action('send', 0), performance.now()), { code: 'plannedChatUnavailable' });
+  await device.close();
+});
+
+test('overlapping forwards release only their own selection and a blip keeps the planned destination', { timeout: 2000 }, async () => {
+  const { state, device, ids, rows, sent, page, attach } = forwardFixture();
+  const entered = [deferred(), deferred()];
+  const seeded = [deferred(), deferred()];
+  device.get = async (path, args) => {
+    const id = path.split('/')[2];
+    if (args.beforeSeq) {
+      const index = ids.indexOf(id) - 1;
+      entered[index].resolve();
+      await seeded[index].promise;
+    }
+    return page(id);
+  };
+  const first = state.perform(action('forward', 0, { source: 1 }), performance.now());
+  await entered[0].promise;
+  const second = state.perform(action('forward', 0, { source: 2 }), performance.now());
+  await entered[1].promise;
+  seeded[0].resolve();
+  await first;
+  assert.equal(device.selected, rows[2]);
+  await device.disconnect();
+  assert.equal(device.selected, rows[0]);
+  attach();
+  device.subscribe(device.selected);
+  seeded[1].resolve();
+  await second;
+  assert.equal(device.selected, rows[0]);
+  assert.deepEqual(sent.filter(frame => frame.type === 'subscribe_many').map(frame => frame.subscriptions[0].chatId), [ids[1], ids[2], ids[0]]);
+  await device.close();
+});
+
+test('a failed source request restores the destination if the forward still owns the selection', async () => {
+  const { state, device, rows, page } = forwardFixture();
+  device.get = async (path, args) => {
+    if (args.beforeSeq) throw new Fault('http503');
+    return page(path.split('/')[2]);
+  };
+  await assert.rejects(state.perform(action('forward', 0, { source: 1 }), performance.now()), { code: 'http503' });
+  assert.equal(device.selected, rows[0]);
+  await device.close();
+});
+
+test('after a lost acknowledgement the driver reconciles, reconnects and offers the identical wire frame once', { timeout: 4000 }, async t => {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  const signal = AbortSignal.timeout(3500);
+  await once(server, 'listening', { signal });
+  const checked = deferred();
+  const requests = [];
+  const { state, device, ids, metrics } = fixture(async (_, path, method, body) => {
+    if (path === '/auth/ws-ticket') return { token: 'fixture' };
+    assert.equal(path, '/sends/status');
+    requests.push(body.requestIds);
+    checked.resolve();
+    return { results: body.requestIds.map(requestId => ({ requestId, result: { status: 'UNKNOWN' } })) };
+  });
+  Object.assign(state.http.options, { ws: 'ws://127.0.0.1:' + server.address().port, origin: 'http://localhost' });
+  t.after(async () => {
+    state.http.controller.abort();
+    await device.close();
+    for (const peer of server.clients) peer.terminate();
+    await new Promise(resolve => server.close(resolve));
+  });
+  const connect = async () => {
+    const incoming = once(server, 'connection', { signal });
+    await device.connect();
+    return (await incoming)[0];
+  };
+  const first = await connect();
+  const received = once(first, 'message', { signal });
+  const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'exact\ntext',
+    forwardFromChatId: ids[1], forwardFromMessageId: ulid() }, []);
+  const [original] = await received;
+  const { requestId } = JSON.parse(original);
+  await device.disconnect();
+  await checked.promise;
+  assert.deepEqual(requests, [[requestId]]);
+  const replacement = await connect();
+  const [retried] = await once(replacement, 'message', { signal });
+  assert.deepEqual(retried, original);
+  const messageId = ulid();
+  replacement.send(JSON.stringify({ type: 'message_saved', version: 1, chatId: ids[0], requestId,
+    senderId: device.credentials.userId, messageId, sequence: '1', messageVersion: '1' }));
+  assert.equal((await sending).id, messageId);
+  assert.equal(state.sends.size, 1);
+  assert.equal(metrics.counts['send.wireAttempts'], 2);
+  assert.equal(metrics.counts['send.retries'], 1);
+  assert.equal(metrics.latencies.get('send.wireSchedulingLag').report().count, 1);
+});
+
+test('raw gateway failures survive recovery, retries are bounded, and incomplete status never authorizes a resend', { timeout: 4000 }, async () => {
+  for (const outcome of ['UNKNOWN', 'SAVED', 'REJECTED', 'incomplete']) {
+    const messageId = ulid();
+    const requests = [];
+    const { state, device, ids, metrics } = fixture(async (_, path, method, body) => {
+      assert.equal(path, '/sends/status');
+      requests.push(body.requestIds);
+      if (outcome === 'incomplete') return { results: [] };
+      return { results: [{ requestId: body.requestIds[0], result: { status: outcome, chatId: ids[0], messageId, sequence: '1' } }] };
+    });
+    const frames = [];
+    device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send(frame) {
+      frames.push(frame);
+      device.onFrame({ type: 'error', requestId: frame.requestId, code: 'DEPENDENCY_UNAVAILABLE' });
+    } };
+    const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'exact text' }, []);
+    if (outcome === 'SAVED') assert.equal((await sending).id, messageId);
+    else await assert.rejects(sending, { code: { UNKNOWN: 'sendPending', REJECTED: 'rejectedByStatus', incomplete: 'invalidSendStatuses' }[outcome] });
+    const attempts = outcome === 'UNKNOWN' ? 2 : 1;
+    assert.equal(frames.length, attempts);
+    assert.ok(frames.every(frame => frame === frames[0]));
+    assert.deepEqual(requests, Array.from({ length: attempts }, () => [frames[0].requestId]));
+    assert.equal(metrics.failures['socket.server/DEPENDENCY_UNAVAILABLE'], attempts);
+    await device.close();
+  }
+});
+
+test('a planned read keeps its original navigation and connection through the history wait', async () => {
+  for (const interruption of ['navigate', 'disconnect']) {
+    const { state, device, ids, page, attach } = forwardFixture();
+    const ready = deferred();
+    device.view(ids[0]).ready = ready.promise;
+    device.get = async path => page(path.split('/')[2]);
+    const posted = [];
+    device.change = async (path, method, body) => { posted.push(path); return body; };
+    const read = state.perform(action('read', 0), performance.now());
+    if (interruption === 'navigate') {
+      await state.perform(action('chatOpen', 1), performance.now());
+      await state.perform(action('chatOpen', 0), performance.now());
+    } else {
+      await device.disconnect();
+      attach();
+    }
+    ready.resolve();
+    await read;
+    assert.deepEqual(posted, [], interruption);
+    await device.close();
+  }
+});
+
+test('a direct save leaves a newer selection alone and cannot reopen a closed app', async () => {
+  for (const interruption of ['navigate', 'close']) {
+    const { state, device, ids, rows, page } = forwardFixture();
+    const peer = { username: 'other', userId: ulid() };
+    state.manifest.devices.push([peer]);
+    state.devices.push([]);
+    device.get = async path => path === '/users' ? [{ id: peer.userId, username: peer.username }] : page(path.split('/')[2]);
+    const saved = { chatId: ids[1], id: ulid() };
+    const send = deferred();
+    const refresh = deferred();
+    const sending = deferred();
+    const refreshing = deferred();
+    state.send = async () => { sending.resolve(); return send.promise; };
+    device.refreshDirectory = async () => { refreshing.resolve(); await refresh.promise; };
+    const direct = state.perform(action('direct', null, { peer: 1, bytes: 32, textSeed: 1 }), performance.now());
+    await sending.promise;
+    if (interruption === 'navigate') {
+      await state.perform(action('chatOpen', 2), performance.now());
+      refresh.resolve();
+      send.resolve(saved);
+    } else {
+      send.resolve(saved);
+      await refreshing.promise;
+      await device.close();
+      refresh.resolve();
+    }
+    assert.equal(await direct, saved);
+    assert.equal(device.selected, interruption === 'navigate' ? rows[2] : null);
+    await device.close();
+  }
+});
+
+test('an UNKNOWN status started before the retry cannot settle the later attempt', { timeout: 2000 }, async () => {
+  const firstStarted = deferred();
+  const original = deferred();
+  const stale = deferred();
+  const retried = deferred();
+  const messageId = ulid();
+  let requests = 0;
+  const { state, device, ids } = fixture(async (_, path, method, body) => {
+    assert.equal(path, '/sends/status');
+    const [requestId] = body.requestIds;
+    if (++requests === 1) {
+      firstStarted.resolve();
+      await original.promise;
+    } else if (requests === 2) await stale.promise;
+    else return { results: [{ requestId, result: { status: 'SAVED', messageId, chatId: ids[0], sequence: '1' } }] };
+    return { results: [{ requestId, result: { status: 'UNKNOWN' } }] };
+  });
+  let attempts = 0;
+  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send(frame) {
+    if (++attempts === 2) retried.resolve();
+    device.onFrame({ type: 'error', requestId: frame.requestId, code: 'DEPENDENCY_UNAVAILABLE' });
+  } };
+  const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'fixture' }, []);
+  await firstStarted.promise;
+  const originalStatus = device.reconcile();
+  original.resolve();
+  await originalStatus;
+  const staleStatus = device.reconcile();
+  assert.equal(requests, 2);
+  await retried.promise;
+  stale.resolve();
+  await staleStatus;
+  assert.equal((await sending).id, messageId);
+  assert.equal(requests, 3);
+  assert.equal(attempts, 2);
+  await device.close();
+});
+
+test('a socket closed by the peer invalidates a read still waiting for history', { timeout: 3000 }, async t => {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  const signal = AbortSignal.timeout(2500);
+  await once(server, 'listening', { signal });
+  const posted = [];
+  const { state, device, ids, metrics } = fixture(async (_, path, method, body) => {
+    if (path === '/auth/ws-ticket') return { token: 'fixture' };
+    posted.push({ path, method });
+    return body;
+  });
+  Object.assign(state.http.options, { ws: 'ws://127.0.0.1:' + server.address().port, origin: 'http://localhost' });
+  t.after(async () => {
+    state.http.controller.abort();
+    await device.close();
+    for (const peer of server.clients) peer.terminate();
+    await new Promise(resolve => server.close(resolve));
+  });
+  const incoming = once(server, 'connection', { signal });
+  await device.connect();
+  const [peer] = await incoming;
+  const ready = deferred();
+  const view = device.view(ids[0]);
+  view.ready = ready.promise;
+  view.messages = [{ senderId: ulid(), sequence: '1' }];
+  const read = state.perform(action('read', 0), performance.now());
+  const connection = device.connection;
+  const closed = once(device.socket.ws, 'close', { signal });
+  peer.close(1011);
+  await closed;
+  assert.equal(device.connection, connection);
+  ready.resolve();
+  await read;
+  assert.deepEqual(posted, []);
+  assert.equal(metrics.failures['socket.close/unexpectedClose'], 1);
+});

@@ -405,6 +405,39 @@ describe('command-named watch failures', () => {
     ])
   })
 
+  it('defers expired removals to the pending presence retry without rearming them', async () => {
+    await settle()
+    store.watch('sidebar', sidebar, [])
+    await vi.advanceTimersByTimeAsync(UNWATCH_DELAY_MS - 1000)
+    failed('watch_presence')
+    const schedule = vi.spyOn(globalThis, 'setTimeout')
+    try {
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(schedule.mock.calls.some(([, delay]) => delay === 0)).toBe(false)
+      expect(watches()).toEqual([])
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(resets()).toEqual([{ type: 'watch_presence', version: 1, reset: true, add: [] }])
+    } finally {
+      schedule.mockRestore()
+    }
+  })
+
+  it('keeps the retry history when the same socket is released and resumed', async () => {
+    await settle()
+    failed('watch_presence')
+    await vi.advanceTimersByTimeAsync(3000)
+    store.setReleased(true)
+    store.setReleased(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    sent = []
+
+    failed('watch_presence')
+    await vi.advanceTimersByTimeAsync(5999)
+    expect(resets()).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(resets()).toHaveLength(1)
+  })
+
   it('replays a failed release without bypassing the backoff when the tab returns', async () => {
     await settle()
     store.setReleased(true)

@@ -97,13 +97,17 @@ export class PresenceStore {
   }
 
   connect(send: ((frame: OutgoingSocketFrame) => void) | null) {
+    this.presenceRetry = idleRetry()
+    this.countRetry = idleRetry()
+    this.resetWatches(send)
+  }
+
+  private resetWatches(send: ((frame: OutgoingSocketFrame) => void) | null) {
     this.countSent = this.countWanted === undefined ? undefined : null
     this.send = send
     this.sent.clear()
     this.removals.clear()
     this.resyncAt = undefined
-    this.presenceRetry = idleRetry()
-    this.countRetry = idleRetry()
     this.deniedRetryAt = undefined
     this.clearTimer()
     if (!send) return
@@ -131,7 +135,7 @@ export class PresenceStore {
     if (!this.send) return
     if (this.resyncAt !== undefined) return this.schedule(this.resyncAt)
     if (this.presenceRetry.at === undefined && this.countRetry.at === undefined)
-      return this.connect(this.send)
+      return this.resetWatches(this.send)
     this.presenceReset = true
     this.countSent = null
     this.schedule(this.now())
@@ -350,7 +354,8 @@ export class PresenceStore {
         this.spend(now)
       }
     }
-    if (this.removals.size) this.schedule(Math.min(...this.removals.values()) + UNWATCH_DELAY_MS)
+    if (!presenceWaiting && this.removals.size)
+      this.schedule(Math.min(...this.removals.values()) + UNWATCH_DELAY_MS)
     if (this.deniedRetryAt !== undefined) this.schedule(this.deniedRetryAt)
     this.scheduleRetries()
   }

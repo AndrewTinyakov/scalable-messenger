@@ -123,15 +123,22 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
       socket.close()
     }
   }, [])
+  const sendOn = useCallback(
+    (owner: WebSocket) => (frame: OutgoingSocketFrame) => {
+      if (socketRef.current === owner) sendNow(frame)
+    },
+    [sendNow],
+  )
   useEffect(() => {
-    if (connection !== 'connected') {
+    const socket = socketRef.current
+    if (connection !== 'connected' || !socket) {
       presence.connect(null)
       return
     }
-    presence.connect(sendNow)
+    presence.connect(sendOn(socket))
     const { active, visible } = activity.current
     if (!active || !visible) sendNow({ type: 'activity', version: 1, active, visible })
-  }, [presence, sendNow, connection, connectionGeneration])
+  }, [presence, sendNow, sendOn, connection, connectionGeneration])
   useEffect(
     () =>
       watchActivity(

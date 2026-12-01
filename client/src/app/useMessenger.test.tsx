@@ -2564,6 +2564,38 @@ describe('messenger request coordination', () => {
     expect(renewals()).toBe(before + 1)
   })
 
+  it('keeps a presence retry from the replaced socket off its successor before the store reconnects', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    const watches = (socket: TestSocket) =>
+      socket.sent.map((data) => JSON.parse(data)).filter((frame) => frame.type === 'watch_presence')
+    await act(async () => {
+      sockets[0].event({
+        type: 'error',
+        version: 1,
+        code: 'RATE_LIMITED',
+        command: 'watch_presence',
+      })
+    })
+    let beforeReset: unknown[] = []
+    await act(async () => {
+      sockets[0].close()
+      await vi.advanceTimersByTimeAsync(1000)
+      sockets[1].open()
+      await vi.advanceTimersByTimeAsync(4000)
+      beforeReset = watches(sockets[1])
+    })
+    expect(beforeReset).toEqual([])
+    expect(watches(sockets[1])).toEqual([
+      { type: 'watch_presence', version: 1, reset: true, add: [] },
+    ])
+  })
+
   it('checks chat state on a sequence gap and once a minute instead of polling each feature', async () => {
     vi.useFakeTimers()
     window.history.replaceState(null, '', `/groups/${chatId}`)

@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { ulid } from '../support/fixtures.mjs';
 import { sendTiming } from './send-timings.mjs';
-import { Fault } from './transport.mjs';
+import { check, Fault } from './transport.mjs';
 
 const CONFIRMATION_MS = 8000;
 const RETRY_DELAY_MS = 250;
@@ -39,17 +39,33 @@ async function sendAttempt(socket, record, frame, signal, metrics, attempt) {
 }
 
 export async function deliverSend(state, device, due, chatId, payload, expected) {
-  let socket = device.requireSocket();
   const signal = AbortSignal.any([state.signal, device.sendLifetime.signal]);
-  const lag = Math.max(0, performance.now() - due);
-  state.metrics.observe('send.wireSchedulingLag', lag);
-  if (lag > state.plan.profile.timing.lagLimitMs) state.metrics.count('lagExceeded');
+  check(!signal.aborted, 'socketClosed');
   const requestId = ulid();
   const frame = Object.freeze({ type: 'send', requestId, ...payload });
   const group = state.roster.get(chatId)?.kind === 'GROUP';
+  const lifecycles = new Map(expected.map(recipient => [recipient, group ? recipient.selection : recipient.connection]));
+  if (!device.connected) {
+    const started = performance.now();
+    const deadline = due + CONFIRMATION_MS;
+    const wait = AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.ceil(deadline - started)))]);
+    while (!device.connected && !wait.aborted && performance.now() < deadline) {
+      await device.waitForConnection(wait);
+    }
+    const now = performance.now();
+    state.metrics.observe('send.initialSocketWait', now - started);
+    check(!signal.aborted, 'socketClosed');
+    if (wait.aborted || now >= deadline) {
+      state.metrics.count('send.initialSocketTimeouts');
+      throw new Fault('socketUnavailable');
+    }
+  }
+  let socket = device.requireSocket();
+  const lag = Math.max(0, performance.now() - due);
+  state.metrics.observe('send.wireSchedulingLag', lag);
+  if (lag > state.plan.profile.timing.lagLimitMs) state.metrics.count('lagExceeded');
   const record = {
-    requestId, device, chatId, expected, received: new Map(), group,
-    lifecycles: new Map(expected.map(recipient => [recipient, group ? recipient.selection : recipient.connection])),
+    requestId, device, chatId, expected, received: new Map(), group, lifecycles,
     sent: performance.now(), body: frame.body,
     finish: (_message, rejected) => {
       device.pendingSends.delete(record);

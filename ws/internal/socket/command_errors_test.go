@@ -122,9 +122,9 @@ func TestCommandErrorsNameWatchFailuresAtEveryStage(t *testing.T) {
 	expired := time.Now()
 	stages := map[string]struct {
 		code protocol.ErrorCode
-		run  func(*Connection, protocol.Frame)
+		run  func(*testing.T, *Connection, protocol.Frame)
 	}{
-		"admission": {protocol.ErrorRateLimited, func(c *Connection, frame protocol.Frame) {
+		"admission": {protocol.ErrorRateLimited, func(t *testing.T, c *Connection, frame protocol.Frame) {
 			c.mu.Lock()
 			c.commandLoad[commandSubscription].maxItems = 0
 			c.mu.Unlock()
@@ -134,10 +134,10 @@ func TestCommandErrorsNameWatchFailuresAtEveryStage(t *testing.T) {
 			}
 			c.handleError(err, frame)
 		}},
-		"queue expiry": {protocol.ErrorDependencyUnavailable, func(c *Connection, frame protocol.Frame) {
+		"queue expiry": {protocol.ErrorDependencyUnavailable, func(t *testing.T, c *Connection, frame protocol.Frame) {
 			c.server.commands.pools[commandPresence].execute(c, queuedCommand{frame: frame, class: commandPresence, admitted: expired.Add(-time.Second), deadline: expired}, expired)
 		}},
-		"execution": {protocol.ErrorDependencyUnavailable, func(c *Connection, frame protocol.Frame) {
+		"execution": {protocol.ErrorDependencyUnavailable, func(t *testing.T, c *Connection, frame protocol.Frame) {
 			c.server.commands.pools[commandPresence].execute(c, queuedCommand{frame: frame, class: commandPresence, admitted: time.Now(), deadline: time.Now().Add(time.Second)}, time.Now())
 		}},
 	}
@@ -151,7 +151,7 @@ func TestCommandErrorsNameWatchFailuresAtEveryStage(t *testing.T) {
 					connection := newConnection(server, nil, ticket.Identity{UserID: sessionTestUser})
 					connection.commandErrors = offered
 					t.Cleanup(connection.Close)
-					test.run(connection, frame)
+					test.run(t, connection, frame)
 					select {
 					case output := <-connection.out:
 						event := output.frame.Event()

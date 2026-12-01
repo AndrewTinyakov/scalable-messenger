@@ -51,7 +51,7 @@ func TestExpiredUnsubscribeRetainsItsOperationInDependencyMetric(t *testing.T) {
 	now := time.Now()
 	server.commands.pools[commandSubscription].execute(connection, queuedCommand{
 		frame: protocol.Frame{Type: protocol.FrameUnsubscribe, ChatID: raceChatID}, admitted: now.Add(-time.Second), deadline: now,
-	})
+	}, now)
 	select {
 	case output := <-connection.out:
 		if event := output.frame.Event(); event.Type != protocol.EventError || event.Code != protocol.ErrorDependencyUnavailable {

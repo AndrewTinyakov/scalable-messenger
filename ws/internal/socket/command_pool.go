@@ -115,16 +115,17 @@ func (pool *commandPool) run() {
 		if !ok {
 			return
 		}
+		picked := time.Now()
 		command, ok := connection.takeHead(pool)
 		if !ok {
 			continue
 		}
-		pool.execute(connection, command)
+		pool.execute(connection, command, picked)
 		connection.finishCommand(pool, command)
 	}
 }
 
-func (pool *commandPool) execute(connection *Connection, command queuedCommand) {
+func (pool *commandPool) execute(connection *Connection, command queuedCommand, picked time.Time) {
 	metrics := pool.server.metrics
 	started := time.Now()
 	kind := monitoring.CommandKind(command.frame.Type)
@@ -133,6 +134,14 @@ func (pool *commandPool) execute(connection *Connection, command queuedCommand) 
 	workers.Inc()
 	ctx, cancel := context.WithDeadline(connection.ctx, command.deadline)
 	err := monitoring.AtCommandStage(monitoring.CommandQueue, ctx.Err())
+	outcome := monitoring.CommandWaitStarted
+	if err != nil {
+		outcome = monitoring.CommandWaitExpired
+		if connection.ctx.Err() != nil {
+			outcome = monitoring.CommandWaitClosed
+		}
+	}
+	command.observeWaits(metrics, outcome, picked)
 	if err == nil {
 		err = connection.handleContext(ctx, command.frame)
 	}

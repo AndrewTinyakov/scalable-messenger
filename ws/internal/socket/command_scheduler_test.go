@@ -16,6 +16,7 @@ import (
 	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/presence"
 	"messenger/ws/internal/protocol"
+	"messenger/ws/internal/roomname"
 	"messenger/ws/internal/ticket"
 )
 
@@ -25,11 +26,13 @@ type gatedCommands struct {
 	order   []string
 	started chan string
 	gates   map[string]chan struct{}
-	abandon chan struct{}
+
+	authorized map[string]bool
+	abandon    chan struct{}
 }
 
 func newGatedCommands() *gatedCommands {
-	return &gatedCommands{started: make(chan string, 256), gates: make(map[string]chan struct{}), abandon: make(chan struct{})}
+	return &gatedCommands{started: make(chan string, 256), gates: make(map[string]chan struct{}), authorized: make(map[string]bool), abandon: make(chan struct{})}
 }
 
 func (g *gatedCommands) gate(name string) chan struct{} {
@@ -80,6 +83,34 @@ func (g *gatedCommands) Watch(ctx context.Context, _ presence.Watcher, add, _ []
 	return g.hold(ctx, add[0])
 }
 
+func (g *gatedCommands) WatchOnlineCount(ctx context.Context, _ presence.Watcher, chatID string) error {
+	return g.hold(ctx, chatID)
+}
+
+func (g *gatedCommands) AuthorizeGroup(ctx context.Context, _, chatID string) (string, error) {
+	g.mu.Lock()
+	first := !g.authorized[chatID]
+	g.authorized[chatID] = true
+	g.mu.Unlock()
+	if first {
+		if err := g.hold(ctx, "subscribe:"+chatID); err != nil {
+			return "", err
+		}
+	}
+	return roomname.Group(chatID), nil
+}
+
+func (g *gatedCommands) AuthorizeGroups(ctx context.Context, token string, chatIDs []string) (map[string]bool, error) {
+	allowed := make(map[string]bool, len(chatIDs))
+	for _, chatID := range chatIDs {
+		if _, err := g.AuthorizeGroup(ctx, token, chatID); err != nil {
+			return nil, err
+		}
+		allowed[chatID] = true
+	}
+	return allowed, nil
+}
+
 func (g *gatedCommands) awaitStart(t *testing.T, want string) {
 	t.Helper()
 	select {
@@ -116,14 +147,19 @@ func newSchedulerFixture(t *testing.T, cfg config.Config) *schedulerFixture {
 	t.Helper()
 	commands := newGatedCommands()
 	dependencies := testDependencies(&raceRooms{})
-	dependencies.Publisher, dependencies.Watchers = commands, commands
+	dependencies.Publisher, dependencies.Watchers, dependencies.GroupAuthorizer = commands, commands, commands
 	cfg.MaxGroupAuths, cfg.QueueItems, cfg.QueueBytes = 8, 64, 65536
 	cfg.APITimeout, cfg.ConfirmTimeout = 5*time.Second, 5*time.Second
+	cfg.PendingACKLimit, cfg.ACKTimeout, cfg.MaxRoomsPerConnection = 8, time.Second, 200
+	cfg.SubscribeRate, cfg.SubscribeWindow, cfg.GroupLease = 10, time.Second, time.Minute
 	if cfg.SendWorkers == 0 {
 		cfg.SendWorkers = 1
 	}
 	if cfg.SubscriptionWorkers == 0 {
 		cfg.SubscriptionWorkers = 1
+	}
+	if cfg.PresenceWorkers == 0 {
+		cfg.PresenceWorkers = 1
 	}
 	server := newTestServer(t, cfg, dependencies)
 	t.Cleanup(func() { close(commands.abandon) })
@@ -215,22 +251,6 @@ func TestBlockedSendsLeaveSubscriptionPoolFree(t *testing.T) {
 	f.commands.release("subject", "stalled")
 }
 
-func TestSocketCommandsKeepArrivalOrderAcrossPools(t *testing.T) {
-	f := newSchedulerFixture(t, config.Config{})
-	connection := f.socket(t, "ordered")
-	mustEnqueue(t, connection, sendFrame("first-send"))
-	f.commands.awaitStart(t, "first-send")
-	mustEnqueue(t, connection, presenceFrame("then-watch"))
-	mustEnqueue(t, connection, sendFrame("last-send"))
-	f.commands.quiet(t)
-	f.commands.release("first-send")
-	f.commands.awaitStart(t, "then-watch")
-	f.commands.quiet(t)
-	f.commands.release("then-watch")
-	f.commands.awaitStart(t, "last-send")
-	f.commands.release("last-send")
-}
-
 func TestSocketsTakeOneCommandTurnEach(t *testing.T) {
 	f := newSchedulerFixture(t, config.Config{})
 	first := f.socket(t, "first")
@@ -250,7 +270,7 @@ func TestSocketsTakeOneCommandTurnEach(t *testing.T) {
 }
 
 func TestCommandClassesKeepReservedCapacity(t *testing.T) {
-	f := newSchedulerFixture(t, config.Config{CommandQueueItems: 4, CommandQueueBytes: 8192, ConnectionCommandItems: 2, ConnectionCommandBytes: 8192})
+	f := newSchedulerFixture(t, config.Config{PresenceWorkers: 2, CommandQueueItems: 4, CommandQueueBytes: 8192, ConnectionCommandItems: 2, ConnectionCommandBytes: 8192})
 	sender := f.socket(t, "sender")
 	mustEnqueue(t, sender, sendFrame("send-running"))
 	f.commands.awaitStart(t, "send-running")
@@ -258,6 +278,7 @@ func TestCommandClassesKeepReservedCapacity(t *testing.T) {
 		t.Fatalf("second send on one socket = %v, want capacity error", err)
 	}
 	mustEnqueue(t, sender, presenceFrame("socket-watch-reserved"))
+	f.commands.awaitStart(t, "socket-watch-reserved")
 	other := f.socket(t, "other-sender")
 	mustEnqueue(t, other, sendFrame("send-queued"))
 	third := f.socket(t, "third")
@@ -275,7 +296,7 @@ func TestCommandClassesKeepReservedCapacity(t *testing.T) {
 }
 
 func TestCommandClassesKeepReservedBytes(t *testing.T) {
-	f := newSchedulerFixture(t, config.Config{CommandQueueItems: 64, CommandQueueBytes: 1000, ConnectionCommandItems: 16, ConnectionCommandBytes: 400})
+	f := newSchedulerFixture(t, config.Config{PresenceWorkers: 2, CommandQueueItems: 64, CommandQueueBytes: 1000, ConnectionCommandItems: 16, ConnectionCommandBytes: 400})
 	enqueue := func(connection *Connection, frame protocol.Frame, bytes int) error {
 		return connection.enqueueCommand(frame, bytes)
 	}
@@ -290,6 +311,7 @@ func TestCommandClassesKeepReservedBytes(t *testing.T) {
 	if err := enqueue(sender, presenceFrame("socket-bytes-watch"), 150); err != nil {
 		t.Fatalf("watch within the socket's subscription bytes = %v", err)
 	}
+	f.commands.awaitStart(t, "socket-bytes-watch")
 	for i := range 2 {
 		if err := enqueue(f.socket(t, fmt.Sprintf("byte-filler-%d", i)), sendFrame(fmt.Sprintf("bytes-filler-%d", i)), 150); err != nil {
 			t.Fatal(err)
@@ -312,22 +334,24 @@ func TestClosingSocketKeepsRunningCommandChargedUntilItExits(t *testing.T) {
 	connection := f.socket(t, "closing")
 	mustEnqueue(t, connection, sendFrame("in-flight"))
 	f.commands.awaitStart(t, "in-flight")
+	mustEnqueue(t, connection, presenceFrame("watch-in-flight"))
+	f.commands.awaitStart(t, "watch-in-flight")
 	mustEnqueue(t, connection, sendFrame("never-published"))
 	mustEnqueue(t, connection, presenceFrame("never-watched"))
 	connection.Close()
-	if items, bytes, ready := commandUsage(f.server); items != 1 || bytes != 100 || ready != 0 {
-		t.Fatalf("after close items=%d bytes=%d ready=%d, want the in-flight send only", items, bytes, ready)
+	if items, bytes, ready := commandUsage(f.server); items != 2 || bytes != 200 || ready != 0 {
+		t.Fatalf("after close items=%d bytes=%d ready=%d, want the two in-flight commands only", items, bytes, ready)
 	}
-	f.commands.release("in-flight")
+	f.commands.release("in-flight", "watch-in-flight")
 	eventually(t, "running command refund", func() bool { items, bytes, _ := commandUsage(f.server); return items == 0 && bytes == 0 })
 	f.commands.quiet(t)
-	if order := f.commands.history(); len(order) != 1 || order[0] != "in-flight" {
-		t.Fatalf("handled %v after close, want only the in-flight send", order)
+	if order := f.commands.history(); len(order) != 2 || order[0] != "in-flight" || order[1] != "watch-in-flight" {
+		t.Fatalf("handled %v after close, want only the in-flight commands", order)
 	}
 }
 
 func TestServerCloseJoinsBusyWorkers(t *testing.T) {
-	f := newSchedulerFixture(t, config.Config{SendWorkers: 2, SubscriptionWorkers: 2})
+	f := newSchedulerFixture(t, config.Config{SendWorkers: 2, SubscriptionWorkers: 2, PresenceWorkers: 2})
 	for i := range 2 {
 		connection := f.socket(t, fmt.Sprintf("busy-%d", i))
 		mustEnqueue(t, connection, sendFrame(fmt.Sprintf("send-%d", i)))

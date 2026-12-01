@@ -109,8 +109,8 @@ func TestLoadSizesCommandPoolsWithinSharedDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.SendWorkers+loaded.SubscriptionWorkers > 64 || loaded.SendWorkers > loaded.PublishConcurrency || loaded.SubscriptionWorkers >= loaded.MaxGroupAuths {
-		t.Fatalf("send workers=%d subscription workers=%d publish concurrency=%d group authorizations=%d", loaded.SendWorkers, loaded.SubscriptionWorkers, loaded.PublishConcurrency, loaded.MaxGroupAuths)
+	if loaded.SendWorkers+loaded.SubscriptionWorkers+loaded.PresenceWorkers > 64 || loaded.SendWorkers > loaded.PublishConcurrency || loaded.SubscriptionWorkers >= loaded.MaxGroupAuths {
+		t.Fatalf("send workers=%d subscription workers=%d presence workers=%d publish concurrency=%d group authorizations=%d", loaded.SendWorkers, loaded.SubscriptionWorkers, loaded.PresenceWorkers, loaded.PublishConcurrency, loaded.MaxGroupAuths)
 	}
 	for name, settings := range map[string]map[string]string{
 		"send workers beyond publisher":           {"WS_SEND_WORKERS": "65", "WS_PUBLISH_CONCURRENCY": "64"},
@@ -153,7 +153,7 @@ func TestLoadAcceptsGatewayBudgetsSmallerThanOneSocket(t *testing.T) {
 }
 
 func TestLoadRejectsUnboundedWorkAndInvalidDrain(t *testing.T) {
-	for _, name := range []string{"WS_MAX_ROOMS", "WS_MAX_MEMBERSHIPS", "WS_SEND_WORKERS", "WS_SUBSCRIPTION_WORKERS", "WS_COMMAND_QUEUE_ITEMS", "WS_COMMAND_QUEUE_BYTES", "WS_CONNECTION_COMMAND_ITEMS", "WS_CONNECTION_COMMAND_BYTES", "WS_INBOUND_FRAME_RATE", "WS_INBOUND_BYTE_RATE"} {
+	for _, name := range []string{"WS_MAX_ROOMS", "WS_MAX_MEMBERSHIPS", "WS_SEND_WORKERS", "WS_SUBSCRIPTION_WORKERS", "WS_PRESENCE_WORKERS", "WS_COMMAND_QUEUE_ITEMS", "WS_COMMAND_QUEUE_BYTES", "WS_CONNECTION_COMMAND_ITEMS", "WS_CONNECTION_COMMAND_BYTES", "WS_INBOUND_FRAME_RATE", "WS_INBOUND_BYTE_RATE"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "0")
 			if _, err := Load(); err == nil {

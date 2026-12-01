@@ -4,6 +4,8 @@ const scrapeStep = '5s';
 
 const histograms = {
   messenger_ws_command_queue_wait_seconds: 'kind',
+  messenger_ws_command_predecessor_wait_seconds: 'kind,outcome',
+  messenger_ws_command_ready_wait_seconds: 'kind,outcome',
   messenger_ws_command_service_seconds: 'kind,result',
   messenger_ws_send_admission_seconds: 'result',
   messenger_ws_group_authorization_seconds: 'result',

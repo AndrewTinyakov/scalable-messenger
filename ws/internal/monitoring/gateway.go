@@ -23,6 +23,8 @@ type GatewayMetrics struct {
 	Closes                 *prometheus.CounterVec
 	ConnectionLifetime     prometheus.Histogram
 	CommandWait            *prometheus.HistogramVec
+	predecessorWait        *prometheus.HistogramVec
+	readyWait              *prometheus.HistogramVec
 	CommandService         *prometheus.HistogramVec
 	SendAdmission          *prometheus.HistogramVec
 	SendBatchItems         prometheus.Histogram
@@ -52,6 +54,8 @@ func newGatewayMetrics(registry *prometheus.Registry) *GatewayMetrics {
 		Closes:                 prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_closes_total", Help: "Closed connections by bounded code and local reason; 1006 means no close frame observed or sent."}, []string{"code", "reason"}),
 		ConnectionLifetime:     prometheus.NewHistogram(prometheus.HistogramOpts{Name: "messenger_ws_connection_lifetime_seconds", Help: "Time from socket construction until close.", Buckets: prometheus.ExponentialBuckets(1, 4, 9)}),
 		CommandWait:            prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_command_queue_wait_seconds", Help: "Time from local command admission until worker pickup, including commands expired in queue.", Buckets: latencyBuckets}, []string{"kind"}),
+		predecessorWait:        prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_command_predecessor_wait_seconds", Help: "Time a command waited behind earlier commands in its socket lane before it became that lane's head and joined a worker pool's ready list.", Buckets: latencyBuckets}, []string{"kind", "outcome"}),
+		readyWait:              prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_command_ready_wait_seconds", Help: "Time a lane's head command waited on its worker pool's ready list for a worker, or until its socket closed.", Buckets: latencyBuckets}, []string{"kind", "outcome"}),
 		CommandService:         prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_command_service_seconds", Help: "Worker service time after pickup; includes send admission and publish confirmation.", Buckets: latencyBuckets}, []string{"kind", "result"}),
 		SendAdmission:          prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_send_admission_seconds", Help: "Redis send-rate-limit call duration.", Buckets: latencyBuckets}, []string{"result"}),
 		SendBatchItems:         prometheus.NewHistogram(prometheus.HistogramOpts{Name: "messenger_ws_send_batch_items", Help: "Items in each send_batch envelope confirmed by RabbitMQ.", Buckets: []float64{1, 2, 4, 8, 12, 16}}),
@@ -68,7 +72,7 @@ func newGatewayMetrics(registry *prometheus.Registry) *GatewayMetrics {
 		LastHeartbeat:          prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_gateway_last_heartbeat_timestamp_seconds", Help: "Unix time of this gateway's last heartbeat that Redis accepted; zero before the first one."}),
 	}
 	m.initializeDependencyFailures()
-	registry.MustRegister(m.dependencyFailures, m.BrokerEvents, m.PendingACKs, m.ACKTimeouts, m.PendingUpgrades, m.CommandWorkers, m.InboundPaced, m.AppliedLatency, m.Closes, m.ConnectionLifetime, m.CommandWait, m.CommandService, m.SendAdmission, m.SendBatchItems, m.Messages, m.MessageBytes, m.PingRTT, m.ReplaySeconds, m.ReplayEvents, m.ReplayBytes, m.ContinuityReplayEvents, m.ContinuityReplayBytes, m.CatchupSeconds, m.SessionChecks, m.LastHeartbeat)
+	registry.MustRegister(m.dependencyFailures, m.BrokerEvents, m.PendingACKs, m.ACKTimeouts, m.PendingUpgrades, m.CommandWorkers, m.InboundPaced, m.AppliedLatency, m.Closes, m.ConnectionLifetime, m.CommandWait, m.predecessorWait, m.readyWait, m.CommandService, m.SendAdmission, m.SendBatchItems, m.Messages, m.MessageBytes, m.PingRTT, m.ReplaySeconds, m.ReplayEvents, m.ReplayBytes, m.ContinuityReplayEvents, m.ContinuityReplayBytes, m.CatchupSeconds, m.SessionChecks, m.LastHeartbeat)
 	return m
 }
 
@@ -76,9 +80,17 @@ func (m *GatewayMetrics) RecordHeartbeat(at time.Time) {
 	m.LastHeartbeat.Set(float64(at.UnixNano()) / float64(time.Second))
 }
 
+func (m *GatewayMetrics) ObservePredecessorWait(kind string, outcome CommandWaitOutcome, wait time.Duration) {
+	m.predecessorWait.WithLabelValues(kind, string(outcome)).Observe(max(0, wait.Seconds()))
+}
+
+func (m *GatewayMetrics) ObserveReadyWait(kind string, outcome CommandWaitOutcome, wait time.Duration) {
+	m.readyWait.WithLabelValues(kind, string(outcome)).Observe(max(0, wait.Seconds()))
+}
+
 func CommandKind(kind protocol.FrameType) string {
 	switch kind {
-	case protocol.FrameSend, protocol.FrameSendBatch, protocol.FrameSubscribe, protocol.FrameSubscribeMany, protocol.FrameUnsubscribe:
+	case protocol.FrameSend, protocol.FrameSendBatch, protocol.FrameSubscribe, protocol.FrameSubscribeMany, protocol.FrameUnsubscribe, protocol.FrameWatch, protocol.FrameWatchPresence, protocol.FrameWatchOnline:
 		return string(kind)
 	default:
 		return "other"

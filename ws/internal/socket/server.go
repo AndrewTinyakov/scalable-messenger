@@ -155,7 +155,7 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 			return nil, fmt.Errorf("command byte limits must fit one frame for sends and subscriptions")
 		}
 	}
-	if cfg.SendWorkers < 0 || cfg.SubscriptionWorkers < 0 || cfg.InboundFrameRate < 0 || cfg.InboundByteRate < 0 {
+	if cfg.SendWorkers < 0 || cfg.SubscriptionWorkers < 0 || cfg.PresenceWorkers < 0 || cfg.InboundFrameRate < 0 || cfg.InboundByteRate < 0 {
 		return nil, fmt.Errorf("command workers and inbound rates must not be negative")
 	}
 	ctx, cancel := context.WithCancel(parent)

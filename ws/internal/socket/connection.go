@@ -41,10 +41,8 @@ type Connection struct {
 	acks              *ackTracker
 	once              sync.Once
 	expiry            *time.Timer
-	commands          []queuedCommand
+	lanes             [len(commandLanes)]commandLaneState
 	commandLoad       [len(commandClasses)]commandBudget
-	commandState      commandState
-	queuedIn          *commandPool
 	inbound           *inboundRate
 	nextSessionCheck  time.Time
 	presence          connectionPresence

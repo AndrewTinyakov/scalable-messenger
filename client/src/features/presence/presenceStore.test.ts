@@ -596,7 +596,7 @@ describe('command-named watch failures', () => {
     }
   })
 
-  it('keeps only the wanted group count however a release, clear and switch interleave', async () => {
+  it('keeps only the watched group count however a release, clear and switch interleave', async () => {
     const cached = () => [...store.getSnapshot().onlineCounts.keys()]
     const count = (chatId: string) =>
       store.onEvent({ type: 'online_count', version: 1, chatId, online: 1, members: 3 })
@@ -607,9 +607,10 @@ describe('command-named watch failures', () => {
     store.watchOnlineCount(id(8), 4)
     count(id(9))
     await vi.advanceTimersByTimeAsync(1000)
-    expect(cached()).toEqual([])
     store.setReleased(false)
     await vi.advanceTimersByTimeAsync(2000)
+    expect(counts().at(-1)).toEqual({ type: 'watch_online_count', version: 1, chatId: id(8) })
+    expect(cached()).toEqual([])
     count(id(8))
     failed('watch_online_count')
     store.setReleased(true)
@@ -617,8 +618,53 @@ describe('command-named watch failures', () => {
     expect(counts().at(-1)).toEqual({ type: 'watch_online_count', version: 1 })
     expect(cached()).toEqual([id(8)])
     store.watchOnlineCount(id(9), 3)
-    await vi.advanceTimersByTimeAsync(1000)
+    store.setReleased(false)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(counts().at(-1)).toEqual({ type: 'watch_online_count', version: 1, chatId: id(9) })
     expect(cached()).toEqual([])
+  })
+
+  it('keeps the active count watch while a replacement waits behind a presence retry', async () => {
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    const membership = (eventId: string) =>
+      store.onEvent({
+        type: 'membership_changed',
+        version: 1,
+        room: `group:${id(9)}`,
+        epoch: 'e',
+        streamId: '1-0',
+        chatId: id(9),
+        eventId,
+        seq: '2',
+      })
+    failed('watch_presence')
+    await vi.advanceTimersByTimeAsync(2000)
+    const before = counts().length
+    for (let n = 0; n < 4; n++) {
+      membership(id(20 + n))
+      await vi.advanceTimersByTimeAsync(1)
+    }
+    expect(counts().length - before).toBe(4)
+    await vi.advanceTimersByTimeAsync(995)
+    store.watchOnlineCount(id(8), 4)
+    sent = []
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sent).toEqual([{ type: 'watch_presence', version: 1, reset: true, add: [id(1)] }])
+    await vi.advanceTimersByTimeAsync(100)
+    store.watchOnlineCount(id(9), 3)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(counts()).toEqual([])
+    expect(store.getSnapshot().onlineCounts.get(id(9))).toEqual({ online: 2, members: 3 })
+  })
+
+  it('keeps updates for the group still watched while its replacement is unsent', async () => {
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.watchOnlineCount(id(8), 4)
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 3, members: 3 })
+    store.watchOnlineCount(id(9), 3)
+    expect(store.getSnapshot().onlineCounts.get(id(9))).toEqual({ online: 3, members: 3 })
   })
 
   it('ignores a late count for a group that is no longer wanted', async () => {

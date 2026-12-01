@@ -119,12 +119,15 @@ export class PresenceStore {
     this.resetWatches(send)
   }
 
-  private evictUnwantedCounts() {
-    const wanted = this.countWanted?.split(':')[0]
-    const unwanted = [...this.onlineCounts.keys()].filter((chatId) => chatId !== wanted)
-    if (!unwanted.length) return
+  private countSentTo(key: string | undefined) {
+    this.countSent = key
+    this.countResend = false
+    this.countRetry.phase = 'idle'
+    const kept = [key, this.countWanted].map((value) => value?.split(':')[0])
+    const replaced = [...this.onlineCounts.keys()].filter((chatId) => !kept.includes(chatId))
+    if (!replaced.length) return
     this.onlineCounts = new Map(this.onlineCounts)
-    unwanted.forEach((chatId) => this.onlineCounts.delete(chatId))
+    replaced.forEach((chatId) => this.onlineCounts.delete(chatId))
     this.publish()
   }
 
@@ -149,7 +152,7 @@ export class PresenceStore {
     this.spend(this.now())
     if (this.released) {
       send({ type: 'watch_online_count', version: 1 })
-      this.countSent = undefined
+      this.countSentTo(undefined)
     }
     this.schedule(this.now())
   }
@@ -200,7 +203,11 @@ export class PresenceStore {
       return true
     }
     if (event.type === 'online_count') {
-      if (event.chatId !== this.countWanted?.split(':')[0]) return true
+      if (
+        event.chatId !== this.countWanted?.split(':')[0] &&
+        event.chatId !== this.countSent?.split(':')[0]
+      )
+        return true
       this.onlineCounts = new Map(this.onlineCounts).set(event.chatId, {
         online: event.online,
         members: event.members,
@@ -236,8 +243,6 @@ export class PresenceStore {
     if (retry.phase !== 'waiting') return false
     if (now < retry.at) return true
     retry.phase = 'ready'
-    if (retry === this.presenceRetry) this.presenceReset = true
-    else this.countResend = true
     return false
   }
 
@@ -328,7 +333,6 @@ export class PresenceStore {
     const send = this.send
     if (!send) return
     const now = this.now()
-    this.evictUnwantedCounts()
     if (this.resyncAt !== undefined) {
       if (now < this.resyncAt) return this.schedule(this.resyncAt)
       this.resync(send)
@@ -337,17 +341,16 @@ export class PresenceStore {
     }
     const presenceWaiting = this.retryPending(this.presenceRetry, now)
     const countWaiting = this.retryPending(this.countRetry, now)
-    if (!presenceWaiting && this.presenceReset) {
+    if (!presenceWaiting && (this.presenceReset || this.presenceRetry.phase === 'ready')) {
       this.resetPresence(send)
       this.spend(now)
       return this.schedule(now)
     }
     if (this.released) {
-      if (!countWaiting && (this.countResend || this.countSent !== undefined)) {
+      const resend = this.countResend || this.countRetry.phase === 'ready'
+      if (!countWaiting && (resend || this.countSent !== undefined)) {
         send({ type: 'watch_online_count', version: 1 })
-        this.countSent = undefined
-        this.countResend = false
-        this.countRetry.phase = 'idle'
+        this.countSentTo(undefined)
         this.spend(now)
       }
       return this.scheduleRetries()
@@ -369,12 +372,11 @@ export class PresenceStore {
       if (this.sent.size - remove.length + add.length <= MAX_WATCHED) break
       if (!remove.includes(id)) remove.push(id)
     }
-    if (!countWaiting && (this.countResend || this.countWanted !== this.countSent)) {
+    const resend = this.countResend || this.countRetry.phase === 'ready'
+    if (!countWaiting && (resend || this.countWanted !== this.countSent)) {
       const chatId = this.countWanted?.split(':')[0]
       send({ type: 'watch_online_count', version: 1, ...(chatId ? { chatId } : {}) })
-      this.countSent = this.countWanted
-      this.countResend = false
-      this.countRetry.phase = 'idle'
+      this.countSentTo(this.countWanted)
       this.spend(now)
       this.schedule(now)
       return

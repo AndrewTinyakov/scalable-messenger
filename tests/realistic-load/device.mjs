@@ -15,6 +15,9 @@ const LIVE_ONLINE_COUNT_MAX_MEMBERS = 200;
 const PRESENCE_RETRY_MS = 3000;
 const PRESENCE_RETRY_MAX_MS = 48_000;
 const PRESENCE_RETRY_QUIET_MS = 60_000;
+const retriedWatchErrors = new Set(['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE']);
+const watchRetryCounters = { watch_presence: 'presence.watchRetries', watch_online_count: 'presence.onlineCountRetries' };
+const idleWatchRetry = () => ({ timer: null, delay: PRESENCE_RETRY_MS, failedAt: -Infinity });
 const statusCodes = new Set(['INVALID_FRAME', 'RATE_LIMITED', 'ROOM_LIMIT', 'UNAUTHORIZED', 'DEPENDENCY_UNAVAILABLE', 'PUBLISH_UNKNOWN', 'PUBLISH_FAILED']);
 const rejections = new Set(['NOT_A_MEMBER', 'CHAT_NOT_FOUND', 'RECIPIENT_NOT_FOUND', 'INVALID_RECIPIENT', 'EMPTY_BODY',
   'BODY_TOO_LONG', 'REQUEST_ID_CONFLICT', 'PROCESSING_FAILED', 'INVALID_REPLY_TARGET', 'INVALID_FORWARD_SOURCE']);
@@ -73,6 +76,7 @@ export class Device {
   presenceRetry = null;
   presenceRetryDelay = PRESENCE_RETRY_MS;
   lastPresenceErrorAt = -Infinity;
+  presenceWatchRetries = { watch_presence: idleWatchRetry(), watch_online_count: idleWatchRetry() };
   connection = 0;
   selection = 0;
   selectionEndedAt = new Map();
@@ -347,16 +351,52 @@ export class Device {
     const watched = this.socket.presenceTargets;
     const add = [...targets].filter(id => !watched?.has(id));
     const remove = [...(watched?.keys() ?? [])].filter(id => !targets.has(id));
-    if (!watched) this.offerWatch({ type: 'watch_presence', reset: true, add });
+    if (this.presenceWatchRetries.watch_presence.timer) this.watch.delete('watch_presence');
+    else if (!watched) this.offerWatch({ type: 'watch_presence', reset: true, add });
     else if (add.length || remove.length) this.offerWatch({ type: 'watch_presence', add, remove });
     else this.watch.delete('watch_presence');
 
     const chat = this.selected;
     const countChat = chat?.kind === 'GROUP' && chat.memberCount >= 1 && chat.memberCount <= LIVE_ONLINE_COUNT_MAX_MEMBERS
       ? chat.id : null;
-    if (countChat !== this.socket.onlineCountChat) {
+    if (!this.presenceWatchRetries.watch_online_count.timer && countChat !== this.socket.onlineCountChat) {
       this.offerWatch({ type: 'watch_online_count', ...(countChat ? { chatId: countChat } : {}) });
     } else this.watch.delete('watch_online_count');
+  }
+
+  watchFailed(frame) {
+    if (frame.requestId || !retriedWatchErrors.has(frame.code)) return;
+    if (frame.command === undefined) this.resyncPresence();
+    else if (Object.hasOwn(this.presenceWatchRetries, frame.command)) this.retryWatch(frame.command);
+  }
+
+  retryWatch(type) {
+    if (!this.connected) return;
+    const retry = this.presenceWatchRetries[type];
+    const now = performance.now();
+    if (now - retry.failedAt >= PRESENCE_RETRY_QUIET_MS) retry.delay = PRESENCE_RETRY_MS;
+    retry.failedAt = now;
+    if (retry.timer || this.presenceRetry) return;
+    const socket = this.socket;
+    const wait = retry.delay + this.actor % 1000;
+    retry.delay = Math.min(retry.delay * 2, PRESENCE_RETRY_MAX_MS);
+    if (type === 'watch_presence') socket.resetPresenceWatch();
+    else socket.resetOnlineCountWatch();
+    this.watch.delete(type);
+    retry.timer = setTimeout(() => {
+      retry.timer = null;
+      if (this.socket !== socket || !this.connected || this.state.acceptingEvents === false) return;
+      this.state.metrics.count(watchRetryCounters[type]);
+      this.refreshPresence();
+    }, wait);
+    retry.timer.unref();
+  }
+
+  cancelWatchRetries() {
+    for (const retry of Object.values(this.presenceWatchRetries)) {
+      clearTimeout(retry.timer);
+      retry.timer = null;
+    }
   }
 
   resyncPresence() {
@@ -365,6 +405,7 @@ export class Device {
     if (now - this.lastPresenceErrorAt >= PRESENCE_RETRY_QUIET_MS) this.presenceRetryDelay = PRESENCE_RETRY_MS;
     this.lastPresenceErrorAt = now;
     if (this.presenceRetry) return;
+    this.cancelWatchRetries();
     const socket = this.socket;
     const wait = this.presenceRetryDelay + this.actor % 1000;
     this.presenceRetryDelay = Math.min(this.presenceRetryDelay * 2, PRESENCE_RETRY_MAX_MS);
@@ -426,6 +467,8 @@ export class Device {
     this.presenceRetry = null;
     this.presenceRetryDelay = PRESENCE_RETRY_MS;
     this.lastPresenceErrorAt = -Infinity;
+    this.cancelWatchRetries();
+    this.presenceWatchRetries = { watch_presence: idleWatchRetry(), watch_online_count: idleWatchRetry() };
     this.watchedChannels = null;
     this.attemptedChannels = null;
     this.watchRequest = null;
@@ -1003,7 +1046,7 @@ export class Device {
     metrics.count('frame.' + type);
     if (type === 'error') {
       metrics.failure('socket.server', new Fault(statusCodes.has(frame.code) ? frame.code : 'socketError'));
-      if (!frame.requestId && ['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE'].includes(frame.code)) this.resyncPresence();
+      this.watchFailed(frame);
     }
     if (type === 'queued') {
       const record = this.state.sends?.get(frame.requestId);

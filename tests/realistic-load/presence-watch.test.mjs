@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
+import YAML from 'yaml';
 import { Device } from './device.mjs';
-import { Measurements, Socket } from './transport.mjs';
+import { clientCommands, commandErrorsOffer, Measurements, Socket } from './transport.mjs';
 
 const [a, b, c, other] = [1, 2, 3, 4].map(number => String(number).padStart(26, '0'));
 const status = (statuses, unavailable) => ({ type: 'presence', version: 1, statuses, ...(unavailable ? { unavailable } : {}) });
@@ -113,4 +116,155 @@ test('a same-target reset cannot verify that a status belongs to the new watch',
   assert.equal(metrics.counts['presence.snapshotPassed'], undefined);
   assert.equal(watch.receive(status([online(b)]), 5), null);
   assert.equal(metrics.counts['presence.snapshotPassed'], 1);
+});
+
+function connectedFixture(t, actor = 0) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  const tick = ms => {
+    clock += ms;
+    t.mock.timers.tick(ms);
+  };
+  const metrics = new Measurements();
+  const http = { metrics };
+  const device = new Device({ metrics, http, sends: new Map() }, { userId: other }, actor);
+  const wire = [];
+  const open = () => {
+    const socket = new Socket(http, device.credentials, frame => device.onFrame(frame));
+    socket.opened = true;
+    socket.ws = { readyState: WebSocket.OPEN, bufferedAmount: 0, send: data => wire.push(JSON.parse(data)) };
+    socket.close = async () => { socket.retire(); socket.presence.finish(); };
+    device.socket = socket;
+    return socket;
+  };
+  open();
+  device.offerWatch = frame => device.send(frame);
+  device.selected = { id: a, kind: 'GROUP', memberCount: 2, members: [{ id: b }] };
+  device.refreshPresence();
+  wire.length = 0;
+  return { metrics, device, wire, open, tick };
+}
+
+const failed = (command, code = 'RATE_LIMITED') => ({ type: 'error', version: 1, code, command });
+
+test('a named presence watch failure retries only that watch with the latest selection', t => {
+  const { metrics, device, wire, tick } = connectedFixture(t);
+  device.onFrame(failed('watch_presence'));
+  device.selected = { id: c, kind: 'GROUP', memberCount: 2, members: [{ id: c }] };
+  device.refreshPresence();
+  assert.deepEqual(wire, [{ type: 'watch_online_count', version: 1, chatId: c }]);
+  tick(2999);
+  assert.equal(wire.length, 1);
+  tick(1);
+  assert.deepEqual(wire.slice(1), [{ type: 'watch_presence', version: 1, reset: true, add: [c] }]);
+  tick(60_000);
+  assert.equal(wire.length, 2);
+  assert.equal(metrics.counts['presence.watchRetries'], 1);
+  assert.equal(metrics.counts['presence.onlineCountRetries'], undefined);
+  assert.equal(metrics.counts['presence.resyncs'], undefined);
+  assert.equal(metrics.counts['presence.snapshotInterrupted'], 1);
+  assert.equal(metrics.failures['socket.server/RATE_LIMITED'], 1);
+});
+
+test('a named online count failure retries only the count with the current group or clear', t => {
+  const { metrics, device, wire, tick } = connectedFixture(t);
+  device.onFrame(failed('watch_online_count', 'DEPENDENCY_UNAVAILABLE'));
+  device.selected = { id: b, kind: 'DIRECT', members: [{ id: c }] };
+  device.refreshPresence();
+  assert.deepEqual(wire, [{ type: 'watch_presence', version: 1, add: [c], remove: [b] }]);
+  tick(3000);
+  assert.deepEqual(wire.slice(1), [{ type: 'watch_online_count', version: 1 }]);
+  device.onFrame(failed('watch_online_count'));
+  device.selected = { id: a, kind: 'GROUP', memberCount: 2, members: [{ id: c }] };
+  tick(6000);
+  assert.deepEqual(wire.slice(2), [{ type: 'watch_online_count', version: 1, chatId: a }]);
+  assert.equal(metrics.counts['presence.onlineCountRetries'], 2);
+  assert.equal(metrics.counts['presence.watchRetries'], undefined);
+  assert.equal(metrics.failures['socket.server/DEPENDENCY_UNAVAILABLE'], 1);
+  assert.equal(metrics.failures['socket.server/RATE_LIMITED'], 1);
+});
+
+test('each watch backs off on its own with actor jitter and coalesces repeated failures', t => {
+  const { device, wire, tick } = connectedFixture(t, 1250);
+  const resets = () => wire.filter(frame => frame.type === 'watch_presence').length;
+  let expected = 0;
+  for (const delay of [3000, 6000, 12_000, 24_000, 48_000, 48_000]) {
+    device.onFrame(failed('watch_presence'));
+    device.onFrame(failed('watch_presence'));
+    tick(delay + 250 - 1);
+    assert.equal(resets(), expected);
+    tick(1);
+    assert.equal(resets(), ++expected);
+  }
+  device.onFrame(failed('watch_online_count'));
+  tick(3250);
+  assert.deepEqual(wire.filter(frame => frame.type === 'watch_online_count'), [{ type: 'watch_online_count', version: 1, chatId: a }]);
+  tick(60_000);
+  device.onFrame(failed('watch_presence'));
+  tick(3250);
+  assert.equal(resets(), expected + 1);
+});
+
+test('a retry for a replaced or closed socket never reaches the new socket', async t => {
+  const { device, wire, open, tick } = connectedFixture(t);
+  device.onFrame(failed('watch_presence'));
+  device.onFrame(failed('watch_online_count'));
+  open();
+  tick(60_000);
+  assert.deepEqual(wire, []);
+  device.onFrame(failed('watch_presence'));
+  device.onFrame(failed('watch_online_count'));
+  await device.disconnect();
+  tick(60_000);
+  assert.deepEqual(wire, []);
+  assert.deepEqual(Object.values(device.presenceWatchRetries).map(retry => retry.timer), [null, null]);
+});
+
+test('other named commands leave presence alone while unnamed failures keep the legacy full resync', t => {
+  const { metrics, device, wire, tick } = connectedFixture(t);
+  device.onFrame(failed('subscribe_many'));
+  device.onFrame(failed('watch_presence', 'UNAUTHORIZED'));
+  device.onFrame({ ...failed('watch_presence'), requestId: a });
+  tick(60_000);
+  assert.deepEqual(wire, []);
+  device.onFrame(failed('watch_presence'));
+  device.onFrame({ type: 'error', version: 1, code: 'RATE_LIMITED' });
+  tick(3000);
+  assert.deepEqual(wire, [
+    { type: 'watch_presence', version: 1, reset: true, add: [b] },
+    { type: 'watch_online_count', version: 1, chatId: a },
+  ]);
+  assert.equal(metrics.counts['presence.resyncs'], 1);
+  assert.equal(metrics.counts['presence.watchRetries'], undefined);
+  assert.equal(metrics.failures['socket.server/RATE_LIMITED'], 4);
+  assert.equal(metrics.failures['socket.server/UNAUTHORIZED'], 1);
+});
+
+test('the socket offers command-named errors and decodes only contract commands', { timeout: 5000 }, async t => {
+  const schema = YAML.parse(readFileSync(new URL('../../contracts/schemas/socket/frame/error-v1.yaml', import.meta.url), 'utf8'));
+  assert.deepEqual([...clientCommands].sort(), [...schema.properties.command.enum].sort());
+  const offered = [];
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1', handleProtocols: protocols => {
+    offered.push(...protocols);
+    return 'messenger';
+  } });
+  t.after(() => server.close());
+  await once(server, 'listening');
+  server.on('connection', ws => {
+    for (const command of [undefined, 'watch_online_count', 'presence']) ws.send(JSON.stringify({ type: 'error', version: 1, code: 'RATE_LIMITED', ...(command ? { command } : {}) }));
+  });
+  const metrics = new Measurements();
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const http = { metrics, controller, options: { ws: 'ws://127.0.0.1:' + server.address().port, origin: 'http://localhost' }, request: async () => ({ token: 'fixture' }) };
+  const received = [];
+  const socket = new Socket(http, {}, frame => received.push(frame));
+  await socket.open();
+  t.after(() => socket.close());
+  while (received.length < 2 || !metrics.failures['socket.decode/frameErrorCommand']) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(offered.slice(0, 2), ['messenger', commandErrorsOffer]);
+  assert.equal(socket.ws.protocol, 'messenger');
+  assert.deepEqual(received.map(frame => frame.command), [undefined, 'watch_online_count']);
+  assert.equal(metrics.failures['socket.decode/frameErrorCommand'], 1);
 });

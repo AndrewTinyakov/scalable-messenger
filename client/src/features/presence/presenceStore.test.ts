@@ -809,4 +809,33 @@ describe('command-named watch failures', () => {
     store.watchOnlineCount(id(9), 3)
     expect(store.getSnapshot().onlineCounts.get(id(9))).toEqual({ online: 2, members: 3 })
   })
+
+  it('resends a membership count change that a release and restore interrupt before it is paced', async () => {
+    await settle()
+    failed('watch_presence')
+    await vi.advanceTimersByTimeAsync(2980)
+    for (const chatId of [id(8), id(9), id(8), id(9)]) {
+      store.watchOnlineCount(chatId, 3)
+      await vi.advanceTimersByTimeAsync(1)
+    }
+    store.onEvent({
+      type: 'membership_changed',
+      version: 1,
+      room: `group:${id(9)}`,
+      epoch: 'e',
+      streamId: '1-0',
+      chatId: id(9),
+      eventId: id(6),
+      seq: '2',
+    })
+    store.setReleased(true)
+    for (let step = 0; step < 100 && !resets().some((frame) => frame.add?.length === 0); step++)
+      await vi.advanceTimersByTimeAsync(50)
+    const released = counts().length
+    store.setReleased(false)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(counts().slice(released)).toEqual([
+      { type: 'watch_online_count', version: 1, chatId: id(9) },
+    ])
+  })
 })

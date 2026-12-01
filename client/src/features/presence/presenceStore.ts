@@ -144,9 +144,9 @@ export class PresenceStore {
   private resetWatches(send: ((frame: OutgoingSocketFrame) => void) | null) {
     if (send === null || send !== this.send) {
       this.countSent = this.countWanted === undefined ? undefined : null
+      this.countResend = false
       this.pruneCounts()
     }
-    this.countResend = false
     this.countRetry.phase = 'idle'
     this.send = send
     this.sent.clear()

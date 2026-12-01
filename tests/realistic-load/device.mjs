@@ -327,7 +327,7 @@ export class Device {
   }
 
   offerWatch(frame) {
-    if (!this.connected) return;
+    if (!this.connected) return false;
     this.watch.set(frame.type, frame);
     this.backgroundTask('watch.flush', async () => {
       while (this.watch.size && this.connected) {
@@ -346,6 +346,7 @@ export class Device {
         this.send(next);
       }
     });
+    return this.refreshes.has('watch.flush');
   }
 
   refreshPresence() {
@@ -387,7 +388,7 @@ export class Device {
     const now = performance.now();
     if (now - retry.failedAt >= PRESENCE_RETRY_QUIET_MS) retry.delay = PRESENCE_RETRY_MS;
     retry.failedAt = now;
-    if (retry.timer || retry.queued && this.refreshes.has('watch.flush') || this.presenceRetry) return;
+    if (retry.timer || retry.queued || this.presenceRetry) return;
     const socket = this.socket;
     const wait = retry.delay + this.actor % 1000;
     retry.delay = Math.min(retry.delay * 2, PRESENCE_RETRY_MAX_MS);
@@ -400,7 +401,10 @@ export class Device {
       this.state.metrics.count(watchRetryCounters[type]);
       if (!this.presenceFrame(type)) return;
       retry.queued = true;
-      this.offerWatch({ type });
+      if (this.offerWatch({ type })) return;
+      retry.queued = false;
+      this.watch.delete(type);
+      this.retryWatch(type);
     }, wait);
     retry.timer.unref();
   }

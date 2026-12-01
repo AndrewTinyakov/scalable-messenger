@@ -18,7 +18,7 @@ const PRESENCE_RETRY_MAX_MS = 48_000;
 const PRESENCE_RETRY_QUIET_MS = 60_000;
 const retriedWatchErrors = new Set(['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE']);
 const watchRetryCounters = { [FrameType.WATCH_PRESENCE]: 'presence.watchRetries', [FrameType.WATCH_ONLINE_COUNT]: 'presence.onlineCountRetries' };
-const idleWatchRetry = () => ({ timer: null, delay: PRESENCE_RETRY_MS, failedAt: -Infinity });
+const idleWatchRetry = () => ({ timer: null, queued: false, delay: PRESENCE_RETRY_MS, failedAt: -Infinity });
 const idleWatchRetries = () => ({ [FrameType.WATCH_PRESENCE]: idleWatchRetry(), [FrameType.WATCH_ONLINE_COUNT]: idleWatchRetry() });
 const statusCodes = new Set(['INVALID_FRAME', 'RATE_LIMITED', 'ROOM_LIMIT', 'UNAUTHORIZED', 'DEPENDENCY_UNAVAILABLE', 'PUBLISH_UNKNOWN', 'PUBLISH_FAILED']);
 const rejections = new Set(['NOT_A_MEMBER', 'CHAT_NOT_FOUND', 'RECIPIENT_NOT_FOUND', 'INVALID_RECIPIENT', 'EMPTY_BODY',
@@ -338,7 +338,9 @@ export class Device {
         }
         const [key, queued] = this.watch.entries().next().value;
         this.watch.delete(key);
-        const next = Object.hasOwn(this.presenceWatchRetries, key) ? this.presenceFrame(key) : queued;
+        const presence = Object.hasOwn(this.presenceWatchRetries, key);
+        if (presence) this.presenceWatchRetries[key].queued = false;
+        const next = presence ? this.presenceFrame(key) : queued;
         if (!next) continue;
         this.watchPace.nextAt = performance.now() + 1000;
         this.send(next);
@@ -385,7 +387,7 @@ export class Device {
     const now = performance.now();
     if (now - retry.failedAt >= PRESENCE_RETRY_QUIET_MS) retry.delay = PRESENCE_RETRY_MS;
     retry.failedAt = now;
-    if (retry.timer || this.presenceRetry) return;
+    if (retry.timer || retry.queued || this.presenceRetry) return;
     const socket = this.socket;
     const wait = retry.delay + this.actor % 1000;
     retry.delay = Math.min(retry.delay * 2, PRESENCE_RETRY_MAX_MS);
@@ -396,7 +398,9 @@ export class Device {
       retry.timer = null;
       if (this.socket !== socket || !this.connected || this.state.acceptingEvents === false) return;
       this.state.metrics.count(watchRetryCounters[type]);
-      if (this.presenceFrame(type)) this.offerWatch({ type });
+      if (!this.presenceFrame(type)) return;
+      retry.queued = true;
+      this.offerWatch({ type });
     }, wait);
     retry.timer.unref();
   }
@@ -405,6 +409,7 @@ export class Device {
     for (const retry of Object.values(this.presenceWatchRetries)) {
       clearTimeout(retry.timer);
       retry.timer = null;
+      retry.queued = false;
     }
   }
 

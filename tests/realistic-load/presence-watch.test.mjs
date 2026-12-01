@@ -70,7 +70,7 @@ test('browser-retryable watch errors resync both current watches after backoff a
   socket.ws = { readyState: WebSocket.OPEN, bufferedAmount: 0, send: data => wire.push(JSON.parse(data)) };
   socket.close = async () => { socket.retire(); socket.presence.finish(); };
   device.socket = socket;
-  device.offerWatch = ({ type }) => { const frame = device.presenceFrame(type); if (frame) device.send(frame); };
+  device.offerWatch = ({ type }) => { device.presenceWatchRetries[type].queued = false; const frame = device.presenceFrame(type); if (frame) device.send(frame); };
   device.selected = { id: a, kind: 'GROUP', memberCount: 2, members: [{ id: b }] };
   device.refreshPresence();
   assert.equal(wire.length, 2);
@@ -140,7 +140,7 @@ function connectedFixture(t, actor = 0) {
     return socket;
   };
   open();
-  device.offerWatch = ({ type }) => { const frame = device.presenceFrame(type); if (frame) device.send(frame); };
+  device.offerWatch = ({ type }) => { device.presenceWatchRetries[type].queued = false; const frame = device.presenceFrame(type); if (frame) device.send(frame); };
   device.selected = { id: a, kind: 'GROUP', memberCount: 2, members: [{ id: b }] };
   device.refreshPresence();
   wire.length = 0;
@@ -282,6 +282,27 @@ test('a count retry queues only the count even when the presence targets changed
   await realDelay(50);
   assert.deepEqual(wire, [{ type: 'watch_online_count', version: 1, chatId: c }]);
   assert.equal(device.watch.size, 0);
+});
+
+test('a later error for a queued retry neither restarts its backoff nor counts another retry', async t => {
+  const { metrics, device, wire, tick } = connectedFixture(t);
+  delete device.offerWatch;
+  Object.assign(device.state, { background: new Set(), capacity: 1 });
+  device.onFrame(failed('watch_online_count'));
+  device.watchPace.nextAt = performance.now() + 3050;
+  tick(3000);
+  await realDelay(10);
+  assert.equal(device.watch.has('watch_online_count'), true);
+  device.onFrame(failed('watch_online_count'));
+  assert.equal(device.presenceWatchRetries.watch_online_count.timer, null);
+  tick(50);
+  await realDelay(150);
+  assert.deepEqual(wire, [{ type: 'watch_online_count', version: 1, chatId: a }]);
+  tick(60_000);
+  await realDelay(10);
+  assert.equal(wire.length, 1);
+  assert.equal(metrics.counts['presence.onlineCountRetries'], 1);
+  assert.equal(metrics.failures['socket.server/RATE_LIMITED'], 2);
 });
 
 for (const [name, next, expected] of [

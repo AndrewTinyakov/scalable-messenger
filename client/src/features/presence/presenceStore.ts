@@ -99,14 +99,28 @@ export class PresenceStore {
   }
 
   connect(send: ((frame: OutgoingSocketFrame) => unknown) | null) {
-    this.presenceRetry = idleRetry()
-    this.countRetry = idleRetry()
-    this.resetWatches(
+    this.resync(
       send &&
         ((frame) => {
           if (send(frame) === false) this.detach()
         }),
     )
+  }
+
+  private resync(send: ((frame: OutgoingSocketFrame) => void) | null) {
+    this.presenceRetry = idleRetry()
+    this.countRetry = idleRetry()
+    this.resetWatches(send)
+  }
+
+  private settleCount(next: string | undefined | null) {
+    const previous = this.countSent?.split(':')[0]
+    if (previous && previous !== this.countWanted?.split(':')[0]) {
+      this.onlineCounts = new Map(this.onlineCounts)
+      this.onlineCounts.delete(previous)
+      this.publish()
+    }
+    this.countSent = next
   }
 
   private detach() {
@@ -115,7 +129,7 @@ export class PresenceStore {
   }
 
   private resetWatches(send: ((frame: OutgoingSocketFrame) => void) | null) {
-    this.countSent = this.countWanted === undefined ? undefined : null
+    this.settleCount(this.countWanted === undefined ? undefined : null)
     this.countResend = false
     this.send = send
     this.sent.clear()
@@ -125,9 +139,10 @@ export class PresenceStore {
     this.clearTimer()
     if (!send) return
     this.resetPresence(send)
+    if (this.send !== send) return
     if (this.released) {
       send({ type: 'watch_online_count', version: 1 })
-      this.countSent = undefined
+      this.settleCount(undefined)
     }
     this.spend(this.now())
     this.schedule(this.now())
@@ -171,7 +186,7 @@ export class PresenceStore {
     }
     if (event.type === 'chat_created' || event.type === 'membership_changed') this.retryDenied()
     if (event.type === 'membership_changed' || event.type === 'member_removed') {
-      if (this.countWanted?.startsWith(`${event.chatId}:`)) {
+      if (!this.released && this.countWanted?.startsWith(`${event.chatId}:`)) {
         this.countResend = true
         this.schedule(this.now())
       }
@@ -311,7 +326,7 @@ export class PresenceStore {
     const now = this.now()
     if (this.resyncAt !== undefined) {
       if (now < this.resyncAt) return this.schedule(this.resyncAt)
-      this.connect(send)
+      this.resync(send)
       if (!this.released && this.countSent === undefined) this.countSent = null
       return this.schedule(this.now())
     }
@@ -325,7 +340,7 @@ export class PresenceStore {
     if (this.released) {
       if (!countWaiting && (this.countResend || this.countSent !== undefined)) {
         send({ type: 'watch_online_count', version: 1 })
-        this.countSent = undefined
+        this.settleCount(undefined)
         this.countResend = false
         this.spend(now)
       }
@@ -350,14 +365,8 @@ export class PresenceStore {
     }
     if (!countWaiting && (this.countResend || this.countWanted !== this.countSent)) {
       const chatId = this.countWanted?.split(':')[0]
-      const previous = this.countSent?.split(':')[0]
-      if (previous && previous !== chatId) {
-        this.onlineCounts = new Map(this.onlineCounts)
-        this.onlineCounts.delete(previous)
-        this.publish()
-      }
       send({ type: 'watch_online_count', version: 1, ...(chatId ? { chatId } : {}) })
-      this.countSent = this.countWanted
+      this.settleCount(this.countWanted)
       this.countResend = false
       this.spend(now)
       this.schedule(now)

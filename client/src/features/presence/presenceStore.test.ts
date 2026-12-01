@@ -543,4 +543,58 @@ describe('command-named watch failures', () => {
     }
     expect(watches()).toHaveLength(4)
   })
+
+  it('evicts the earlier group count when a released retry clears it', async () => {
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    failed('watch_online_count')
+    store.setReleased(true)
+    store.watchOnlineCount(id(8), 4)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(counts().at(-1)).toEqual({ type: 'watch_online_count', version: 1 })
+    store.setReleased(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(counts().at(-1)).toEqual({ type: 'watch_online_count', version: 1, chatId: id(8) })
+    expect(store.getSnapshot().onlineCounts.has(id(9))).toBe(false)
+  })
+
+  it('sends no count while released when the open group changes membership', async () => {
+    await settle()
+    store.setReleased(true)
+    sent = []
+    for (const type of ['membership_changed', 'member_removed'])
+      store.onEvent({
+        type,
+        version: 1,
+        chatId: id(9),
+        memberId: id(5),
+        eventId: id(6),
+        room: `group:${id(9)}`,
+        epoch: 'e',
+        streamId: '1-0',
+        seq: '2',
+      } as never)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(sent).toEqual([])
+  })
+
+  it('keeps the sender call depth flat across legacy resyncs', async () => {
+    const limit = Error.stackTraceLimit
+    Error.stackTraceLimit = Infinity
+    try {
+      const depths: number[] = []
+      store = new PresenceStore(Date.now, () => 0)
+      store.connect((frame) => {
+        depths.push(new Error().stack!.split('\n').length)
+        sent.push(frame)
+      })
+      for (let resync = 0; resync < 30; resync++) {
+        store.onEvent({ type: 'error', version: 1, code: 'RATE_LIMITED' })
+        await vi.advanceTimersByTimeAsync(4000)
+      }
+      expect(Math.max(...depths.slice(-5))).toBeLessThanOrEqual(Math.max(...depths.slice(0, 5)))
+    } finally {
+      Error.stackTraceLimit = limit
+    }
+  })
 })

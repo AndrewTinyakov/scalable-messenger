@@ -116,19 +116,18 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   const activity = useRef<Activity>({ active: true, visible: true })
   const sendNow = useCallback((frame: OutgoingSocketFrame) => {
     const socket = socketRef.current
-    if (socket?.readyState !== WebSocket.OPEN) return
+    if (socket?.readyState !== WebSocket.OPEN) return false
     try {
       sendSocketFrame(socket, frame)
+      return true
     } catch {
       socket.close()
+      return false
     }
   }, [])
   const sendOn = useCallback(
-    (owner: WebSocket) => (frame: OutgoingSocketFrame) => {
-      if (socketRef.current !== owner) return false
-      sendNow(frame)
-      return true
-    },
+    (owner: WebSocket) => (frame: OutgoingSocketFrame) =>
+      socketRef.current === owner && sendNow(frame),
     [sendNow],
   )
   useEffect(() => {

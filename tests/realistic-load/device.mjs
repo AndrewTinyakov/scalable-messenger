@@ -387,7 +387,7 @@ export class Device {
     const now = performance.now();
     if (now - retry.failedAt >= PRESENCE_RETRY_QUIET_MS) retry.delay = PRESENCE_RETRY_MS;
     retry.failedAt = now;
-    if (retry.timer || retry.queued || this.presenceRetry) return;
+    if (retry.timer || retry.queued && this.refreshes.has('watch.flush') || this.presenceRetry) return;
     const socket = this.socket;
     const wait = retry.delay + this.actor % 1000;
     retry.delay = Math.min(retry.delay * 2, PRESENCE_RETRY_MAX_MS);

@@ -305,6 +305,23 @@ test('a later error for a queued retry neither restarts its backoff nor counts a
   assert.equal(metrics.failures['socket.server/RATE_LIMITED'], 2);
 });
 
+test('a retry that never reached the pacer does not absorb later errors', async t => {
+  const { metrics, device, wire, tick } = connectedFixture(t);
+  delete device.offerWatch;
+  Object.assign(device.state, { background: new Set(), capacity: 0 });
+  device.onFrame(failed('watch_online_count'));
+  tick(3000);
+  assert.equal(device.presenceWatchRetries.watch_online_count.queued, true);
+  assert.deepEqual(wire, []);
+  device.state.capacity = 1;
+  device.onFrame(failed('watch_online_count'));
+  assert.notEqual(device.presenceWatchRetries.watch_online_count.timer, null);
+  assert.equal(metrics.failures['watch.flush/backgroundCapacity'], 1);
+  tick(7000);
+  await realDelay(50);
+  assert.deepEqual(wire, [{ type: 'watch_online_count', version: 1, chatId: a }]);
+});
+
 for (const [name, next, expected] of [
   ['a newer group', { id: c, kind: 'GROUP', memberCount: 3, members: [] }, { type: 'watch_online_count', version: 1, chatId: c }],
   ['a direct chat', { id: c, kind: 'DIRECT', members: [] }, { type: 'watch_online_count', version: 1 }],

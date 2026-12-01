@@ -16,6 +16,9 @@ import { runtimeConfig } from '../shared/config/runtime'
 import { reconnectDelay } from '../shared/lib/reconnect'
 import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 
+const GROUP_RENEWAL_COMMANDS: readonly FrameType[] = [FrameType.SUBSCRIBE, FrameType.SUBSCRIBE_MANY]
+const GROUP_RENEWAL_ERRORS = ['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE']
+
 interface MessengerSocketOptions {
   onFeatureEvent(event: SocketEvent): boolean
   onPresenceEvent(event: SocketEvent): boolean
@@ -358,9 +361,10 @@ export function useMessengerSocket({
         } else if (
           frame.type === EventType.ERROR &&
           !frame.requestId &&
-          frame.code === 'DEPENDENCY_UNAVAILABLE' &&
-          frame.command !== FrameType.WATCH_PRESENCE &&
-          frame.command !== FrameType.WATCH_ONLINE_COUNT
+          (frame.command === undefined
+            ? frame.code === 'DEPENDENCY_UNAVAILABLE'
+            : GROUP_RENEWAL_COMMANDS.includes(frame.command) &&
+              GROUP_RENEWAL_ERRORS.includes(frame.code))
         ) {
           if (groupRetryRef.current === undefined) {
             groupRetryRef.current = window.setTimeout(() => {

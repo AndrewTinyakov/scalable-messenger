@@ -484,4 +484,63 @@ describe('command-named watch failures', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(sent).toEqual([])
   })
+
+  it('evicts the earlier group count when a retried count moves to a newer group', async () => {
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.onEvent({
+      type: 'membership_changed',
+      version: 1,
+      chatId: id(9),
+      eventId: id(6),
+      room: `group:${id(9)}`,
+      epoch: 'e',
+      streamId: '1-0',
+      seq: '2',
+    } as never)
+    failed('watch_online_count')
+    await vi.advanceTimersByTimeAsync(1000)
+    store.watchOnlineCount(id(8), 4)
+    expect(store.getSnapshot().onlineCounts.has(id(9))).toBe(true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(counts()).toEqual([{ type: 'watch_online_count', version: 1, chatId: id(8) }])
+    expect(store.getSnapshot().onlineCounts.has(id(9))).toBe(false)
+  })
+
+  it('keeps a due retry within the pace when the tab is released before it is sent', async () => {
+    await settle()
+    for (let toggle = 0; toggle < 8; toggle++) store.setReleased(toggle % 2 === 0)
+    failed('watch_presence')
+    failed('watch_online_count')
+    sent = []
+    for (let step = 0; step < 200 && resets().length === 0; step++)
+      await vi.advanceTimersByTimeAsync(50)
+    expect(sent).toEqual([{ type: 'watch_presence', version: 1, reset: true, add: [id(1)] }])
+    store.setReleased(true)
+    await vi.advanceTimersByTimeAsync(900)
+    expect(sent).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(sent.length).toBeGreaterThan(1)
+  })
+
+  it('detaches from a sender that refuses a frame without spending the pace', async () => {
+    const refused: OutgoingSocketFrame[] = []
+    store = new PresenceStore(Date.now, () => 0)
+    store.connect((frame) => {
+      refused.push(frame)
+      return false
+    })
+    for (let n = 1; n < 8; n++) {
+      store.watch('header', header, [id(n)])
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(refused).toHaveLength(1)
+    sent = []
+    store.connect((frame) => sent.push(frame))
+    for (let n = 10; n < 13; n++) {
+      store.watch('header', header, [id(n)])
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(watches()).toHaveLength(4)
+  })
 })

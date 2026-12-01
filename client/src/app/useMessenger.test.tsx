@@ -2540,7 +2540,7 @@ describe('messenger request coordination', () => {
     ).toHaveLength(1)
   })
 
-  it('renews the selected group after an unnamed dependency failure but not after a failed watch', async () => {
+  it('renews the selected group after an unnamed dependency failure or a failed subscription, not after a failed watch', async () => {
     vi.useFakeTimers()
     window.history.replaceState(null, '', `/groups/${chatId}`)
     await renderMessenger()
@@ -2562,6 +2562,18 @@ describe('messenger request coordination', () => {
       await vi.advanceTimersByTimeAsync(60_000)
     })
     expect(renewals()).toBe(before + 1)
+    await act(async () => {
+      sockets[0].event({ type: 'error', version: 1, code: 'RATE_LIMITED', command: 'unsubscribe' })
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(renewals()).toBe(before + 1)
+    for (const command of ['subscribe', 'subscribe_many']) {
+      await act(async () => {
+        sockets[0].event({ type: 'error', version: 1, code: 'RATE_LIMITED', command })
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+    }
+    expect(renewals()).toBe(before + 3)
   })
 
   it('keeps a presence retry from the replaced socket off its successor before the store reconnects', async () => {

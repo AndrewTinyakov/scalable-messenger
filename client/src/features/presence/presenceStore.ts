@@ -1,3 +1,4 @@
+import { FrameType } from '../../shared/api/generated/socket-vocabulary'
 import type {
   OutgoingSocketFrame,
   PresenceConfig,
@@ -58,6 +59,7 @@ export class PresenceStore {
   private presenceRetry = idleRetry()
   private countRetry = idleRetry()
   private presenceReset = false
+  private countResend = false
   private deniedRetryAt: number | undefined
   private timer?: ReturnType<typeof setTimeout>
   private timerAt = Infinity
@@ -96,14 +98,25 @@ export class PresenceStore {
     this.schedule(this.now())
   }
 
-  connect(send: ((frame: OutgoingSocketFrame) => void) | null) {
+  connect(send: ((frame: OutgoingSocketFrame) => unknown) | null) {
     this.presenceRetry = idleRetry()
     this.countRetry = idleRetry()
-    this.resetWatches(send)
+    this.resetWatches(
+      send &&
+        ((frame) => {
+          if (send(frame) === false) this.detach()
+        }),
+    )
+  }
+
+  private detach() {
+    this.send = null
+    this.clearTimer()
   }
 
   private resetWatches(send: ((frame: OutgoingSocketFrame) => void) | null) {
     this.countSent = this.countWanted === undefined ? undefined : null
+    this.countResend = false
     this.send = send
     this.sent.clear()
     this.removals.clear()
@@ -134,17 +147,22 @@ export class PresenceStore {
     this.released = released
     if (!this.send) return
     if (this.resyncAt !== undefined) return this.schedule(this.resyncAt)
-    if (this.presenceRetry.at === undefined && this.countRetry.at === undefined)
+    if (
+      this.presenceRetry.at === undefined &&
+      this.countRetry.at === undefined &&
+      !this.presenceReset &&
+      !this.countResend
+    )
       return this.resetWatches(this.send)
     this.presenceReset = true
-    this.countSent = null
+    this.countResend = true
     this.schedule(this.now())
   }
 
   onEvent = (event: SocketEvent): boolean => {
     if (event.type === 'error' && !event.requestId && RETRIED_WATCH_ERRORS.includes(event.code)) {
-      if (event.command === 'watch_presence') this.failWatch(this.presenceRetry)
-      else if (event.command === 'watch_online_count') this.failWatch(this.countRetry)
+      if (event.command === FrameType.WATCH_PRESENCE) this.failWatch(this.presenceRetry)
+      else if (event.command === FrameType.WATCH_ONLINE_COUNT) this.failWatch(this.countRetry)
       else if (event.command === undefined) {
         this.resyncAt ??= this.now() + RATE_LIMIT_RETRY_MS
         this.schedule(this.resyncAt)
@@ -154,7 +172,7 @@ export class PresenceStore {
     if (event.type === 'chat_created' || event.type === 'membership_changed') this.retryDenied()
     if (event.type === 'membership_changed' || event.type === 'member_removed') {
       if (this.countWanted?.startsWith(`${event.chatId}:`)) {
-        this.countSent = null
+        this.countResend = true
         this.schedule(this.now())
       }
       return false
@@ -200,7 +218,7 @@ export class PresenceStore {
     if (now < retry.at) return true
     retry.at = undefined
     if (retry === this.presenceRetry) this.presenceReset = true
-    else this.countSent = null
+    else this.countResend = true
     return false
   }
 
@@ -260,6 +278,7 @@ export class PresenceStore {
   }
 
   private spend(now: number) {
+    if (!this.send) return
     this.refill(now)
     this.sendTokens -= 1
   }
@@ -304,9 +323,10 @@ export class PresenceStore {
       return this.schedule(now)
     }
     if (this.released) {
-      if (!countWaiting && this.countSent !== undefined) {
+      if (!countWaiting && (this.countResend || this.countSent !== undefined)) {
         send({ type: 'watch_online_count', version: 1 })
         this.countSent = undefined
+        this.countResend = false
         this.spend(now)
       }
       return this.scheduleRetries()
@@ -328,7 +348,7 @@ export class PresenceStore {
       if (this.sent.size - remove.length + add.length <= MAX_WATCHED) break
       if (!remove.includes(id)) remove.push(id)
     }
-    if (!countWaiting && this.countWanted !== this.countSent) {
+    if (!countWaiting && (this.countResend || this.countWanted !== this.countSent)) {
       const chatId = this.countWanted?.split(':')[0]
       const previous = this.countSent?.split(':')[0]
       if (previous && previous !== chatId) {
@@ -338,6 +358,7 @@ export class PresenceStore {
       }
       send({ type: 'watch_online_count', version: 1, ...(chatId ? { chatId } : {}) })
       this.countSent = this.countWanted
+      this.countResend = false
       this.spend(now)
       this.schedule(now)
       return

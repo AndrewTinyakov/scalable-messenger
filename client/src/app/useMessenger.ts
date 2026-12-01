@@ -125,7 +125,9 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   }, [])
   const sendOn = useCallback(
     (owner: WebSocket) => (frame: OutgoingSocketFrame) => {
-      if (socketRef.current === owner) sendNow(frame)
+      if (socketRef.current !== owner) return false
+      sendNow(frame)
+      return true
     },
     [sendNow],
   )

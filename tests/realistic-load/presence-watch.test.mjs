@@ -263,11 +263,25 @@ test('the socket offers command-named errors and decodes only contract commands'
   const socket = new Socket(http, {}, frame => received.push(frame));
   await socket.open();
   t.after(() => socket.close());
-  while (received.length < 2 || !metrics.failures['socket.decode/frameErrorCommand']) await new Promise(resolve => setTimeout(resolve, 5));
+  for (const deadline = Date.now() + 2000; Date.now() < deadline && (received.length < 2 || !metrics.failures['socket.decode/frameErrorCommand']);) {
+    await realDelay(5, undefined, { signal: t.signal });
+  }
   assert.deepEqual(offered.slice(0, 2), ['messenger', commandErrorsOffer]);
   assert.equal(socket.ws.protocol, 'messenger');
   assert.deepEqual(received.map(frame => frame.command), [undefined, 'watch_online_count']);
   assert.equal(metrics.failures['socket.decode/frameErrorCommand'], 1);
+});
+
+test('a count retry queues only the count even when the presence targets changed meanwhile', async t => {
+  const { device, wire, tick } = connectedFixture(t);
+  delete device.offerWatch;
+  Object.assign(device.state, { background: new Set(), capacity: 1 });
+  device.onFrame(failed('watch_online_count'));
+  device.selected = { id: c, kind: 'GROUP', memberCount: 3, members: [] };
+  tick(3000);
+  await realDelay(50);
+  assert.deepEqual(wire, [{ type: 'watch_online_count', version: 1, chatId: c }]);
+  assert.equal(device.watch.size, 0);
 });
 
 for (const [name, next, expected] of [

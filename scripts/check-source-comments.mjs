@@ -25,6 +25,7 @@ const viteReference = '/// <reference types="vite/client" />'
 const generatedFiles = new Set([
   'client/src/shared/api/generated/schema.d.ts',
   'client/src/shared/api/generated/socket-vocabulary.ts',
+  'tests/support/generated/socket-vocabulary.mjs',
   'contracts/openapi.yaml',
   'kotlin/gradlew',
   'tests/sidebar-benchmark/sidebar-page.sql',

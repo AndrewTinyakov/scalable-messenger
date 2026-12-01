@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { TicketAdmission } from '../features-load/tickets.mjs';
 import { Histogram } from '../features-load/metrics.mjs';
 import { isId, validPresenceConfig } from '../features-load/presence.mjs';
+import { FrameType } from '../support/generated/socket-vocabulary.mjs';
 import { PresenceWatch } from './presence-watch.mjs';
 
 export { isId };
@@ -225,8 +226,7 @@ const chatEvents = new Set([
 const knownEvents = new Set([...chatEvents, 'queued', 'send_rejected', 'error', 'presence', 'online_count', 'presence_config', 'session_revoked', 'latest', 'unsubscribed']);
 const latestChannel = /^[a-z]{1,32}:[0-7][0-9A-HJKMNP-TV-Z]{25}:latest$/;
 export const commandErrorsOffer = 'messenger-command-errors.v1';
-export const clientCommands = new Set(['activity', 'applied', 'dismissed', 'received_message', 'send', 'send_batch', 'subscribe',
-  'subscribe_many', 'unsubscribe', 'watch', 'watch_online_count', 'watch_presence']);
+export const clientCommands = new Set(Object.values(FrameType));
 
 function validLatest(frame) {
   if (Object.keys(frame).length !== 3 || !Array.isArray(frame.items) || !frame.items.length || frame.items.length > 100) return false;

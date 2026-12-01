@@ -133,8 +133,8 @@ jobs:
           npm run test:contracts
           npm run generate:asyncapi:kotlin
           npm run generate:asyncapi:go
-          git add --intent-to-add kotlin/shared/src/generated/asyncapi/kotlin ws/internal/generated/messaging client/src/shared/api/generated/socket-vocabulary.ts
-          git diff --exit-code -- kotlin/shared/src/generated/asyncapi/kotlin ws/internal/generated/messaging client/src/shared/api/generated/socket-vocabulary.ts
+          git add --intent-to-add kotlin/shared/src/generated/asyncapi/kotlin ws/internal/generated/messaging client/src/shared/api/generated/socket-vocabulary.ts tests/support/generated/socket-vocabulary.mjs
+          git diff --exit-code -- kotlin/shared/src/generated/asyncapi/kotlin ws/internal/generated/messaging client/src/shared/api/generated/socket-vocabulary.ts tests/support/generated/socket-vocabulary.mjs
       - name: Check realistic load driver
         run: |
           shopt -s failglob

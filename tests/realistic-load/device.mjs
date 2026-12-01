@@ -4,6 +4,7 @@ import { ulid } from '../support/fixtures.mjs';
 import { retryableSendErrors } from './send-recovery.mjs';
 import { checkSendStatuses, sendTiming } from './send-timings.mjs';
 import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
+import { FrameType } from '../support/generated/socket-vocabulary.mjs';
 import { SidebarRepairs } from './sidebar-repairs.mjs';
 
 const LINGER_MS = 120_000;
@@ -16,8 +17,9 @@ const PRESENCE_RETRY_MS = 3000;
 const PRESENCE_RETRY_MAX_MS = 48_000;
 const PRESENCE_RETRY_QUIET_MS = 60_000;
 const retriedWatchErrors = new Set(['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE']);
-const watchRetryCounters = { watch_presence: 'presence.watchRetries', watch_online_count: 'presence.onlineCountRetries' };
+const watchRetryCounters = { [FrameType.WATCH_PRESENCE]: 'presence.watchRetries', [FrameType.WATCH_ONLINE_COUNT]: 'presence.onlineCountRetries' };
 const idleWatchRetry = () => ({ timer: null, delay: PRESENCE_RETRY_MS, failedAt: -Infinity });
+const idleWatchRetries = () => ({ [FrameType.WATCH_PRESENCE]: idleWatchRetry(), [FrameType.WATCH_ONLINE_COUNT]: idleWatchRetry() });
 const statusCodes = new Set(['INVALID_FRAME', 'RATE_LIMITED', 'ROOM_LIMIT', 'UNAUTHORIZED', 'DEPENDENCY_UNAVAILABLE', 'PUBLISH_UNKNOWN', 'PUBLISH_FAILED']);
 const rejections = new Set(['NOT_A_MEMBER', 'CHAT_NOT_FOUND', 'RECIPIENT_NOT_FOUND', 'INVALID_RECIPIENT', 'EMPTY_BODY',
   'BODY_TOO_LONG', 'REQUEST_ID_CONFLICT', 'PROCESSING_FAILED', 'INVALID_REPLY_TARGET', 'INVALID_FORWARD_SOURCE']);
@@ -76,7 +78,7 @@ export class Device {
   presenceRetry = null;
   presenceRetryDelay = PRESENCE_RETRY_MS;
   lastPresenceErrorAt = -Infinity;
-  presenceWatchRetries = { watch_presence: idleWatchRetry(), watch_online_count: idleWatchRetry() };
+  presenceWatchRetries = idleWatchRetries();
   connection = 0;
   selection = 0;
   selectionEndedAt = new Map();
@@ -354,7 +356,7 @@ export class Device {
 
   presenceFrame(type) {
     if (!this.connected || this.presenceRetry || this.presenceWatchRetries[type].timer) return null;
-    if (type === 'watch_online_count') {
+    if (type === FrameType.WATCH_ONLINE_COUNT) {
       const chat = this.selected;
       const countChat = chat?.kind === 'GROUP' && chat.memberCount >= 1 && chat.memberCount <= LIVE_ONLINE_COUNT_MAX_MEMBERS
         ? chat.id : null;
@@ -387,14 +389,14 @@ export class Device {
     const socket = this.socket;
     const wait = retry.delay + this.actor % 1000;
     retry.delay = Math.min(retry.delay * 2, PRESENCE_RETRY_MAX_MS);
-    if (type === 'watch_presence') socket.resetPresenceWatch();
+    if (type === FrameType.WATCH_PRESENCE) socket.resetPresenceWatch();
     else socket.resetOnlineCountWatch();
     this.watch.delete(type);
     retry.timer = setTimeout(() => {
       retry.timer = null;
       if (this.socket !== socket || !this.connected || this.state.acceptingEvents === false) return;
       this.state.metrics.count(watchRetryCounters[type]);
-      this.refreshPresence();
+      if (this.presenceFrame(type)) this.offerWatch({ type });
     }, wait);
     retry.timer.unref();
   }
@@ -417,8 +419,8 @@ export class Device {
     const wait = this.presenceRetryDelay + this.actor % 1000;
     this.presenceRetryDelay = Math.min(this.presenceRetryDelay * 2, PRESENCE_RETRY_MAX_MS);
     socket.resetPresence();
-    this.watch.delete('watch_presence');
-    this.watch.delete('watch_online_count');
+    this.watch.delete(FrameType.WATCH_PRESENCE);
+    this.watch.delete(FrameType.WATCH_ONLINE_COUNT);
     this.presenceRetry = setTimeout(() => {
       this.presenceRetry = null;
       if (this.socket !== socket || !this.connected || this.state.acceptingEvents === false) return;
@@ -475,7 +477,7 @@ export class Device {
     this.presenceRetryDelay = PRESENCE_RETRY_MS;
     this.lastPresenceErrorAt = -Infinity;
     this.cancelWatchRetries();
-    this.presenceWatchRetries = { watch_presence: idleWatchRetry(), watch_online_count: idleWatchRetry() };
+    this.presenceWatchRetries = idleWatchRetries();
     this.watchedChannels = null;
     this.attemptedChannels = null;
     this.watchRequest = null;

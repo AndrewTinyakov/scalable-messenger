@@ -132,6 +132,10 @@ if (language === 'validate') {
 }
 writeFileSync(join(root, 'client/src/shared/api/generated/socket-vocabulary.ts'),
   [typeScriptVocabulary('FrameType', vocabulary.frames), typeScriptVocabulary('EventType', vocabulary.events), typeScriptVocabulary('ChatKind', vocabulary.chatKinds)].join('\n'));
+const javaScriptVocabulary = (name, values) => `export const ${name} = Object.freeze({\n${values.map((value) => `  ${value.toUpperCase()}: ${JSON.stringify(value)},`).join('\n')}\n});\n`;
+mkdirSync(join(root, 'tests/support/generated'), { recursive: true });
+writeFileSync(join(root, 'tests/support/generated/socket-vocabulary.mjs'),
+  [javaScriptVocabulary('FrameType', vocabulary.frames), javaScriptVocabulary('EventType', vocabulary.events), javaScriptVocabulary('ChatKind', vocabulary.chatKinds)].join('\n'));
 const temp = mkdtempSync(join(tmpdir(), 'messenger-asyncapi-'));
 try {
   const output = join(temp, 'models');

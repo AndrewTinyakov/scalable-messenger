@@ -199,6 +199,7 @@ it('keeps the latest status, unavailable users, counts and server timing', () =>
     statuses: [{ userId: id(1), online: true }],
     unavailable: [id(2)],
   })
+  store.watchOnlineCount(id(3), 2)
   store.onEvent({ type: 'online_count', version: 1, chatId: id(3), online: 1, members: 2 })
   store.onEvent({
     type: 'presence_config',
@@ -597,22 +598,65 @@ describe('command-named watch failures', () => {
 
   it('keeps only the wanted group count however a release, clear and switch interleave', async () => {
     const cached = () => [...store.getSnapshot().onlineCounts.keys()]
+    const count = (chatId: string) =>
+      store.onEvent({ type: 'online_count', version: 1, chatId, online: 1, members: 3 })
     await settle()
-    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    count(id(9))
     store.setReleased(true)
     expect(cached()).toEqual([id(9)])
     store.watchOnlineCount(id(8), 4)
+    count(id(9))
+    await vi.advanceTimersByTimeAsync(1000)
     expect(cached()).toEqual([])
     store.setReleased(false)
     await vi.advanceTimersByTimeAsync(2000)
-    store.onEvent({ type: 'online_count', version: 1, chatId: id(8), online: 1, members: 4 })
+    count(id(8))
     failed('watch_online_count')
     store.setReleased(true)
     await vi.advanceTimersByTimeAsync(5000)
     expect(counts().at(-1)).toEqual({ type: 'watch_online_count', version: 1 })
     expect(cached()).toEqual([id(8)])
     store.watchOnlineCount(id(9), 3)
+    await vi.advanceTimersByTimeAsync(1000)
     expect(cached()).toEqual([])
+  })
+
+  it('ignores a late count for a group that is no longer wanted', async () => {
+    await settle()
+    store.watchOnlineCount(id(8), 4)
+    await vi.advanceTimersByTimeAsync(2000)
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(8), online: 1, members: 4 })
+    expect([...store.getSnapshot().onlineCounts.keys()]).toEqual([id(8)])
+  })
+
+  it('keeps the count of a group whose watch only flickers off before the flush', async () => {
+    await settle()
+    store.onEvent({ type: 'online_count', version: 1, chatId: id(9), online: 2, members: 3 })
+    store.watchOnlineCount(undefined)
+    store.watchOnlineCount(id(9), 3)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(store.getSnapshot().onlineCounts.get(id(9))).toEqual({ online: 2, members: 3 })
+    expect(counts()).toEqual([])
+  })
+
+  it('releases at once after a membership resend when no retry is pending', async () => {
+    await settle()
+    store.onEvent({
+      type: 'membership_changed',
+      version: 1,
+      room: `group:${id(9)}`,
+      epoch: 'e',
+      streamId: '1-0',
+      chatId: id(9),
+      eventId: id(6),
+      seq: '2',
+    })
+    store.setReleased(true)
+    expect(sent).toEqual([
+      { type: 'watch_presence', version: 1, reset: true, add: [] },
+      { type: 'watch_online_count', version: 1 },
+    ])
   })
 
   it('does not restart the backoff for an error that arrives after its retry is due', async () => {

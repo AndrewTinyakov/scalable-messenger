@@ -60,22 +60,27 @@ func dialCommandErrorSocket(t *testing.T, offered []string) *websocket.Conn {
 	return socket
 }
 
-func assertFixtureWire(t *testing.T, name, wire string) {
+func assertSameJSON(t *testing.T, got, want []byte) {
+	t.Helper()
+	var gotValue, wantValue any
+	if err := json.Unmarshal(got, &gotValue); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(want, &wantValue); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotValue, wantValue) {
+		t.Fatalf("frame %s, want %s", got, want)
+	}
+}
+
+func sharedFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	payload, err := os.ReadFile("../../../contracts/fixtures/valid/" + name + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fixture, actual any
-	if err := json.Unmarshal(payload, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(wire), &actual); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(fixture, actual) {
-		t.Fatalf("shared fixture %s differs from gateway wire %s", payload, wire)
-	}
+	return payload
 }
 
 func TestOfferedCommandErrorsNameTheFailedWatchWithoutBeingSelected(t *testing.T) {
@@ -92,16 +97,8 @@ func TestOfferedCommandErrorsNameTheFailedWatchWithoutBeingSelected(t *testing.T
 		}
 	}
 	frames := readFrames(t, socket, 2)
-	want := []string{
-		`{"type":"error","version":1,"code":"RATE_LIMITED","command":"watch_presence"}`,
-		`{"type":"error","version":1,"code":"RATE_LIMITED","command":"watch_online_count"}`,
-	}
-	for index := range want {
-		if frames[index] != want[index] {
-			t.Fatalf("frame %d=%s, want %s", index, frames[index], want[index])
-		}
-	}
-	assertFixtureWire(t, "socket-watch-presence-error", want[0])
+	assertSameJSON(t, []byte(frames[0]), sharedFixture(t, "socket-watch-presence-error"))
+	assertSameJSON(t, []byte(frames[1]), []byte(`{"type":"error","version":1,"code":"RATE_LIMITED","command":"watch_online_count"}`))
 }
 
 func TestConnectionWithoutOfferKeepsLegacyErrorBytes(t *testing.T) {

@@ -3,7 +3,7 @@ import type { Chat } from '../entities/chat/model'
 import type { ChatRecovery } from '../entities/message/chatRecovery'
 import type { Message } from '../entities/message/model'
 import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
-import { EventType } from '../shared/api/generated/socket-vocabulary'
+import { EventType, FrameType } from '../shared/api/generated/socket-vocabulary'
 import { isWaitingFailure, type api } from '../shared/api/http'
 import {
   decodeChatActivity,
@@ -358,7 +358,9 @@ export function useMessengerSocket({
         } else if (
           frame.type === EventType.ERROR &&
           !frame.requestId &&
-          frame.code === 'DEPENDENCY_UNAVAILABLE'
+          frame.code === 'DEPENDENCY_UNAVAILABLE' &&
+          frame.command !== FrameType.WATCH_PRESENCE &&
+          frame.command !== FrameType.WATCH_ONLINE_COUNT
         ) {
           if (groupRetryRef.current === undefined) {
             groupRetryRef.current = window.setTimeout(() => {

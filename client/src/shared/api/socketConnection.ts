@@ -1,7 +1,12 @@
 import { isNetworkOnline, subscribeNetwork } from '../lib/network'
 import { reconnectDelay } from '../lib/reconnect'
 import { ApiError } from './http'
-import { decodeSocketEvent, SEND_BATCH_PROTOCOL, type SocketEvent } from './socket'
+import {
+  COMMAND_ERRORS_OFFER,
+  decodeSocketEvent,
+  SEND_BATCH_PROTOCOL,
+  type SocketEvent,
+} from './socket'
 
 export type ConnectionState = 'connecting' | 'connected' | 'offline'
 
@@ -76,6 +81,7 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
       const active = new WebSocket(options.url, [
         SEND_BATCH_PROTOCOL,
         'messenger',
+        COMMAND_ERRORS_OFFER,
         `messenger-ticket.${ticket.token}`,
       ])
       const owned = () =>

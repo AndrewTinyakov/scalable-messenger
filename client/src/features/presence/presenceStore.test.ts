@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OutgoingSocketFrame } from '../../shared/api/socket'
 import { MAX_WATCHED, PresenceStore, UNWATCH_DELAY_MS } from './presenceStore'
 
@@ -282,4 +282,173 @@ it('forgets a status once its user is no longer watched', async () => {
   store.watch('header', header, [])
   await vi.advanceTimersByTimeAsync(UNWATCH_DELAY_MS + 1000)
   expect(store.getSnapshot().statuses.has(id(1))).toBe(false)
+})
+
+describe('command-named watch failures', () => {
+  const failed = (
+    command: 'watch_presence' | 'watch_online_count' | 'subscribe',
+    code = 'RATE_LIMITED',
+  ) => store.onEvent({ type: 'error', version: 1, code, command })
+  const counts = () => sent.filter((frame) => frame.type === 'watch_online_count')
+  const resets = () => watches().filter((frame) => frame.reset)
+  let jitter = 0
+
+  beforeEach(() => {
+    jitter = 0
+    sent = []
+    store = new PresenceStore(Date.now, () => jitter)
+    store.connect((frame) => sent.push(frame))
+  })
+
+  const settle = async () => {
+    store.watch('sidebar', sidebar, [id(1)])
+    store.watchOnlineCount(id(9), 3)
+    await vi.advanceTimersByTimeAsync(5000)
+    sent = []
+  }
+
+  it('retries only the failed presence watch with the latest desired users', async () => {
+    await settle()
+    failed('watch_presence')
+    store.watch('sidebar', sidebar, [id(1), id(2)])
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(sent).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sent).toEqual([{ type: 'watch_presence', version: 1, reset: true, add: [id(1), id(2)] }])
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(counts()).toEqual([])
+    expect(watches()).toHaveLength(1)
+  })
+
+  it('retries only the failed online count with the current group or clear', async () => {
+    await settle()
+    failed('watch_online_count', 'DEPENDENCY_UNAVAILABLE')
+    store.watchOnlineCount(id(8), 4)
+    store.watch('sidebar', sidebar, [id(1), id(2)])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(watches()).toEqual([{ type: 'watch_presence', version: 1, add: [id(2)], remove: [] }])
+    expect(counts()).toEqual([])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(counts()).toEqual([{ type: 'watch_online_count', version: 1, chatId: id(8) }])
+    expect(resets()).toEqual([])
+    failed('watch_online_count')
+    store.watchOnlineCount(undefined)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(counts().at(-1)).toEqual({ type: 'watch_online_count', version: 1 })
+    expect(counts()).toHaveLength(2)
+    expect(resets()).toEqual([])
+  })
+
+  it('retries a count even when the selection returns to the failed group', async () => {
+    await settle()
+    failed('watch_online_count')
+    store.watchOnlineCount(id(8), 4)
+    store.watchOnlineCount(id(9), 3)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(counts()).toEqual([{ type: 'watch_online_count', version: 1, chatId: id(9) }])
+  })
+
+  it('backs off each watch on its own, coalesces repeats and recovers after a quiet minute', async () => {
+    await settle()
+    const presenceAt: number[] = []
+    const started = Date.now()
+    for (const wait of [3000, 6000, 12_000, 24_000, 48_000, 48_000]) {
+      failed('watch_presence')
+      failed('watch_presence')
+      await vi.advanceTimersByTimeAsync(wait - 1)
+      expect(resets()).toHaveLength(presenceAt.length)
+      await vi.advanceTimersByTimeAsync(1)
+      presenceAt.push(Date.now() - started)
+      expect(resets()).toHaveLength(presenceAt.length)
+    }
+    failed('watch_online_count')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(counts()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    jitter = 0.5
+    failed('watch_presence')
+    await vi.advanceTimersByTimeAsync(3499)
+    expect(resets()).toHaveLength(presenceAt.length)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(resets()).toHaveLength(presenceAt.length + 1)
+  })
+
+  it('keeps retries within the shared send pace', async () => {
+    await settle()
+    for (let tick = 0; tick < 200; tick++) {
+      store.watch('header', header, [id(100 + tick)])
+      if (tick % 10 === 0) failed(tick % 20 === 0 ? 'watch_presence' : 'watch_online_count')
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(sent.length).toBeLessThanOrEqual(4 + 20)
+    expect(resets().length).toBeGreaterThan(0)
+    expect(counts().length).toBeGreaterThan(0)
+  })
+
+  it('drops an old socket retry when the socket changes', async () => {
+    await settle()
+    failed('watch_presence')
+    failed('watch_online_count')
+    const old = sent
+    store.connect(null)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(old).toEqual([])
+    const fresh: OutgoingSocketFrame[] = []
+    store.connect((frame) => fresh.push(frame))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(old).toEqual([])
+    expect(fresh.filter((frame) => frame.type === 'watch_presence')).toEqual([
+      { type: 'watch_presence', version: 1, reset: true, add: [id(1)] },
+    ])
+    expect(fresh.filter((frame) => frame.type === 'watch_online_count')).toEqual([
+      { type: 'watch_online_count', version: 1, chatId: id(9) },
+    ])
+  })
+
+  it('replays a failed release without bypassing the backoff when the tab returns', async () => {
+    await settle()
+    store.setReleased(true)
+    sent = []
+    failed('watch_presence')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(sent).toEqual([{ type: 'watch_presence', version: 1, reset: true, add: [] }])
+    failed('watch_online_count')
+    store.setReleased(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(watches().at(-1)).toEqual({
+      type: 'watch_presence',
+      version: 1,
+      reset: true,
+      add: [id(1)],
+    })
+    expect(counts()).toEqual([])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(counts()).toEqual([{ type: 'watch_online_count', version: 1, chatId: id(9) }])
+  })
+
+  it('ignores failures of other commands and keeps the legacy resync for unnamed ones', async () => {
+    await settle()
+    failed('subscribe')
+    store.onEvent({
+      type: 'error',
+      version: 1,
+      code: 'RATE_LIMITED',
+      command: 'watch_presence',
+      requestId: id(5),
+    })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(sent).toEqual([])
+    store.onEvent({ type: 'error', version: 1, code: 'RATE_LIMITED' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(resets()).toHaveLength(1)
+    expect(counts()).toHaveLength(1)
+  })
+
+  it('does not retry watches refused for other reasons', async () => {
+    await settle()
+    failed('watch_presence', 'INVALID_FRAME')
+    failed('watch_online_count', 'UNAUTHORIZED')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sent).toEqual([])
+  })
 })

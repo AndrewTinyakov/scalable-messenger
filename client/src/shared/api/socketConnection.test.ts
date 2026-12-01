@@ -46,7 +46,12 @@ describe('socket connection lifecycle', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(test.protocols).toEqual([
-      ['messenger-send-batch.v1', 'messenger', 'messenger-ticket.ticket'],
+      [
+        'messenger-send-batch.v1',
+        'messenger',
+        'messenger-command-errors.v1',
+        'messenger-ticket.ticket',
+      ],
     ])
   })
 

@@ -2540,6 +2540,30 @@ describe('messenger request coordination', () => {
     ).toHaveLength(1)
   })
 
+  it('renews the selected group after an unnamed dependency failure but not after a failed watch', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState(null, '', `/groups/${chatId}`)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    const renewals = () =>
+      sockets[0].sent.filter((data) => JSON.parse(data).type === 'subscribe_many').length
+    const before = renewals()
+    await act(async () => {
+      for (const command of ['watch_presence', 'watch_online_count'])
+        sockets[0].event({ type: 'error', version: 1, code: 'DEPENDENCY_UNAVAILABLE', command })
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(renewals()).toBe(before)
+    await act(async () => {
+      sockets[0].event({ type: 'error', version: 1, code: 'DEPENDENCY_UNAVAILABLE' })
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(renewals()).toBe(before + 1)
+  })
+
   it('checks chat state on a sequence gap and once a minute instead of polling each feature', async () => {
     vi.useFakeTimers()
     window.history.replaceState(null, '', `/groups/${chatId}`)

@@ -21,7 +21,19 @@ export const UNWATCH_DELAY_MS = 10_000
 const SEND_BURST = 4
 const SEND_INTERVAL_MS = 1000
 const RATE_LIMIT_RETRY_MS = 3000
+export const WATCH_RETRY_MAX_MS = 48_000
+const WATCH_RETRY_QUIET_MS = 60_000
+const WATCH_RETRY_JITTER_MS = 1000
+const RETRIED_WATCH_ERRORS = ['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE']
 export const DENIED_RETRY_MS = 60_000
+
+type WatchRetry = { at: number | undefined; delay: number; failedAt: number }
+
+const idleRetry = (): WatchRetry => ({
+  at: undefined,
+  delay: RATE_LIMIT_RETRY_MS,
+  failedAt: -Infinity,
+})
 
 export type PresenceView = PresenceStatus | { userId: string; unavailable: true }
 
@@ -43,6 +55,9 @@ export class PresenceStore {
   private send: ((frame: OutgoingSocketFrame) => void) | null = null
   private released = false
   private resyncAt: number | undefined
+  private presenceRetry = idleRetry()
+  private countRetry = idleRetry()
+  private presenceReset = false
   private deniedRetryAt: number | undefined
   private timer?: ReturnType<typeof setTimeout>
   private timerAt = Infinity
@@ -54,7 +69,10 @@ export class PresenceStore {
     releaseAfterHiddenMs: 300000,
   }
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly random: () => number = Math.random,
+  ) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -84,19 +102,27 @@ export class PresenceStore {
     this.sent.clear()
     this.removals.clear()
     this.resyncAt = undefined
+    this.presenceRetry = idleRetry()
+    this.countRetry = idleRetry()
     this.deniedRetryAt = undefined
     this.clearTimer()
     if (!send) return
-    const add = this.released ? [] : [...this.desired()]
-    this.forget([...this.statuses.keys()].filter((id) => !add.includes(id)))
-    send({ type: 'watch_presence', version: 1, reset: true, add })
+    this.resetPresence(send)
     if (this.released) {
       send({ type: 'watch_online_count', version: 1 })
       this.countSent = undefined
     }
-    add.forEach((id) => this.sent.add(id))
     this.spend(this.now())
     this.schedule(this.now())
+  }
+
+  private resetPresence(send: (frame: OutgoingSocketFrame) => void) {
+    const add = this.released ? [] : [...this.desired()]
+    this.forget([...this.statuses.keys()].filter((id) => !add.includes(id)))
+    send({ type: 'watch_presence', version: 1, reset: true, add })
+    this.sent = new Set(add)
+    this.removals.clear()
+    this.presenceReset = false
   }
 
   setReleased(released: boolean) {
@@ -104,15 +130,21 @@ export class PresenceStore {
     this.released = released
     if (!this.send) return
     if (this.resyncAt !== undefined) return this.schedule(this.resyncAt)
-    this.connect(this.send)
+    if (this.presenceRetry.at === undefined && this.countRetry.at === undefined)
+      return this.connect(this.send)
+    this.presenceReset = true
+    this.countSent = null
+    this.schedule(this.now())
   }
 
   onEvent = (event: SocketEvent): boolean => {
-    const retryable =
-      event.type === 'error' && ['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE'].includes(event.code)
-    if (retryable && !event.requestId) {
-      this.resyncAt ??= this.now() + RATE_LIMIT_RETRY_MS
-      this.schedule(this.resyncAt)
+    if (event.type === 'error' && !event.requestId && RETRIED_WATCH_ERRORS.includes(event.code)) {
+      if (event.command === 'watch_presence') this.failWatch(this.presenceRetry)
+      else if (event.command === 'watch_online_count') this.failWatch(this.countRetry)
+      else if (event.command === undefined) {
+        this.resyncAt ??= this.now() + RATE_LIMIT_RETRY_MS
+        this.schedule(this.resyncAt)
+      }
       return false
     }
     if (event.type === 'chat_created' || event.type === 'membership_changed') this.retryDenied()
@@ -147,6 +179,30 @@ export class PresenceStore {
     }
     this.publish()
     return true
+  }
+
+  private failWatch(retry: WatchRetry) {
+    const now = this.now()
+    if (now - retry.failedAt >= WATCH_RETRY_QUIET_MS) retry.delay = RATE_LIMIT_RETRY_MS
+    retry.failedAt = now
+    if (retry.at !== undefined) return
+    retry.at = now + retry.delay + Math.floor(this.random() * WATCH_RETRY_JITTER_MS)
+    retry.delay = Math.min(retry.delay * 2, WATCH_RETRY_MAX_MS)
+    this.schedule(retry.at)
+  }
+
+  private retryPending(retry: WatchRetry, now: number): boolean {
+    if (retry.at === undefined) return false
+    if (now < retry.at) return true
+    retry.at = undefined
+    if (retry === this.presenceRetry) this.presenceReset = true
+    else this.countSent = null
+    return false
+  }
+
+  private scheduleRetries() {
+    for (const retry of [this.presenceRetry, this.countRetry])
+      if (retry.at !== undefined) this.schedule(retry.at)
   }
 
   private retryDenied() {
@@ -233,10 +289,24 @@ export class PresenceStore {
     if (this.resyncAt !== undefined) {
       if (now < this.resyncAt) return this.schedule(this.resyncAt)
       this.connect(send)
-      if (this.countSent === undefined) this.countSent = null
+      if (!this.released && this.countSent === undefined) this.countSent = null
       return this.schedule(this.now())
     }
-    if (this.released) return
+    const presenceWaiting = this.retryPending(this.presenceRetry, now)
+    const countWaiting = this.retryPending(this.countRetry, now)
+    if (!presenceWaiting && this.presenceReset) {
+      this.resetPresence(send)
+      this.spend(now)
+      return this.schedule(now)
+    }
+    if (this.released) {
+      if (!countWaiting && this.countSent !== undefined) {
+        send({ type: 'watch_online_count', version: 1 })
+        this.countSent = undefined
+        this.spend(now)
+      }
+      return this.scheduleRetries()
+    }
     if (this.deniedRetryAt !== undefined && now >= this.deniedRetryAt) {
       this.deniedRetryAt = undefined
       this.retryDenied()
@@ -254,7 +324,7 @@ export class PresenceStore {
       if (this.sent.size - remove.length + add.length <= MAX_WATCHED) break
       if (!remove.includes(id)) remove.push(id)
     }
-    if (this.countWanted !== this.countSent) {
+    if (!countWaiting && this.countWanted !== this.countSent) {
       const chatId = this.countWanted?.split(':')[0]
       const previous = this.countSent?.split(':')[0]
       if (previous && previous !== chatId) {
@@ -268,17 +338,20 @@ export class PresenceStore {
       this.schedule(now)
       return
     }
-    remove.forEach((id) => {
-      this.sent.delete(id)
-      this.removals.delete(id)
-    })
-    this.forget(remove)
-    add.forEach((id) => this.sent.add(id))
-    if (add.length || remove.length) {
-      send({ type: 'watch_presence', version: 1, add, remove })
-      this.spend(now)
+    if (!presenceWaiting) {
+      remove.forEach((id) => {
+        this.sent.delete(id)
+        this.removals.delete(id)
+      })
+      this.forget(remove)
+      add.forEach((id) => this.sent.add(id))
+      if (add.length || remove.length) {
+        send({ type: 'watch_presence', version: 1, add, remove })
+        this.spend(now)
+      }
     }
     if (this.removals.size) this.schedule(Math.min(...this.removals.values()) + UNWATCH_DELAY_MS)
     if (this.deniedRetryAt !== undefined) this.schedule(this.deniedRetryAt)
+    this.scheduleRetries()
   }
 }

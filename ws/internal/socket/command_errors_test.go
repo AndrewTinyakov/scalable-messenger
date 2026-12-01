@@ -2,10 +2,12 @@ package socket
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,17 +60,22 @@ func dialCommandErrorSocket(t *testing.T, offered []string) *websocket.Conn {
 	return socket
 }
 
-func fixtureJSON(t *testing.T, name string) string {
+func assertFixtureWire(t *testing.T, name, wire string) {
 	t.Helper()
 	payload, err := os.ReadFile("../../../contracts/fixtures/valid/" + name + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var compact strings.Builder
-	for _, line := range strings.Split(strings.TrimSpace(string(payload)), "\n") {
-		compact.WriteString(strings.ReplaceAll(strings.TrimSpace(line), `": `, `":`))
+	var fixture, actual any
+	if err := json.Unmarshal(payload, &fixture); err != nil {
+		t.Fatal(err)
 	}
-	return compact.String()
+	if err := json.Unmarshal([]byte(wire), &actual); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fixture, actual) {
+		t.Fatalf("shared fixture %s differs from gateway wire %s", payload, wire)
+	}
 }
 
 func TestOfferedCommandErrorsNameTheFailedWatchWithoutBeingSelected(t *testing.T) {
@@ -94,9 +101,7 @@ func TestOfferedCommandErrorsNameTheFailedWatchWithoutBeingSelected(t *testing.T
 			t.Fatalf("frame %d=%s, want %s", index, frames[index], want[index])
 		}
 	}
-	if got := fixtureJSON(t, "socket-watch-presence-error"); got != want[0] {
-		t.Fatalf("shared fixture %s differs from gateway wire %s", got, want[0])
-	}
+	assertFixtureWire(t, "socket-watch-presence-error", want[0])
 }
 
 func TestConnectionWithoutOfferKeepsLegacyErrorBytes(t *testing.T) {

@@ -166,7 +166,7 @@ test('latest revocation checks a selected chat and closes it only when the detai
         Object.defineProperty(device, 'connected', { value: true });
         device.socket = { presenceTargets: new Map([[previousMember, {}]]), onlineCountChat: id, close: async () => {} };
         device.sidebar = () => {};
-        device.offerWatch = frame => watches.push(frame);
+        device.offerWatch = ({ type }) => watches.push(device.presenceFrame(type));
       }
       device.onFrame(revoked);
       if (authorized) {

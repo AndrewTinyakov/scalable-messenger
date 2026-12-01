@@ -334,8 +334,10 @@ export class Device {
           await delay(wait, undefined, { signal: this.state.signal });
           continue;
         }
-        const [key, next] = this.watch.entries().next().value;
+        const [key, queued] = this.watch.entries().next().value;
         this.watch.delete(key);
+        const next = Object.hasOwn(this.presenceWatchRetries, key) ? this.presenceFrame(key) : queued;
+        if (!next) continue;
         this.watchPace.nextAt = performance.now() + 1000;
         this.send(next);
       }
@@ -344,6 +346,20 @@ export class Device {
 
   refreshPresence() {
     if (!this.connected || this.presenceRetry) return;
+    for (const type of Object.keys(this.presenceWatchRetries)) {
+      if (this.presenceFrame(type)) this.offerWatch({ type });
+      else this.watch.delete(type);
+    }
+  }
+
+  presenceFrame(type) {
+    if (!this.connected || this.presenceRetry || this.presenceWatchRetries[type].timer) return null;
+    if (type === 'watch_online_count') {
+      const chat = this.selected;
+      const countChat = chat?.kind === 'GROUP' && chat.memberCount >= 1 && chat.memberCount <= LIVE_ONLINE_COUNT_MAX_MEMBERS
+        ? chat.id : null;
+      return countChat === this.socket.onlineCountChat ? null : { type, ...(countChat ? { chatId: countChat } : {}) };
+    }
     const directPeers = this.directory.filter(chat => chat.kind === 'DIRECT').flatMap(chat => chat.members);
     const memberIds = [...(this.selected?.members ?? []), ...directPeers]
       .map(member => member.id).filter(id => id !== this.credentials.userId);
@@ -351,17 +367,8 @@ export class Device {
     const watched = this.socket.presenceTargets;
     const add = [...targets].filter(id => !watched?.has(id));
     const remove = [...(watched?.keys() ?? [])].filter(id => !targets.has(id));
-    if (this.presenceWatchRetries.watch_presence.timer) this.watch.delete('watch_presence');
-    else if (!watched) this.offerWatch({ type: 'watch_presence', reset: true, add });
-    else if (add.length || remove.length) this.offerWatch({ type: 'watch_presence', add, remove });
-    else this.watch.delete('watch_presence');
-
-    const chat = this.selected;
-    const countChat = chat?.kind === 'GROUP' && chat.memberCount >= 1 && chat.memberCount <= LIVE_ONLINE_COUNT_MAX_MEMBERS
-      ? chat.id : null;
-    if (!this.presenceWatchRetries.watch_online_count.timer && countChat !== this.socket.onlineCountChat) {
-      this.offerWatch({ type: 'watch_online_count', ...(countChat ? { chatId: countChat } : {}) });
-    } else this.watch.delete('watch_online_count');
+    if (!watched) return { type, reset: true, add };
+    return add.length || remove.length ? { type, add, remove } : null;
   }
 
   watchFailed(frame) {

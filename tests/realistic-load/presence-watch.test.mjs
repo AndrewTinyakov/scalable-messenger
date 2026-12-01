@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { setTimeout as realDelay } from 'node:timers/promises';
 import test from 'node:test';
 import WebSocket, { WebSocketServer } from 'ws';
 import YAML from 'yaml';
@@ -69,7 +70,7 @@ test('browser-retryable watch errors resync both current watches after backoff a
   socket.ws = { readyState: WebSocket.OPEN, bufferedAmount: 0, send: data => wire.push(JSON.parse(data)) };
   socket.close = async () => { socket.retire(); socket.presence.finish(); };
   device.socket = socket;
-  device.offerWatch = frame => device.send(frame);
+  device.offerWatch = ({ type }) => { const frame = device.presenceFrame(type); if (frame) device.send(frame); };
   device.selected = { id: a, kind: 'GROUP', memberCount: 2, members: [{ id: b }] };
   device.refreshPresence();
   assert.equal(wire.length, 2);
@@ -139,7 +140,7 @@ function connectedFixture(t, actor = 0) {
     return socket;
   };
   open();
-  device.offerWatch = frame => device.send(frame);
+  device.offerWatch = ({ type }) => { const frame = device.presenceFrame(type); if (frame) device.send(frame); };
   device.selected = { id: a, kind: 'GROUP', memberCount: 2, members: [{ id: b }] };
   device.refreshPresence();
   wire.length = 0;
@@ -268,3 +269,25 @@ test('the socket offers command-named errors and decodes only contract commands'
   assert.deepEqual(received.map(frame => frame.command), [undefined, 'watch_online_count']);
   assert.equal(metrics.failures['socket.decode/frameErrorCommand'], 1);
 });
+
+for (const [name, next, expected] of [
+  ['a newer group', { id: c, kind: 'GROUP', memberCount: 3, members: [] }, { type: 'watch_online_count', version: 1, chatId: c }],
+  ['a direct chat', { id: c, kind: 'DIRECT', members: [] }, { type: 'watch_online_count', version: 1 }],
+]) {
+  test(`a paced count retry sends the target current at dequeue after a switch to ${name}`, async t => {
+    const { device, wire, tick } = connectedFixture(t);
+    delete device.offerWatch;
+    Object.assign(device.state, { background: new Set(), capacity: 1 });
+    device.onFrame(failed('watch_online_count'));
+    device.watchPace.nextAt = performance.now() + 3050;
+    tick(3000);
+    await realDelay(10);
+    assert.equal(device.watch.has('watch_online_count'), true);
+    assert.deepEqual(wire, []);
+    device.selected = next;
+    tick(50);
+    await realDelay(150);
+    assert.deepEqual(wire, [expected]);
+    assert.equal(device.watch.size, 0);
+  });
+}

@@ -160,6 +160,7 @@ test('a send waits for its first socket and retries the identical frame after a 
   assert.equal(device.pendingSends.size, 0);
   device.selected = { id: ids[2] };
   await recipient.disconnect();
+  const openingAt = performance.now();
   const [, [original]] = await Promise.all([connect(), firstFrame]);
   const { requestId, ...frame } = JSON.parse(original);
   assert.deepEqual(frame, { type: 'send', version: 1, ...payload });
@@ -179,9 +180,41 @@ test('a send waits for its first socket and retries the identical frame after a 
   assert.equal(metrics.counts['send.retries'], 1);
   const lag = metrics.raw().latencies['send.wireSchedulingLag'];
   assert.equal(lag.count, 1);
-  assert.ok(lag.max >= 1500);
+  assert.ok(lag.max >= openingAt - due);
   assert.equal(metrics.latencies.get('send.initialSocketWait').report().count, 1);
   assert.equal(metrics.counts['send.initialSocketTimeouts'], undefined);
+});
+
+test('a send started disconnected cannot write after history preparation runs past its deadline', async () => {
+  const { state, device, ids, sent, attach, metrics } = forwardFixture();
+  const history = deferred();
+  device.view(ids[0]).ready = history.promise;
+  device.socket = null;
+  const sending = state.perform(action('send', 0, { bytes: 12, textSeed: 5 }), performance.now() - 8001);
+  attach();
+  history.resolve();
+  await assert.rejects(sending, { code: 'socketUnavailable' });
+  assert.equal(metrics.counts['send.initialSocketTimeouts'], 1);
+  assert.equal(sent.length, 0);
+  assert.equal(state.sends.size, 0);
+});
+
+test('a sharded send stamps its body after the first socket wait', async () => {
+  const { state, device, ids, sent, attach } = forwardFixture();
+  state.shard = { index: 0, count: 2 };
+  const socketReady = deferred();
+  device.socket = null;
+  device.waitForConnection = () => socketReady.promise;
+  const times = [];
+  const stamp = state.stamped.bind(state);
+  state.stamped = body => { times.push(device.connected); return stamp(body); };
+  const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'fixture' }, []);
+  assert.deepEqual(times, []);
+  attach();
+  socketReady.resolve();
+  await sending;
+  assert.deepEqual(times, [true]);
+  assert.match(sent[0].body, /^fixture\u2060t\d+$/);
 });
 
 test('the initial connection wait expires eight seconds from the original due time', { timeout: 1500 }, async t => {

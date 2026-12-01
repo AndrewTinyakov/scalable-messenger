@@ -64,9 +64,9 @@ node tests/realistic-load/main.mjs run --plan plan.json --manifest manifest.json
 node tests/realistic-load/main.mjs merge --report report.json shard-0.json shard-1.json
 ```
 
-`--remote` allows endpoints other than localhost. Divide `--auth-rate` and `--ticket-rate` by the shard count yourself. Machine clocks must be synchronized, because cross-shard delivery latency is measured from the send time each message carries in sharded runs.
+`--remote` allows endpoints other than localhost. Divide `--auth-rate` and `--ticket-rate` by the shard count yourself. Machine clocks must be synchronized, because cross-shard delivery latency is measured from the first write time stamped into ordinary and direct sends in sharded runs.
 
-The merged latencies and counts are exact sums of the workers' histograms. `merge` rejects different plans, start times or driver revisions. Reports from this driver use `driverRevision: 2`. Earlier v2 reports without that field use revision 1 and can still be merged with each other. Correctness counters, such as missing recipients and read propagation, cover recipients in the sender's own shard. A recipient in another shard contributes delivery latency but not a missing-delivery check. A reply whose parent message belongs to another shard quotes the latest message in that chat instead.
+The merged latencies and counts are exact sums of the workers' histograms. `merge` rejects different plans, start times or driver revisions. Reports from this driver use `driverRevision: 4`. Earlier v2 reports without that field use revision 1 and can still be merged with each other. Correctness counters, such as missing recipients and read propagation, cover recipients in the sender's own shard. A recipient in another shard contributes delivery latency but not a missing-delivery check. A reply whose parent message belongs to another shard quotes the latest message in that chat instead.
 
 ## Files
 

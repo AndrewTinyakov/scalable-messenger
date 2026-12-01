@@ -38,16 +38,17 @@ async function sendAttempt(socket, record, frame, signal, metrics, attempt) {
   }
 }
 
-export async function deliverSend(state, device, due, chatId, payload, expected) {
+export async function deliverSend(state, device, due, chatId, payload, expected, startedDisconnected = false) {
   const signal = AbortSignal.any([state.signal, device.sendLifetime.signal]);
   check(!signal.aborted, 'socketClosed');
   const requestId = ulid();
-  const frame = Object.freeze({ type: 'send', requestId, ...payload });
+  const prepared = { ...payload };
   const group = state.roster.get(chatId)?.kind === 'GROUP';
   const lifecycles = new Map(expected.map(recipient => [recipient, group ? recipient.selection : recipient.connection]));
-  if (!device.connected) {
+  const needsInitialSocket = !device.connected;
+  const deadline = due + CONFIRMATION_MS;
+  if (needsInitialSocket) {
     const started = performance.now();
-    const deadline = due + CONFIRMATION_MS;
     const wait = AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.ceil(deadline - started)))]);
     while (!device.connected && !wait.aborted && performance.now() < deadline) {
       await device.waitForConnection(wait);
@@ -55,18 +56,21 @@ export async function deliverSend(state, device, due, chatId, payload, expected)
     const now = performance.now();
     state.metrics.observe('send.initialSocketWait', now - started);
     check(!signal.aborted, 'socketClosed');
-    if (wait.aborted || now >= deadline) {
-      state.metrics.count('send.initialSocketTimeouts');
-      throw new Fault('socketUnavailable');
-    }
+  }
+  const sent = performance.now();
+  if ((startedDisconnected || needsInitialSocket) && sent >= deadline) {
+    state.metrics.count('send.initialSocketTimeouts');
+    throw new Fault('socketUnavailable');
   }
   let socket = device.requireSocket();
+  const body = prepared.forwardFromMessageId ? prepared.body : state.stamped(prepared.body);
+  const frame = Object.freeze({ type: 'send', requestId, ...prepared, body });
   const lag = Math.max(0, performance.now() - due);
   state.metrics.observe('send.wireSchedulingLag', lag);
   if (lag > state.plan.profile.timing.lagLimitMs) state.metrics.count('lagExceeded');
   const record = {
     requestId, device, chatId, expected, received: new Map(), group, lifecycles,
-    sent: performance.now(), body: frame.body,
+    sent, body: frame.body,
     finish: (_message, rejected) => {
       device.pendingSends.delete(record);
       if (rejected) {

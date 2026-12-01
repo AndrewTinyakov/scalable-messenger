@@ -47,6 +47,7 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   const lifecycles = new Map(expected.map(recipient => [recipient, group ? recipient.selection : recipient.connection]));
   const needsInitialSocket = !device.connected;
   const deadline = due + CONFIRMATION_MS;
+  let socketWaitTimedOut = false;
   if (needsInitialSocket) {
     const started = performance.now();
     const wait = AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.ceil(deadline - started)))]);
@@ -56,9 +57,10 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
     const now = performance.now();
     state.metrics.observe('send.initialSocketWait', now - started);
     check(!signal.aborted, 'socketClosed');
+    socketWaitTimedOut = wait.aborted;
   }
   const sent = performance.now();
-  if ((startedDisconnected || needsInitialSocket) && sent >= deadline) {
+  if (socketWaitTimedOut || ((startedDisconnected || needsInitialSocket) && sent >= deadline)) {
     state.metrics.count('send.initialSocketTimeouts');
     throw new Fault('socketUnavailable');
   }

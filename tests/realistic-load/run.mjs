@@ -137,8 +137,8 @@ export class Run {
     }
   }
 
-  send(device, due, chatId, frame, expected) {
-    return deliverSend(this, device, due, chatId, frame, expected);
+  send(device, due, chatId, frame, expected, startedDisconnected) {
+    return deliverSend(this, device, due, chatId, frame, expected, startedDisconnected);
   }
 
   expected(id, actor, peer) {
@@ -241,15 +241,15 @@ export class Run {
     }
   }
 
-  async direct(device, action, due, { navigation, lifetime }) {
+  async direct(device, action, due, { navigation, lifetime, startedDisconnected }) {
     const current = () => device.navigation === navigation && !lifetime.aborted;
     const peer = this.manifest.devices[action.peer][0];
     const result = await device.get('/users', { query: peer.username });
     check(Array.isArray(result) ? result.some(user => user.id === peer.userId) : result?.users?.some(user => user.id === peer.userId), 'lookupMissingPeer');
     check(!lifetime.aborted, 'socketClosed');
     const saved = await this.send(device, due, null, {
-      recipientId: peer.userId, body: this.stamped(messageText(action.bytes, action.textSeed)),
-    }, this.expected(null, action.actor, action.peer));
+      recipientId: peer.userId, body: messageText(action.bytes, action.textSeed),
+    }, this.expected(null, action.actor, action.peer), startedDisconnected);
     this.roster.set(saved.chatId, { kind: 'DIRECT', members: [action.actor, action.peer] });
     if (!current()) return saved;
     await device.refreshDirectory();
@@ -278,7 +278,7 @@ export class Run {
     await join([device.get(path), device.get(path + '/members', { limit: 50 })]);
   }
 
-  async forward(device, due, destination, sourceIndex, { navigation, connection, lifetime }) {
+  async forward(device, due, destination, sourceIndex, { navigation, connection, lifetime, startedDisconnected }) {
     const source = this.manifest.chats[sourceIndex];
     const owner = device.beginForward(destination, navigation, connection);
     let sent;
@@ -293,7 +293,7 @@ export class Run {
       sent = this.send(device, due, destination.id, {
         chatId: destination.id, body: message.body,
         forwardFromChatId: source, forwardFromMessageId: message.id,
-      }, this.expected(destination.id, device.actor));
+      }, this.expected(destination.id, device.actor), startedDisconnected);
     } catch (error) {
       sent = Promise.reject(error);
     }
@@ -310,6 +310,7 @@ export class Run {
     const { navigation, connection } = device;
     const socketSignal = device.socket?.signal;
     const lifetime = device.sendLifetime.signal;
+    const startedDisconnected = !device.connected;
     if (id && !['chatOpen', 'disconnect', 'reconnect', 'background', 'foreground'].includes(type)) {
       check(plannedChat?.id === id, 'plannedChatUnavailable');
       await device.view(id).ready;
@@ -377,11 +378,11 @@ export class Run {
         const reply = action.reference && await this.reference(action, device, id);
         check(!lifetime.aborted, 'socketClosed');
         return this.send(device, due, id, {
-          chatId: id, body: this.stamped(messageText(action.bytes, action.textSeed)),
+          chatId: id, body: messageText(action.bytes, action.textSeed),
           ...(reply ? { replyToMessageId: reply.id } : {}),
-        }, this.expected(id, action.actor));
+        }, this.expected(id, action.actor), startedDisconnected);
       }
-      case 'forward': return this.forward(device, due, plannedChat, action.source, { navigation, connection, lifetime });
+      case 'forward': return this.forward(device, due, plannedChat, action.source, { navigation, connection, lifetime, startedDisconnected });
       case 'edit':
       case 'deleteSelf':
       case 'deleteEveryone': return this.editOrDelete(device, action, id, path);
@@ -400,7 +401,7 @@ export class Run {
       case 'unread': return device.change(path + '/unread-mark', 'PUT');
       case 'sessions': return device.get('/auth/sessions');
       case 'lookup': return device.get('/users', { query: this.manifest.devices[action.peer][0].username });
-      case 'direct': return this.direct(device, action, due, { navigation, lifetime });
+      case 'direct': return this.direct(device, action, due, { navigation, lifetime, startedDisconnected });
       case 'group': return this.group(device, action);
       case 'logout': return device.session(async () => {
         await device.change('/auth/logout', 'POST');
@@ -508,7 +509,7 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
     !metrics.counts.lagExceeded && !correctness.missing && !correctness.pending &&
     !correctness.duplicates && !correctness.durableMismatches && !correctness.durableUnverified && !correctness.recipientsMissing && !correctness.readPropagationMissing;
   return {
-    format: 'messenger-realistic-load-report-v2', driverRevision: 3, profile: plan.profile.name, seed: plan.seed, shard,
+    format: 'messenger-realistic-load-report-v2', driverRevision: 4, profile: plan.profile.name, seed: plan.seed, shard,
     users: plan.population.length, durationMs: plan.profile.durationMs,
     population: Object.fromEntries(plan.profile.personas.map(persona =>
       [persona.name, plan.population.filter(user => user.persona === persona.name).length])),

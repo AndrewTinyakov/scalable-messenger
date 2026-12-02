@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import WebSocket from 'ws';
 import { Run } from './run.mjs';
 import { Fault, Measurements } from './transport.mjs';
 import { ulid } from '../support/fixtures.mjs';
@@ -120,7 +121,7 @@ test('final status detects a rejection after a saved result without changing tra
   ] } : { messages: [{ id: messageId, chatId: id, senderId: state.devices[0][0].credentials.userId, sequence: '1', messageVersion: '1', body: 'fixture' }] });
   state.actions = [{ type: 'send' }];
   const device = state.devices[0][0];
-  device.requireSocket = () => ({ send() {} });
+  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send() {} };
   const sending = state.send(device, performance.now(), id, { body: 'fixture' }, []);
   record = [...state.sends.values()][0];
   record.finish(null);
@@ -230,7 +231,7 @@ test('final status credits receipts buffered before the cutoff', async () => {
   const device = state.devices[0][0];
   const peer = new device.constructor(state, { userId: device.credentials.userId }, 0);
   state.devices[0].push(peer);
-  device.requireSocket = () => ({ send() {} });
+  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send() {} };
   const sending = state.send(device, performance.now(), chatId, { body: 'fixture' }, [peer]);
   record = [...state.sends.values()][0];
   state.recovered(peer, { id: messageId });
@@ -433,7 +434,7 @@ test('send timings distinguish queue receipt, unknown publish, status results an
   state.sendTimings.sampleEvery = 1;
   const device = state.devices[0][0];
   let requestId;
-  device.requireSocket = () => ({ send(frame) { requestId = frame.requestId; } });
+  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, send(frame) { requestId = frame.requestId; } };
   const sending = state.send(device, performance.now(), chatId, { body: 'fixture' }, []);
   device.onFrame({ type: 'error', requestId, code: 'PUBLISH_UNKNOWN' });
   device.onFrame({ type: 'queued', requestId });

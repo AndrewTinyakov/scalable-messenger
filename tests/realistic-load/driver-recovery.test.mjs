@@ -124,7 +124,7 @@ test('a failed source request restores the destination if the forward still owns
   await device.close();
 });
 
-test('after a lost acknowledgement the driver reconciles, reconnects and offers the identical wire frame once', { timeout: 4000 }, async t => {
+test('a send waits for its first socket and retries the identical frame after a lost acknowledgement', { timeout: 4000 }, async t => {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   const signal = AbortSignal.timeout(3500);
   await once(server, 'listening', { signal });
@@ -149,12 +149,22 @@ test('after a lost acknowledgement the driver reconciles, reconnects and offers 
     await device.connect();
     return (await incoming)[0];
   };
-  const first = await connect();
-  const received = once(first, 'message', { signal });
-  const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'exact\ntext',
-    forwardFromChatId: ids[1], forwardFromMessageId: ulid() }, []);
-  const [original] = await received;
-  const { requestId } = JSON.parse(original);
+  const received = once(server, 'connection', { signal }).then(([peer]) => once(peer, 'message', { signal }));
+  const due = performance.now() - 1500;
+  const payload = { chatId: ids[0], body: 'exact\ntext', forwardFromChatId: ids[1], forwardFromMessageId: ulid() };
+  const recipient = new device.constructor(state, { userId: ulid() }, 0);
+  const recipientConnection = recipient.connection;
+  const sending = state.send(device, due, ids[0], payload, [recipient]);
+  const firstFrame = Promise.race([received, sending]);
+  assert.equal(state.sends.size, 0);
+  assert.equal(device.pendingSends.size, 0);
+  device.selected = { id: ids[2] };
+  await recipient.disconnect();
+  const openingAt = performance.now();
+  const [, [original]] = await Promise.all([connect(), firstFrame]);
+  const { requestId, ...frame } = JSON.parse(original);
+  assert.deepEqual(frame, { type: 'send', version: 1, ...payload });
+  assert.equal(state.sends.get(requestId).lifecycles.get(recipient), recipientConnection);
   await device.disconnect();
   await checked.promise;
   assert.deepEqual(requests, [[requestId]]);
@@ -168,7 +178,83 @@ test('after a lost acknowledgement the driver reconciles, reconnects and offers 
   assert.equal(state.sends.size, 1);
   assert.equal(metrics.counts['send.wireAttempts'], 2);
   assert.equal(metrics.counts['send.retries'], 1);
-  assert.equal(metrics.latencies.get('send.wireSchedulingLag').report().count, 1);
+  const lag = metrics.raw().latencies['send.wireSchedulingLag'];
+  assert.equal(lag.count, 1);
+  assert.ok(lag.max >= openingAt - due);
+  assert.equal(metrics.latencies.get('send.initialSocketWait').report().count, 1);
+  assert.equal(metrics.counts['send.initialSocketTimeouts'], undefined);
+});
+
+test('a send started disconnected cannot write after history preparation runs past its deadline', async () => {
+  const { state, device, ids, sent, attach, metrics } = forwardFixture();
+  const history = deferred();
+  device.view(ids[0]).ready = history.promise;
+  device.socket = null;
+  const sending = state.perform(action('send', 0, { bytes: 12, textSeed: 5 }), performance.now() - 8001);
+  attach();
+  history.resolve();
+  await assert.rejects(sending, { code: 'socketUnavailable' });
+  assert.equal(metrics.counts['send.initialSocketTimeouts'], 1);
+  assert.equal(sent.length, 0);
+  assert.equal(state.sends.size, 0);
+});
+
+test('a sharded send stamps its body after the first socket wait', async () => {
+  const { state, device, ids, sent, attach } = forwardFixture();
+  state.shard = { index: 0, count: 2 };
+  const socketReady = deferred();
+  device.socket = null;
+  device.waitForConnection = () => socketReady.promise;
+  const times = [];
+  const stamp = state.stamped.bind(state);
+  state.stamped = body => { times.push(device.connected); return stamp(body); };
+  const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'fixture' }, []);
+  assert.deepEqual(times, []);
+  attach();
+  socketReady.resolve();
+  await sending;
+  assert.deepEqual(times, [true]);
+  assert.match(sent[0].body, /^fixture\u2060t\d+$/);
+});
+
+test('the initial connection wait expires eight seconds from the original due time', { timeout: 1500 }, async t => {
+  const { state, device, ids, metrics } = fixture(async () => { throw new Error('Unexpected HTTP request'); });
+  const guard = setTimeout(() => state.http.controller.abort(), 1000);
+  t.after(() => clearTimeout(guard));
+  const sending = state.send(device, performance.now() - 7900, ids[0], { chatId: ids[0], body: 'fixture' }, []);
+  await assert.rejects(sending, { code: 'socketUnavailable' });
+  assert.equal(metrics.counts['send.initialSocketTimeouts'], 1);
+  assert.equal(metrics.latencies.get('send.initialSocketWait').report().count, 1);
+  assert.equal(metrics.latencies.has('send.wireSchedulingLag'), false);
+  assert.equal(device.connectionWaiters.size, 0);
+  assert.equal(device.pendingSends.size, 0);
+  assert.equal(state.sends.size, 0);
+  assert.equal(metrics.counts['send.wireAttempts'], undefined);
+  assert.equal(metrics.counts['send.retries'], undefined);
+});
+
+test('app closure and run termination cancel an initial send before it can register or write', { timeout: 2000 }, async () => {
+  for (const cancel of ['app', 'run', 'runAfterWake']) {
+    const { state, device, ids, metrics } = fixture(async () => { throw new Error('Unexpected HTTP request'); });
+    const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'fixture' }, []);
+    const rejected = assert.rejects(sending, { code: 'socketClosed' });
+    if (cancel === 'app') await device.close();
+    if (cancel === 'run') state.http.controller.abort();
+    if (cancel !== 'runAfterWake') await rejected;
+    let writes = 0;
+    device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send() { writes++; } };
+    for (const ready of device.connectionWaiters) ready();
+    if (cancel === 'runAfterWake') state.http.controller.abort();
+    await rejected;
+    await device.reconcile();
+    assert.equal(writes, 0, cancel);
+    assert.equal(device.pendingSends.size, 0, cancel);
+    assert.equal(state.sends.size, 0, cancel);
+    assert.equal(device.connectionWaiters.size, 0, cancel);
+    assert.equal(metrics.latencies.get('send.initialSocketWait').report().count, 1, cancel);
+    assert.equal(metrics.counts['send.initialSocketTimeouts'], undefined, cancel);
+    await device.close();
+  }
 });
 
 test('raw gateway failures survive recovery, retries are bounded, and incomplete status never authorizes a resend', { timeout: 4000 }, async () => {

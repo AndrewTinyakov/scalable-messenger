@@ -98,7 +98,7 @@ test('stage metrics report authorization slot occupancy by path and sidebar slot
       [{ result: 'acquired' }, '40'],
       [{ result: 'expired' }, '3'],
     ],
-    [`max_over_time((max by (path) (${held}))[10000ms:5s])`]: [
+    [`max by (path) (max_over_time(${held}[10000ms]))`]: [
       [{ path: 'latest' }, '12'],
       [{ path: 'subscribe' }, '4'],
     ],

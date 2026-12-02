@@ -49,7 +49,6 @@ const counters = {
 const peaks = {
   messenger_ws_command_workers_active: 'sum by (pool)',
   messenger_ws_command_items: 'sum',
-  messenger_ws_authorization_slots_held: 'max by (path)',
   rabbitmq_detailed_queue_messages_ready: 'max by (queue)',
   rabbitmq_detailed_queue_messages_unacked: 'max by (queue)',
   hikaricp_connections_pending: 'sum by (pool)',
@@ -88,6 +87,7 @@ function queries(window) {
     ...Object.entries(counters).map(([metric, labels]) => [metric + '.increase', sum(labels, `increase(${selector(metric)}[${window}])`)]),
     ...Object.entries(peaks).map(([metric, aggregate]) => [metric + '.peak',
       `max_over_time((${aggregate} (${selector(metric)}))[${window}:${scrapeStep}])`]),
+    ['messenger_ws_authorization_slots_held.peak', `max by (path) (max_over_time(messenger_ws_authorization_slots_held[${window}]))`],
     ['scrapeHealth.minimum', `min by (job) (min_over_time(up{job=~"ws|api|rabbitmq-queues|command-processor|outbox-publisher"}[${window}]))`],
     ['outboxBacklogSampleHealth.minimum', `min(min_over_time(messenger_outbox_backlog_sample_healthy[${window}]))`],
   ];

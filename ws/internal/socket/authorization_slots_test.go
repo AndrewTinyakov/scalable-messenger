@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 
 	"messenger/ws/internal/config"
 	"messenger/ws/internal/grpcauth"
+	"messenger/ws/internal/latest"
 	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/roomname"
 	"messenger/ws/internal/ticket"
@@ -79,7 +82,7 @@ func TestReservedSlotsKeepTotalAuthorizationWithinTheLimit(t *testing.T) {
 	for _, release := range releases {
 		release()
 	}
-	assertLatestWaits(t, connection.server, map[string]uint64{"acquired": 12, "expired": 1})
+	assertLatestWaits(t, connection.server, map[string]float64{"acquired": 12, "expired": 1})
 }
 
 func TestSubscriptionFinalDenialBesideFullSidebarQuotaFailsClosed(t *testing.T) {
@@ -150,8 +153,8 @@ func TestSidebarProgressesAfterReleaseAndCancelledWaits(t *testing.T) {
 	}
 
 	assertSlotHolders(t, connection.server, map[string]float64{"latest": 11})
-	assertLatestWaits(t, connection.server, map[string]uint64{"acquired": 12, "cancelled": 1})
-	assertSlotHoldCounts(t, connection.server, map[string]uint64{"latest": 1, "subscribe_many_initial": 5})
+	assertLatestWaits(t, connection.server, map[string]float64{"acquired": 12, "cancelled": 1})
+	assertSlotHoldCounts(t, connection.server, map[string]float64{"latest": 1, "subscribe_many_initial": 5})
 }
 
 func TestAuthorizationSlotsStayWithinBothLimitsUnderContention(t *testing.T) {
@@ -217,7 +220,9 @@ func fillLatestQuota(t *testing.T, slots *authorizationSlots, count int) func() 
 	t.Helper()
 	releases := make([]func(), 0, count)
 	for range count {
-		release, err := awaitLatestBriefly(slots)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		release, err := slots.awaitLatest(ctx)
+		cancel()
 		if err != nil {
 			t.Fatalf("sidebar authorization %d of %d = %v", len(releases)+1, count, err)
 		}
@@ -232,22 +237,15 @@ func fillLatestQuota(t *testing.T, slots *authorizationSlots, count int) func() 
 
 func saturateLatest(t *testing.T, slots *authorizationSlots) func() {
 	t.Helper()
-	var releases []func()
-	for {
-		release, err := awaitLatestBriefly(slots)
-		if errors.Is(err, context.DeadlineExceeded) {
-			break
+	release := fillLatestQuota(t, slots, 12)
+	if extra, err := awaitLatestBriefly(slots); !errors.Is(err, context.DeadlineExceeded) {
+		if extra != nil {
+			extra()
 		}
-		if err != nil {
-			t.Fatalf("sidebar authorization = %v", err)
-		}
-		releases = append(releases, release)
+		release()
+		t.Fatalf("thirteenth sidebar authorization of 16 slots = %v, want a wait that expires", err)
 	}
-	return func() {
-		for _, release := range releases {
-			release()
-		}
-	}
+	return release
 }
 
 func awaitLatestBriefly(slots *authorizationSlots) (func(), error) {
@@ -267,33 +265,44 @@ func waitForLatestToken(t *testing.T, slots *authorizationSlots, held int) {
 	}
 }
 
+var (
+	authorizationPathLabels = []string{"subscribe", "subscribe_many_initial", "subscribe_many_final", "latest"}
+	latestWaitLabels        = []string{"acquired", "expired", "cancelled"}
+)
+
 func assertSlotHolders(t *testing.T, server *Server, want map[string]float64) {
 	t.Helper()
-	for _, metric := range subscriptionMetric(t, server, authorizationSlotsHeldMetric) {
-		path := metric.GetLabel()[0].GetValue()
-		if got := metric.GetGauge().GetValue(); got != want[path] {
-			t.Errorf("%s holders = %v, want %v", path, got, want[path])
-		}
-	}
+	assertMetricSeries(t, server, authorizationSlotsHeldMetric, authorizationPathLabels, want, func(metric *dto.Metric) float64 {
+		return metric.GetGauge().GetValue()
+	})
 }
 
-func assertSlotHoldCounts(t *testing.T, server *Server, want map[string]uint64) {
+func assertSlotHoldCounts(t *testing.T, server *Server, want map[string]float64) {
 	t.Helper()
-	for _, metric := range subscriptionMetric(t, server, authorizationSlotHoldMetric) {
-		path := metric.GetLabel()[0].GetValue()
-		if got := metric.GetHistogram().GetSampleCount(); got != want[path] {
-			t.Errorf("%s releases = %d, want %d", path, got, want[path])
-		}
-	}
+	assertMetricSeries(t, server, authorizationSlotHoldMetric, authorizationPathLabels, want, func(metric *dto.Metric) float64 {
+		return float64(metric.GetHistogram().GetSampleCount())
+	})
 }
 
-func assertLatestWaits(t *testing.T, server *Server, want map[string]uint64) {
+func assertLatestWaits(t *testing.T, server *Server, want map[string]float64) {
 	t.Helper()
-	for _, metric := range subscriptionMetric(t, server, latestSlotWaitMetric) {
-		result := metric.GetLabel()[0].GetValue()
-		if got := metric.GetHistogram().GetSampleCount(); got != want[result] {
-			t.Errorf("%s sidebar waits = %d, want %d", result, got, want[result])
-		}
+	assertMetricSeries(t, server, latestSlotWaitMetric, latestWaitLabels, want, func(metric *dto.Metric) float64 {
+		return float64(metric.GetHistogram().GetSampleCount())
+	})
+}
+
+func assertMetricSeries(t *testing.T, server *Server, name string, labels []string, want map[string]float64, value func(*dto.Metric) float64) {
+	t.Helper()
+	expected := make(map[string]float64, len(labels))
+	for _, label := range labels {
+		expected[label] = want[label]
+	}
+	got := make(map[string]float64)
+	for _, metric := range subscriptionMetric(t, server, name) {
+		got[metric.GetLabel()[0].GetValue()] = value(metric)
+	}
+	if !maps.Equal(got, expected) {
+		t.Errorf("%s = %v, want %v", name, got, expected)
 	}
 }
 
@@ -326,7 +335,7 @@ func TestSidebarWaitWithAnEndedContextNeverTakesIdleSlots(t *testing.T) {
 				t.Fatalf("ended waits left slots=%d sidebar tokens=%d", len(slots.all), len(slots.latest))
 			}
 			assertSlotHolders(t, connection.server, map[string]float64{})
-			assertLatestWaits(t, connection.server, map[string]uint64{test.result: 200})
+			assertLatestWaits(t, connection.server, map[string]float64{test.result: 200})
 		})
 	}
 }
@@ -381,11 +390,15 @@ func TestLatestCoordinatorLeavesReservedSlotsForASubscriptionAndThenProgresses(t
 	for range 6 {
 		receive(t, channels.entered, "a sidebar authorization holding a slot")
 	}
-	select {
-	case channel := <-channels.entered:
-		t.Fatalf("sidebar authorization for %s exceeded its share of %d slots", channel, sockets)
-	case <-time.After(100 * time.Millisecond):
+	assertNoSidebarEntry := func() {
+		t.Helper()
+		select {
+		case channel := <-channels.entered:
+			t.Fatalf("sidebar authorization for %s exceeded its share of %d slots", channel, sockets)
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
+	assertNoSidebarEntry()
 
 	subscriber := newConnection(server, nil, ticket.Identity{UserID: raceChatID})
 	t.Cleanup(subscriber.Close)
@@ -395,6 +408,7 @@ func TestLatestCoordinatorLeavesReservedSlotsForASubscriptionAndThenProgresses(t
 	if groupCalls.Load() != 2 || subscriber.subscriptions.room(raceChatID) != roomname.Group(raceChatID) {
 		t.Fatalf("group authorization calls=%d room=%q, want both checks and an active group", groupCalls.Load(), subscriber.subscriptions.room(raceChatID))
 	}
+	assertNoSidebarEntry()
 
 	close(channels.release)
 	for range 2 {
@@ -408,4 +422,75 @@ func TestLatestCoordinatorLeavesReservedSlotsForASubscriptionAndThenProgresses(t
 		time.Sleep(5 * time.Millisecond)
 	}
 	assertSlotHolders(t, server, map[string]float64{})
+}
+
+func TestLatestSlotWaitThatExpiresRetriesInsteadOfDenying(t *testing.T) {
+	feeds := &latestTestDependencies{
+		feeds: make(map[string]*latestTestFeed), denied: make(map[string]bool), requests: make(chan []string, 16),
+		started: make(chan string, 16), stopped: make(chan string, 16), feedError: make(chan error, 1),
+	}
+	dependencies := testDependencies(&sessionRooms{})
+	dependencies.ChannelAuthorizer, dependencies.LatestSource = feeds, feeds
+	server := newTestServer(t, config.Config{
+		MaxGroupAuths: 4, QueueItems: 32, QueueBytes: 65536, APITimeout: 150 * time.Millisecond, WriteTimeout: time.Second,
+		PingInterval: time.Hour, LatestNamespaces: []string{"group"}, LatestTick: 10 * time.Millisecond, LatestMinWindow: 250 * time.Millisecond,
+	}, dependencies)
+	releaseSidebar := fillLatestQuota(t, server.authSlots, 3)
+	released := false
+	defer func() {
+		if !released {
+			releaseSidebar()
+		}
+	}()
+
+	channel, _ := latestTestChannel(1)
+	watcher := latestTestConnection(t, server, "01BX5ZZKBKACTAV9WEVGEMMVS0")
+	if err := watcher.watchLatest(context.Background(), watchFrame(250, channel)); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for latestOutcome(t, server, "auth_retry") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("expired sidebar slot wait was not retried")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if counts := server.latest.engine.Counts(); counts.Of(latest.StatePending) != 1 || len(watcher.out) != 0 {
+		t.Fatalf("after an expired slot wait counts=%+v queued frames=%d, want one pending watch and no unsubscribe", counts, len(watcher.out))
+	}
+	if expired := latestWaitCount(t, server, "expired"); expired == 0 {
+		t.Fatal("expired sidebar slot wait was not recorded")
+	}
+
+	releaseSidebar()
+	released = true
+	if channels := receive(t, feeds.requests, "sidebar authorization after slots were released"); len(channels) != 1 || channels[0] != channel {
+		t.Fatalf("authorized channels = %v", channels)
+	}
+	for server.latest.engine.Counts().Active != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("latest counts = %+v, want the retried watch active", server.latest.engine.Counts())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func latestOutcome(t *testing.T, server *Server, outcome string) float64 {
+	t.Helper()
+	for _, metric := range subscriptionMetric(t, server, "messenger_ws_latest_total") {
+		if metric.GetLabel()[0].GetValue() == outcome {
+			return metric.GetCounter().GetValue()
+		}
+	}
+	return 0
+}
+
+func latestWaitCount(t *testing.T, server *Server, result string) uint64 {
+	t.Helper()
+	for _, metric := range subscriptionMetric(t, server, latestSlotWaitMetric) {
+		if metric.GetLabel()[0].GetValue() == result {
+			return metric.GetHistogram().GetSampleCount()
+		}
+	}
+	return 0
 }

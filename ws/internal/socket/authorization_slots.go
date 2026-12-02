@@ -31,7 +31,7 @@ func newAuthorizationSlots(limit int, metrics *monitoring.Metrics) *authorizatio
 func (slots *authorizationSlots) trySubscription(path monitoring.AuthorizationPath) (func(), bool) {
 	select {
 	case slots.all <- struct{}{}:
-		return slots.hold(path, func() { <-slots.all }), true
+		return slots.hold(path, time.Now(), func() { <-slots.all }), true
 	default:
 		return nil, false
 	}
@@ -55,8 +55,9 @@ func (slots *authorizationSlots) awaitLatest(ctx context.Context) (func(), error
 		<-slots.latest
 		return nil, slots.latestWaitFailed(ctx, started)
 	}
-	slots.metrics.ObserveLatestAuthorizationSlotWait(time.Since(started), monitoring.AuthorizationSlotAcquired)
-	return slots.hold(monitoring.AuthorizationPathLatest, func() {
+	acquired := time.Now()
+	slots.metrics.ObserveLatestAuthorizationSlotWait(acquired.Sub(started), monitoring.AuthorizationSlotAcquired)
+	return slots.hold(monitoring.AuthorizationPathLatest, acquired, func() {
 		<-slots.all
 		<-slots.latest
 	}), nil
@@ -71,11 +72,10 @@ func (slots *authorizationSlots) latestWaitFailed(ctx context.Context, started t
 	return ctx.Err()
 }
 
-func (slots *authorizationSlots) hold(path monitoring.AuthorizationPath, release func()) func() {
+func (slots *authorizationSlots) hold(path monitoring.AuthorizationPath, acquired time.Time, release func()) func() {
 	slots.metrics.AcquireAuthorizationSlot(path)
-	acquired := time.Now()
 	return func() {
-		slots.metrics.ReleaseAuthorizationSlot(path, time.Since(acquired))
 		release()
+		slots.metrics.ReleaseAuthorizationSlot(path, time.Since(acquired))
 	}
 }

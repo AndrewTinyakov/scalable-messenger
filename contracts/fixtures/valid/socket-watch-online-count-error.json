@@ -1,0 +1,6 @@
+{
+  "type": "error",
+  "version": 1,
+  "code": "DEPENDENCY_UNAVAILABLE",
+  "command": "watch_online_count"
+}

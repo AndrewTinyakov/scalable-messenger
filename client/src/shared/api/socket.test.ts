@@ -314,6 +314,26 @@ describe('shared latest and presence contracts', () => {
     }
   })
 
+  it('decodes a command-named watch failure and keeps unknown commands and fields out', () => {
+    for (const name of ['socket-watch-presence-error', 'socket-watch-online-count-error']) {
+      const raw = read(name)
+      const value = JSON.parse(raw)
+      expect(decodeSocketEvent(raw)).toEqual(value)
+      expect(decodeSocketEvent(JSON.stringify({ ...value, chatId: id }))).toBeNull()
+    }
+    const invalid = readFileSync(
+      new URL(
+        '../../../../contracts/fixtures/invalid/socket-error-unknown-command.json',
+        import.meta.url,
+      ),
+      'utf8',
+    )
+    expect(decodeSocketEvent(invalid)).toBeNull()
+    expect(
+      decodeSocketEvent(JSON.stringify({ type: 'error', version: 1, code: 'RATE_LIMITED' })),
+    ).toEqual({ type: 'error', version: 1, code: 'RATE_LIMITED' })
+  })
+
   it('rejects malformed latest items and removal reasons', () => {
     const value = JSON.parse(read('latest'))
     const item = value.items[0]

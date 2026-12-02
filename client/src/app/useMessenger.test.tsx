@@ -2540,6 +2540,74 @@ describe('messenger request coordination', () => {
     ).toHaveLength(1)
   })
 
+  it('renews the selected group after an unnamed dependency failure or a failed subscription, not after a failed watch', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState(null, '', `/groups/${chatId}`)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    const renewals = () =>
+      sockets[0].sent.filter((data) => JSON.parse(data).type === 'subscribe_many').length
+    const before = renewals()
+    await act(async () => {
+      for (const command of ['watch_presence', 'watch_online_count'])
+        sockets[0].event({ type: 'error', version: 1, code: 'DEPENDENCY_UNAVAILABLE', command })
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(renewals()).toBe(before)
+    await act(async () => {
+      sockets[0].event({ type: 'error', version: 1, code: 'DEPENDENCY_UNAVAILABLE' })
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(renewals()).toBe(before + 1)
+    await act(async () => {
+      sockets[0].event({ type: 'error', version: 1, code: 'RATE_LIMITED', command: 'unsubscribe' })
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(renewals()).toBe(before + 1)
+    for (const command of ['subscribe', 'subscribe_many']) {
+      await act(async () => {
+        sockets[0].event({ type: 'error', version: 1, code: 'RATE_LIMITED', command })
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+    }
+    expect(renewals()).toBe(before + 3)
+  })
+
+  it('keeps a presence retry from the replaced socket off its successor before the store reconnects', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    const watches = (socket: TestSocket) =>
+      socket.sent.map((data) => JSON.parse(data)).filter((frame) => frame.type === 'watch_presence')
+    await act(async () => {
+      sockets[0].event({
+        type: 'error',
+        version: 1,
+        code: 'RATE_LIMITED',
+        command: 'watch_presence',
+      })
+    })
+    let beforeReset: unknown[] = []
+    await act(async () => {
+      sockets[0].close()
+      await vi.advanceTimersByTimeAsync(1000)
+      sockets[1].open()
+      await vi.advanceTimersByTimeAsync(4000)
+      beforeReset = watches(sockets[1])
+    })
+    expect(beforeReset).toEqual([])
+    expect(watches(sockets[1])).toEqual([
+      { type: 'watch_presence', version: 1, reset: true, add: [] },
+    ])
+  })
+
   it('checks chat state on a sequence gap and once a minute instead of polling each feature', async () => {
     vi.useFakeTimers()
     window.history.replaceState(null, '', `/groups/${chatId}`)

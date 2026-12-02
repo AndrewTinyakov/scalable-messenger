@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { TicketAdmission } from '../features-load/tickets.mjs';
 import { Histogram } from '../features-load/metrics.mjs';
 import { isId, validPresenceConfig } from '../features-load/presence.mjs';
+import { FrameType } from '../support/generated/socket-vocabulary.mjs';
 import { PresenceWatch } from './presence-watch.mjs';
 
 export { isId };
@@ -224,6 +225,8 @@ const chatEvents = new Set([
 ]);
 const knownEvents = new Set([...chatEvents, 'queued', 'send_rejected', 'error', 'presence', 'online_count', 'presence_config', 'session_revoked', 'latest', 'unsubscribed']);
 const latestChannel = /^[a-z]{1,32}:[0-7][0-9A-HJKMNP-TV-Z]{25}:latest$/;
+export const commandErrorsOffer = 'messenger-command-errors.v1';
+export const clientCommands = new Set(Object.values(FrameType));
 
 function validLatest(frame) {
   if (Object.keys(frame).length !== 3 || !Array.isArray(frame.items) || !frame.items.length || frame.items.length > 100) return false;
@@ -255,8 +258,16 @@ export class Socket {
   retire() { this.controller.abort(); }
 
   resetPresence() {
+    this.resetPresenceWatch();
+    this.resetOnlineCountWatch();
+  }
+
+  resetPresenceWatch() {
     this.presence.finish();
     this.presenceReset = true;
+  }
+
+  resetOnlineCountWatch() {
     this.countReset = true;
   }
 
@@ -264,7 +275,7 @@ export class Socket {
     const ticket = await this.http.request(this.credentials, '/auth/ws-ticket', 'POST');
     check(typeof ticket?.token === 'string' && ticket.token.length <= 4096);
     check(!this.closed, 'socketClosed');
-    const ws = new WebSocket(this.http.options.ws, ['messenger', `messenger-ticket.${ticket.token}`], {
+    const ws = new WebSocket(this.http.options.ws, ['messenger', commandErrorsOffer, `messenger-ticket.${ticket.token}`], {
       headers: { Origin: this.http.options.origin }, maxPayload: 65536, perMessageDeflate: false,
     });
     this.ws = ws;
@@ -283,6 +294,7 @@ export class Socket {
           check(isId(frame.messageId) && isId(frame.senderId) && isSeq(frame.sequence) && isSeq(frame.messageVersion), 'frameMessage');
         }
         if (frame.requestId !== undefined && frame.requestId !== null) check(isId(frame.requestId), 'frameRequest');
+        if (frame.type === 'error') check(frame.command === undefined || clientCommands.has(frame.command), 'frameErrorCommand');
         const presenceFault = this.presence.receive(frame);
         check(!presenceFault, presenceFault);
         this.receive(frame);

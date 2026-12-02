@@ -53,6 +53,8 @@ type SendFrame = {
 } & ({ chatId: string; recipientId?: never } | { recipientId: string; chatId?: never })
 
 export const SEND_BATCH_PROTOCOL = 'messenger-send-batch.v1'
+export const COMMAND_ERRORS_OFFER = 'messenger-command-errors.v1'
+const FRAME_TYPES: readonly unknown[] = Object.values(FrameType)
 
 type SendBatchItem = {
   requestId: string
@@ -190,7 +192,7 @@ export type SocketEvent = { version: 1 } & (
       recipientId?: string
       reason: string
     } & LiveEvent)
-  | { type: typeof EventType.ERROR; requestId?: string; code: string }
+  | { type: typeof EventType.ERROR; requestId?: string; code: string; command?: FrameType }
   | { type: typeof EventType.RECOVERY_FAILED; chatId: string; room?: string }
   | { type: typeof EventType.SUBSCRIPTION_EXPIRED; chatId: string }
   | ({
@@ -247,7 +249,7 @@ const eventFields = {
     'forwardedFromUserId',
   ],
   [EventType.SEND_REJECTED]: [...liveFields, 'requestId', 'chatId', 'recipientId', 'reason'],
-  [EventType.ERROR]: ['requestId', 'code'],
+  [EventType.ERROR]: ['requestId', 'code', 'command'],
   [EventType.RECOVERY_FAILED]: ['chatId', 'room'],
   [EventType.SUBSCRIPTION_EXPIRED]: ['chatId'],
   [EventType.MEMBER_REMOVED]: [...liveFields, 'chatId', 'memberId', 'seq', 'userSeq'],
@@ -496,7 +498,10 @@ export function decodeSocketEvent(data: unknown): SocketEvent | null {
         isSendRejectionReason(frame.reason)
       break
     case EventType.ERROR:
-      valid = typeof frame.code === 'string' && frame.code.length > 0
+      valid =
+        typeof frame.code === 'string' &&
+        frame.code.length > 0 &&
+        (!('command' in frame) || FRAME_TYPES.includes(frame.command as FrameType))
       break
     case EventType.RECOVERY_FAILED:
     case EventType.SUBSCRIPTION_EXPIRED:

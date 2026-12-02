@@ -23,3 +23,18 @@ properties:
   requestId:
     type: string
     pattern: '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
+  command:
+    type: string
+    enum:
+      - activity
+      - applied
+      - dismissed
+      - received_message
+      - send
+      - send_batch
+      - subscribe
+      - subscribe_many
+      - unsubscribe
+      - watch
+      - watch_online_count
+      - watch_presence

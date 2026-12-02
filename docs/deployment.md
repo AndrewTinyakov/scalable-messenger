@@ -98,6 +98,10 @@ The gateway publishes send envelopes only when `WS_SEND_BATCH_MAX_ITEMS` is 8 to
 
 To roll back, set the flag to 0 and restart the gateways. New connections stop using envelopes at once and queued envelopes still drain. Do not roll processors back until `messenger_ws_send_batch_items` stops advancing and every send partition and `messenger.send.dead` is empty, including delayed and unacknowledged deliveries. An older processor cannot decode an envelope, so it can neither process one nor record `PROCESSING_FAILED` for an exhausted one.
 
+## Command-named errors
+
+Gateways name a failed command in its `error` frame only for connections that offer `messenger-command-errors.v1`, and never select that subprotocol. Gateways and clients can therefore deploy or roll back in either order. Older browsers decode error frames strictly; they never offer the subprotocol and keep receiving the previous shape. A new browser connected to an older gateway receives errors without `command` and keeps its previous full presence resync.
+
 ## Credentials and first initialization
 
 For development, `scripts/dev-up.sh` requires Node.js 24.15 or later, Go, OpenSSL and Docker Compose. On first run `scripts/prepare-dev-env.mjs` generates independent 32-byte random hexadecimal credentials for Postgres admin, migrator, API, command processor, outbox publisher and exporter, Redis, RabbitMQ, the Erlang cluster cookie, metrics, Grafana and WS tickets. It appends missing settings to the ignored `.env` file, preserves existing values and sets mode `0600`. The generated `MESSENGER_SESSION_COOKIE_SECURE=true` matches the HTTPS workflow. To migrate an older `.env`, follow the [local setup instructions](../README.md).

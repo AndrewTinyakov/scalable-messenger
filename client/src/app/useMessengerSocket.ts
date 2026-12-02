@@ -3,7 +3,7 @@ import type { Chat } from '../entities/chat/model'
 import type { ChatRecovery } from '../entities/message/chatRecovery'
 import type { Message } from '../entities/message/model'
 import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
-import { EventType } from '../shared/api/generated/socket-vocabulary'
+import { EventType, FrameType } from '../shared/api/generated/socket-vocabulary'
 import { isWaitingFailure, type api } from '../shared/api/http'
 import {
   decodeChatActivity,
@@ -15,6 +15,9 @@ import { connectSocket, type ConnectionState } from '../shared/api/socketConnect
 import { runtimeConfig } from '../shared/config/runtime'
 import { reconnectDelay } from '../shared/lib/reconnect'
 import type { PreviewFence, SupersededSummary } from './useChatDirectory'
+
+const GROUP_RENEWAL_COMMANDS: readonly FrameType[] = [FrameType.SUBSCRIBE, FrameType.SUBSCRIBE_MANY]
+const GROUP_RENEWAL_ERRORS = ['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE']
 
 interface MessengerSocketOptions {
   onFeatureEvent(event: SocketEvent): boolean
@@ -358,7 +361,10 @@ export function useMessengerSocket({
         } else if (
           frame.type === EventType.ERROR &&
           !frame.requestId &&
-          frame.code === 'DEPENDENCY_UNAVAILABLE'
+          (frame.command === undefined
+            ? frame.code === 'DEPENDENCY_UNAVAILABLE'
+            : GROUP_RENEWAL_COMMANDS.includes(frame.command) &&
+              GROUP_RENEWAL_ERRORS.includes(frame.code))
         ) {
           if (groupRetryRef.current === undefined) {
             groupRetryRef.current = window.setTimeout(() => {

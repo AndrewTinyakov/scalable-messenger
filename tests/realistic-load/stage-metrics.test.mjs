@@ -30,3 +30,54 @@ test('server metrics use the common traffic windows and distinguish idle, absent
   assert.deepEqual(metrics['rabbitmq_detailed_queue_messages_unacked.peak'], { error: 'http503' });
   assert.equal(metrics['messenger_send_batch_transaction_seconds.p99'].series[0].value, null);
 });
+
+test('stage metrics preserve subscription refusal reasons and RPC budget phases', async t => {
+  const refusals = 'messenger_ws_subscription_refusals_total';
+  const budget = 'messenger_ws_group_authorization_budget_seconds';
+  const rows = {
+    [`sum by (reason) (increase(${refusals}[10000ms]))`]: [
+      [{ reason: 'user_limit' }, '2'],
+      [{ reason: 'auth_slots' }, '3'],
+      [{ reason: 'final_auth_slots' }, '5'],
+      [{ reason: 'room_limit' }, '0'],
+    ],
+    [`sum by (kind,phase) (increase(${budget}_count[10000ms]))`]: [
+      [{ kind: 'subscribe_many', phase: 'initial' }, '23'],
+      [{ kind: 'subscribe_many', phase: 'final' }, '18'],
+    ],
+    [`histogram_quantile(0.01, sum by (le,kind,phase) (increase(${budget}_bucket[10000ms])))`]: [
+      [{ kind: 'subscribe_many', phase: 'initial' }, '2.5'],
+      [{ kind: 'subscribe_many', phase: 'final' }, '0.2'],
+    ],
+    [`histogram_quantile(0.99, sum by (le,kind,phase) (increase(${budget}_bucket[10000ms])))`]: [
+      [{ kind: 'subscribe_many', phase: 'initial' }, '3'],
+      [{ kind: 'subscribe_many', phase: 'final' }, '2.6'],
+    ],
+  };
+  t.mock.method(globalThis, 'fetch', async url => {
+    const query = new URL(url).searchParams.get('query');
+    const result = (rows[query] ?? []).map(([metric, value]) => ({ metric, value: [0, value] }));
+    return Response.json({ status: 'success', data: { result } });
+  });
+
+  const report = { trafficStartedAt: 100_000, durationMs: 10_000, users: 20, metrics: {} };
+  const { stages: [{ metrics }] } = await collectStageMetrics('http://localhost:9090', report);
+  assert.deepEqual(metrics[refusals + '.increase'].series, [
+    { labels: { reason: 'user_limit' }, value: 2 },
+    { labels: { reason: 'auth_slots' }, value: 3 },
+    { labels: { reason: 'final_auth_slots' }, value: 5 },
+    { labels: { reason: 'room_limit' }, value: 0 },
+  ]);
+  assert.deepEqual(metrics[budget + '.count'].series, [
+    { labels: { kind: 'subscribe_many', phase: 'initial' }, value: 23 },
+    { labels: { kind: 'subscribe_many', phase: 'final' }, value: 18 },
+  ]);
+  assert.deepEqual(metrics[budget + '.p01'].series, [
+    { labels: { kind: 'subscribe_many', phase: 'initial' }, value: 2.5 },
+    { labels: { kind: 'subscribe_many', phase: 'final' }, value: 0.2 },
+  ]);
+  assert.deepEqual(metrics[budget + '.p99'].series, [
+    { labels: { kind: 'subscribe_many', phase: 'initial' }, value: 3 },
+    { labels: { kind: 'subscribe_many', phase: 'final' }, value: 2.6 },
+  ]);
+});

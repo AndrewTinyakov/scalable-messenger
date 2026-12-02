@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -143,6 +144,7 @@ type fakeAuth struct {
 	levels              map[string]grpcauth.PresenceLevel
 	members             map[string][]string
 	calls               [][]string
+	rosterCalls         int
 	visibilityReplyHold chan struct{}
 	rosterReplyHold     chan struct{}
 }
@@ -169,6 +171,7 @@ func (a *fakeAuth) PresenceVisibility(_ context.Context, _ string, ids []string)
 
 func (a *fakeAuth) OnlineCountMembers(_ context.Context, _, chatID string, limit int) (int, []string, error) {
 	a.mu.Lock()
+	a.rosterCalls++
 	members, ok := a.members[chatID]
 	hold := a.rosterReplyHold
 	a.rosterReplyHold = nil
@@ -612,6 +615,63 @@ func TestHubStopsCountingAfterRevocation(t *testing.T) {
 	defer hub.mu.Unlock()
 	if wt := hub.watches[bob]; wt.count != nil || wt.countChat != "" {
 		t.Fatal("revoked count kept its roster")
+	}
+}
+
+func TestHubSkipsObsoleteCountRefresh(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		changeWatch func(*Hub, *fakeWatcher) (func(), error)
+	}{
+		{"clear", func(hub *Hub, w *fakeWatcher) (func(), error) {
+			return nil, hub.WatchOnlineCount(context.Background(), w, "")
+		}},
+		{"remove", func(hub *Hub, w *fakeWatcher) (func(), error) {
+			hub.Remove(w)
+			return nil, nil
+		}},
+		{"same chat, newer generation", func(hub *Hub, w *fakeWatcher) (func(), error) {
+			hub.mu.Lock()
+			defer hub.mu.Unlock()
+			return hub.startCountRefreshLocked(hub.watches[w], "group"), nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				auth := &fakeAuth{members: map[string][]string{"group": {user(1)}}}
+				hub := startHub(t, newFakeStore(), auth, testConfig())
+				bob := newFakeWatcher()
+				if err := hub.WatchOnlineCount(context.Background(), bob, "group"); err != nil {
+					t.Fatal(err)
+				}
+				bob.next(t)
+				hub.mu.Lock()
+				refresh := hub.startCountRefreshLocked(hub.watches[bob], "group")
+				hub.mu.Unlock()
+				currentRefresh, err := test.changeWatch(hub, bob)
+				if err != nil {
+					t.Fatal(err)
+				}
+				refresh()
+				synctest.Wait()
+				auth.mu.Lock()
+				calls := auth.rosterCalls
+				auth.mu.Unlock()
+				if calls != 1 {
+					t.Fatalf("roster calls = %d, want 1", calls)
+				}
+				if currentRefresh != nil {
+					currentRefresh()
+					synctest.Wait()
+					auth.mu.Lock()
+					calls = auth.rosterCalls
+					auth.mu.Unlock()
+					if calls != 2 {
+						t.Fatalf("roster calls after the current refresh = %d, want 2", calls)
+					}
+				}
+			})
+		})
 	}
 }
 

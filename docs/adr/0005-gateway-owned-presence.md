@@ -73,7 +73,7 @@ The publisher triggers revocation from the removed user's room event or the dele
 
 ## Group online count
 
-A group of up to 200 members shows "N members, M online" while the chat is open. Kotlin authorizes the viewer and returns the member IDs the viewer may see. The gateway keeps the roster private and sends a frame when either the online count or the total membership changes. An empty chat ID stops the watch. A roster refresh advances its generation to fence a response already in flight and retains the last sent count to suppress duplicates. Larger groups show only their member count. Hovering the count shows a paginated member preview, and clicking it opens the members dialog. Both show live status for their loaded rows through ordinary watches.
+A group of up to 200 members shows "N members, M online" while the chat is open. Kotlin authorizes the viewer and returns the member IDs the viewer may see. The gateway keeps the roster private and sends a frame when either the online count or the total membership changes. An empty chat ID stops the watch. A roster refresh advances its generation to fence a response already in flight and retains the last sent count to suppress duplicates. Before a scheduled refresh requests authorization, the gateway checks that the watch, chat and refresh generation are still current. Larger groups show only their member count. Hovering the count shows a paginated member preview, and clicking it opens the members dialog. Both show live status for their loaded rows through ordinary watches.
 
 ## Last seen
 

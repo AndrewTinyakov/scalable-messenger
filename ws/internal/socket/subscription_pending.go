@@ -43,7 +43,7 @@ func (subscriptions *chatSubscriptions) joinSubscriptionBatch(base context.Conte
 		}
 	}
 	if len(attached) > 0 {
-		final, err := subscriptions.authorizeSubscriptionBatch(base, groupIDs, monitoring.SubscriptionRefusedFinalAuthSlots)
+		final, err := subscriptions.authorizeSubscriptionBatch(base, groupIDs, monitoring.GroupAuthorizationFinal)
 		defer final.release()
 		for _, chatID := range final.denied {
 			subscriptions.leave(chatID)

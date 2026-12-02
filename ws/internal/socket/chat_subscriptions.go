@@ -15,7 +15,7 @@ type chatSubscriptions struct {
 	config           config.Config
 	groupAuth        GroupAuthorizer
 	subscribeLimiter SubscriptionLimiter
-	groupAuthSlots   chan struct{}
+	authSlots        *authorizationSlots
 	roomCoordinator  RoomCoordinator
 	metrics          *monitoring.Metrics
 	rooms            map[string]string
@@ -72,7 +72,7 @@ func newChatSubscriptions(connection *Connection) *chatSubscriptions {
 	server := connection.server
 	return &chatSubscriptions{
 		connection: connection, config: server.config, groupAuth: server.groupAuth,
-		subscribeLimiter: server.subscribeLimiter, groupAuthSlots: server.groupAuthSlots,
+		subscribeLimiter: server.subscribeLimiter, authSlots: server.authSlots,
 		roomCoordinator: server.rooms, metrics: server.metrics,
 		rooms: make(map[string]string), groups: make(map[string]*groupGrant), leases: make(map[string]groupLease),
 	}

@@ -14,6 +14,7 @@ type Metrics struct {
 	*PresenceMetrics
 	*FeatureMetrics
 	*LatestMetrics
+	*AuthorizationSlotMetrics
 	capacity             *prometheus.GaugeVec
 	QueuedItems          prometheus.Gauge
 	CommandItems         prometheus.Gauge
@@ -97,6 +98,7 @@ func New(registry *prometheus.Registry) *Metrics {
 		publishChannelAcquisition: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_publish_channel_acquisition_seconds", Help: "RabbitMQ publisher channel acquisition duration including connection, topology declaration, confirm setup and broker failover.", Buckets: latencyBuckets}, []string{"result"}),
 		publishConfirmation:       prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_publish_confirmation_seconds", Help: "RabbitMQ publisher duration from wire send attempt to confirmation or final transport failure, even after caller cancellation.", Buckets: latencyBuckets}, []string{"result"}),
 	}
+	m.AuthorizationSlotMetrics = newAuthorizationSlotMetrics(registry)
 	registry.MustRegister(m.capacity, m.QueuedItems, m.CommandItems, m.CommandBytes, m.Draining, m.Connections, m.handshake, m.applied, m.dismissed, m.receivedMessages, m.frameErrors, m.RecoveryCloses, m.GroupLeaseExpired, m.groupAuthSeconds, m.groupAuthBudget, m.subscriptionRefusals, m.RoomSubscriptions, m.RoomMemberships, m.QueuedBytes, m.SlowCloses, m.publishSeconds, m.replay, m.SQLFallback, m.staleRooms, m.PositionSweep, m.OldestPositionAge, m.FanoutRecipients, m.FanoutSeconds, m.SavedEventLag)
 	for _, reason := range [...]SubscriptionRefusal{SubscriptionRefusedUserLimit, SubscriptionRefusedAuthSlots, SubscriptionRefusedFinalAuthSlots, SubscriptionRefusedRoomLimit} {
 		m.subscriptionRefusals.WithLabelValues(string(reason))

@@ -166,11 +166,19 @@ class OutboxMetrics(
         stateTruncated.set(if (states.truncated) 1 else 0)
     }
 
-    fun rowStatesSampleFailed() = stateSampleFailures.increment()
+    fun rowStatesSampleFailed() {
+        try {
+            stateSampleFailures.increment()
+        } catch (_: RuntimeException) {
+        }
+    }
 
     fun backlogSampleFailed() {
         sampleHealthy.set(0)
-        sampleFailures.increment()
+        try {
+            sampleFailures.increment()
+        } catch (_: RuntimeException) {
+        }
     }
 
     fun claimed(count: Int) = claimed.increment(count.toDouble())

@@ -21,11 +21,11 @@ export async function schedule(actions, dispatch, {
       lag?.(Math.max(0, now() - due), action);
       offered++;
       if (active.size >= limit) {
-        failed?.(action, new Fault('scheduleCapacity'));
+        failed?.(action, new Fault('scheduleCapacity'), due);
         continue;
       }
       const work = Promise.resolve().then(() => dispatch(action, due))
-        .catch(error => failed?.(action, error))
+        .catch(error => failed?.(action, error, due))
         .finally(() => active.delete(work));
       active.add(work);
       peak = Math.max(peak, active.size);

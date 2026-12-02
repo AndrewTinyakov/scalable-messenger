@@ -57,6 +57,9 @@ export class Device {
   pendingSends = new Set();
   sendLifetime = new AbortController();
   connectionWaiters = new Set();
+  connectionObservers = new Set();
+  pendingConnectionChanges = 0;
+  openingConnection = null;
   socket = null;
   selected = null;
   forwardSelection = null;
@@ -326,6 +329,25 @@ export class Device {
     });
   }
 
+  get connectionPhase() {
+    if (this.connected) return 'connectionReady';
+    if (this.openingConnection?.revision === this.connectionRevision) return this.openingConnection.phase;
+    return this.pendingConnectionChanges ? 'connectionChange' : 'noConnectionAttempt';
+  }
+
+  observeConnection(observe) {
+    this.connectionObservers.add(observe);
+    observe(this.connectionPhase, performance.now());
+    return () => this.connectionObservers.delete(observe);
+  }
+
+  reportConnectionPhase() {
+    if (!this.connectionObservers.size) return;
+    const phase = this.connectionPhase;
+    const now = performance.now();
+    for (const observe of this.connectionObservers) observe(phase, now);
+  }
+
   offerWatch(frame) {
     if (!this.connected) return false;
     this.watch.set(frame.type, frame);
@@ -568,8 +590,14 @@ export class Device {
   }
 
   connectionChange(work) {
+    this.pendingConnectionChanges++;
+    this.reportConnectionPhase();
     const next = this.connectionWork.then(work);
-    this.connectionWork = next.catch(() => {});
+    const settled = () => {
+      this.pendingConnectionChanges--;
+      this.reportConnectionPhase();
+    };
+    this.connectionWork = next.then(settled, settled);
     return next;
   }
 
@@ -584,21 +612,33 @@ export class Device {
         this.watch.clear();
         this.resetWatchState();
         this.forgetStreams();
-        await this.socket.close();
+        const closing = this.socket.close();
+        this.reportConnectionPhase();
+        await closing;
       }
       const socket = new Socket(this.state.http, this.credentials, frame => {
         if (this.socket === socket && revision === this.connectionRevision) this.onFrame(frame);
       });
       this.socket = socket;
+      const opening = this.openingConnection = { revision, phase: 'connectionChange' };
+      const advance = phase => {
+        opening.phase = phase;
+        this.reportConnectionPhase();
+      };
       try {
-        await socket.open();
+        await socket.open(advance);
         check(revision === this.connectionRevision, 'socketClosed');
         if (!this.foreground) this.send({ type: 'activity', active: false, visible: false });
+        this.reportConnectionPhase();
         for (const ready of this.connectionWaiters) ready();
       } catch (error) {
-        await socket.close();
+        const closing = socket.close();
+        advance('connectionChange');
+        await closing;
         if (this.socket === socket) this.socket = null;
         throw error;
+      } finally {
+        this.openingConnection = null;
       }
     });
   }

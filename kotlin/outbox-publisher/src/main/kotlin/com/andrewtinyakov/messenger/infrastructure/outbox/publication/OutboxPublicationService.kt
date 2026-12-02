@@ -86,7 +86,11 @@ class OutboxPublicationService(
                     tx.execute {
                         timing.began()
                         statementsStartedAt = OffsetDateTime.now(clock)
-                        claimAnchorsWithGroupTails(now, leaseUntil, limit, anchorLimit).also { timing.executed() }
+                        try {
+                            claimAnchorsWithGroupTails(now, leaseUntil, limit, anchorLimit)
+                        } finally {
+                            timing.executed()
+                        }
                     }
                 } finally {
                     timing.finished()

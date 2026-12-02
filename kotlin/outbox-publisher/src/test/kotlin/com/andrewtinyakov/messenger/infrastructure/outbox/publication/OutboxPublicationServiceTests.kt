@@ -404,7 +404,7 @@ class OutboxPublicationServiceTests {
     }
 
     @Test
-    fun `a failed claim statement reports its own phase time and keeps the database error`() {
+    fun `a failed claim statement reports statement and rollback time and keeps the database error`() {
         val failure = IllegalStateException("Claim statement failed")
         val repository = object : OutboxClaimRepository by MemoryOutbox(emptyList()) {
             override fun claim(now: OffsetDateTime, limit: Int, owner: String, leaseUntil: OffsetDateTime): List<ClaimedOutboxMessage> {
@@ -426,7 +426,16 @@ class OutboxPublicationServiceTests {
                     super.newCounter(id)
                 }
         }
-        val service = publicationService(repository, OutboxEventPublisher { error("No event expected") }, metrics = metrics)
+        val manager = mock(PlatformTransactionManager::class.java)
+        val status = mock(TransactionStatus::class.java)
+        `when`(manager.getTransaction(any())).thenReturn(status)
+        doAnswer { Thread.sleep(30) }.`when`(manager).rollback(status)
+        val service = publicationService(
+            repository,
+            OutboxEventPublisher { error("No event expected") },
+            metrics = metrics,
+            tx = TransactionTemplate(manager),
+        )
         val path = Files.createTempFile("messenger-outbox-claim-failure-", ".jfr")
         try {
             Recording().use { recording ->
@@ -444,7 +453,7 @@ class OutboxPublicationServiceTests {
             val claim = RecordingFile.readAllEvents(path).single { it.eventType.name == "messenger.OutboxClaim" }
             assertEquals("failed", claim.getString("result"))
             assertTrue(claim.getDuration("statements") >= Duration.ofMillis(20))
-            assertEquals(Duration.ZERO, claim.getDuration("commit"))
+            assertTrue(claim.getDuration("commit") >= Duration.ofMillis(30))
         } finally {
             Files.deleteIfExists(path)
         }

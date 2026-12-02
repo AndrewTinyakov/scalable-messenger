@@ -125,6 +125,10 @@ class OutboxMetrics(
     private val stateRows = OutboxRowState.entries.associateWith { AtomicLong() }
     private val stateOldestCreatedAt = OutboxRowState.entries.associateWith { AtomicLong() }
     private val stateTruncated = AtomicLong()
+    private val stateSampleFailures = registry.describedCounter(
+        "messenger.outbox.backlog.state.sample.failures",
+        "Failed database samples of pending outbox claim states.",
+    )
 
     init {
         OutboxRowState.entries.forEach { state ->
@@ -161,6 +165,8 @@ class OutboxMetrics(
         }
         stateTruncated.set(if (states.truncated) 1 else 0)
     }
+
+    fun rowStatesSampleFailed() = stateSampleFailures.increment()
 
     fun backlogSampleFailed() {
         sampleHealthy.set(0)

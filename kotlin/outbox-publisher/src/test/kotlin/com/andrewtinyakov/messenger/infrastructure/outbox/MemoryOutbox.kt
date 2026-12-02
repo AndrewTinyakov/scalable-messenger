@@ -1,7 +1,6 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox
 
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
-import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowState
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowStates
 import java.time.OffsetDateTime
 
@@ -10,7 +9,6 @@ internal class MemoryOutbox(
 ) : OutboxClaimRepository {
     private val rows = initial.associateByTo(linkedMapOf()) { it.id }
     private val owners = mutableMapOf<EventId, String>()
-    private val attempts = mutableMapOf<EventId, Int>()
 
     @Synchronized
     override fun claim(now: OffsetDateTime, limit: Int, owner: String, leaseUntil: OffsetDateTime): List<ClaimedOutboxMessage> =
@@ -39,8 +37,7 @@ internal class MemoryOutbox(
 
     private fun lease(row: OutboxMessage, owner: String): ClaimedOutboxMessage {
         owners[row.id] = owner
-        val attempt = attempts.merge(row.id, 1, Int::plus)!!
-        return ClaimedOutboxMessage(row, attempt, previousLeaseUntil = null)
+        return ClaimedOutboxMessage(row, attempt = 1, previousLeaseUntil = null)
     }
 
     @Synchronized
@@ -55,22 +52,8 @@ internal class MemoryOutbox(
     @Synchronized
     override fun backlog(): OutboxBacklog = OutboxBacklog(rows.size.toLong(), rows.values.mapNotNull { it.createdAt }.minOrNull())
 
-    @Synchronized
-    override fun oldestRowStates(now: OffsetDateTime, window: Int): OutboxRowStates {
-        val states = rows.values.take(window).groupingBy { row ->
-            val order = row.groupPublicationOrder
-            when {
-                row.id in owners -> OutboxRowState.LEASED
-
-                order != null && rows.values.any {
-                    it.room == row.room && (it.groupPublicationOrder ?: order) < order
-                } -> OutboxRowState.BLOCKED
-
-                else -> OutboxRowState.CLAIMABLE
-            }
-        }.eachCount()
-        return OutboxRowStates(states.mapValues { it.value.toLong() }, emptyMap(), window)
-    }
+    override fun oldestRowStates(now: OffsetDateTime, window: Int): OutboxRowStates =
+        throw UnsupportedOperationException("Row states are sampled from PostgreSQL")
 
     @Synchronized
     fun remaining(): List<OutboxMessage> = rows.values.toList()

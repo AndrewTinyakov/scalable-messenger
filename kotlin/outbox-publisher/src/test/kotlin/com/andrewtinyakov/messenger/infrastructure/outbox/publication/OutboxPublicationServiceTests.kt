@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -484,6 +485,43 @@ class OutboxPublicationServiceTests {
         assertBatch(metrics, "empty")
         assertPhase(metrics, "claim", "success")
         assertEquals(0L, metrics.find("messenger.outbox.stage").tag("phase", "publish").timers().sumOf { it.count() })
+    }
+
+    @Test
+    fun `claim wait ends when the claim statements start, after connection acquisition and before commit`() {
+        val start = Instant.parse("2026-11-03T12:00:00Z")
+        var current = start
+        val clock = object : Clock() {
+            override fun getZone() = ZoneOffset.UTC
+
+            override fun withZone(zone: java.time.ZoneId?) = this
+
+            override fun instant() = current
+        }
+        val manager = mock(PlatformTransactionManager::class.java)
+        val status = mock(TransactionStatus::class.java)
+        `when`(manager.getTransaction(any())).thenAnswer {
+            current = current.plusSeconds(2)
+            status
+        }
+        doAnswer { current = current.plusSeconds(5) }.`when`(manager).commit(status)
+        val row = outboxEvent("user:test-${newId()}").copy(createdAt = start.minusSeconds(1).atOffset(ZoneOffset.UTC))
+        val metrics = SimpleMeterRegistry()
+        val service =
+            publicationService(
+                MemoryOutbox(listOf(row)),
+                OutboxEventPublisher {
+                },
+                metrics = metrics,
+                tx = TransactionTemplate(manager),
+                clock = clock,
+            )
+
+        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+
+        val wait = metrics.get("messenger.outbox.claim.wait").tags("basis", "created", "room_kind", "user").timer()
+        assertEquals(1L, wait.count())
+        assertEquals(3.0, wait.totalTime(TimeUnit.SECONDS))
     }
 
     @Test

@@ -20,12 +20,17 @@ class OutboxBacklogService(
     fun sampleBacklog() {
         try {
             val backlog = outboxClaimRepository.backlog()
-            val states = outboxClaimRepository.oldestRowStates(OffsetDateTime.now(clock), ROW_STATE_WINDOW)
             metrics.backlogSampled(backlog.pending, backlog.oldestCreatedAt)
-            metrics.rowStatesSampled(states)
         } catch (error: Exception) {
             metrics.backlogSampleFailed()
             logger.warn("Could not sample outbox backlog", error)
+        }
+        try {
+            val states = outboxClaimRepository.oldestRowStates(OffsetDateTime.now(clock), ROW_STATE_WINDOW)
+            metrics.rowStatesSampled(states)
+        } catch (error: Exception) {
+            metrics.rowStatesSampleFailed()
+            logger.warn("Could not sample outbox row states", error)
         }
     }
 }

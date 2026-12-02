@@ -38,6 +38,13 @@ const (
 	SubscriptionRefusedRoomLimit      SubscriptionRefusal = "room_limit"
 )
 
+type GroupAuthorizationPhase string
+
+const (
+	GroupAuthorizationInitial GroupAuthorizationPhase = "initial"
+	GroupAuthorizationFinal   GroupAuthorizationPhase = "final"
+)
+
 type AuthorizationOutcome string
 
 const (

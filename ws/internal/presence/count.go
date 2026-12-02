@@ -32,6 +32,9 @@ func (h *Hub) WatchOnlineCount(ctx context.Context, w Watcher, chatID string) er
 		wt.countChat = chatID
 		wt.countGeneration++
 		generation = wt.countGeneration
+		if chatID != "" {
+			wt.resolving = generation
+		}
 	}
 	h.mu.Unlock()
 	if wt == nil || chatID == "" {
@@ -63,6 +66,13 @@ func (h *Hub) startCountRefreshLocked(wt *watch, chatID string) func() {
 			defer h.wg.Done()
 			ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
 			defer cancel()
+			h.mu.Lock()
+			if h.watches[wt.watcher] != wt || wt.countChat != chatID || wt.countGeneration != generation {
+				h.mu.Unlock()
+				return
+			}
+			wt.resolving = generation
+			h.mu.Unlock()
 			err := h.resolveCount(ctx, wt, chatID, sent, generation)
 			if errors.Is(err, grpcauth.ErrUnauthorized) {
 				h.mu.Lock()
@@ -77,9 +87,6 @@ func (h *Hub) startCountRefreshLocked(wt *watch, chatID string) func() {
 }
 
 func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent countValue, generation uint64) error {
-	h.mu.Lock()
-	wt.resolving = generation
-	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
 		if wt.resolving == generation {

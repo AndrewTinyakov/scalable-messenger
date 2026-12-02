@@ -1,6 +1,7 @@
 const queryConcurrency = 6;
 const maximumSeries = 256;
 const scrapeStep = '5s';
+const groupAuthorizationBudget = 'messenger_ws_group_authorization_budget_seconds';
 
 const histograms = {
   messenger_ws_command_queue_wait_seconds: 'kind',
@@ -9,6 +10,7 @@ const histograms = {
   messenger_ws_command_service_seconds: 'kind,result',
   messenger_ws_send_admission_seconds: 'result',
   messenger_ws_group_authorization_seconds: 'result',
+  [groupAuthorizationBudget]: 'kind,phase',
   messenger_ws_publish_seconds: 'result',
   messenger_ws_publish_capacity_wait_seconds: 'result',
   messenger_ws_publish_queue_wait_seconds: 'result',
@@ -32,6 +34,7 @@ const histograms = {
 const counters = {
   messenger_ws_dependency_failures_total: 'operation,stage,reason',
   messenger_ws_error_frames_total: 'code',
+  messenger_ws_subscription_refusals_total: 'reason',
   messenger_command_consumed_total: 'kind,outcome',
   messenger_command_result_total: 'result',
   messenger_command_acknowledgement_total: 'operation,result',
@@ -65,8 +68,11 @@ function sum(labels, expression) {
 function queries(window) {
   const hist = Object.entries(histograms).flatMap(([metric, labels]) => [
     [metric + '.count', sum(labels, `increase(${selector(metric + '_count')}[${window}])`)],
-    [metric + '.p99', `histogram_quantile(0.99, ${sum(['le', labels].filter(Boolean).join(','),
-      `increase(${selector(metric + '_bucket')}[${window}])`)})`],
+    ...(metric === groupAuthorizationBudget ? ['01', '99'] : ['99']).map(percentile => [
+      metric + '.p' + percentile,
+      `histogram_quantile(0.${percentile}, ${sum(['le', labels].filter(Boolean).join(','),
+        `increase(${selector(metric + '_bucket')}[${window}])`)})`,
+    ]),
   ]);
   return [
     ...hist,

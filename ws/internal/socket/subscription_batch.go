@@ -115,7 +115,7 @@ func (subscriptions *chatSubscriptions) chargeSubscriptionAttempts(base context.
 
 func (subscriptions *chatSubscriptions) authorizeSubscriptions(base context.Context, groupIDs []string, mode subscriptionMode) (subscriptionAuthorization, error) {
 	if mode == batchSubscription {
-		return subscriptions.authorizeSubscriptionBatch(base, groupIDs, monitoring.SubscriptionRefusedAuthSlots)
+		return subscriptions.authorizeSubscriptionBatch(base, groupIDs, monitoring.GroupAuthorizationInitial)
 	}
 	return subscriptions.authorizeSingleSubscription(base, groupIDs)
 }
@@ -150,6 +150,7 @@ func (subscriptions *chatSubscriptions) authorizeSingleSubscription(base context
 			return authorization, errRateLimited
 		}
 	}
+	subscriptions.observeGroupAuthorizationBudget(ctx, protocol.FrameSubscribe, monitoring.GroupAuthorizationInitial)
 	started := time.Now()
 	room, err := subscriptions.groupAuth.AuthorizeGroup(ctx, subscriptions.connection.session.SessionID, groupIDs[0])
 	if err == nil {
@@ -165,7 +166,7 @@ func (subscriptions *chatSubscriptions) authorizeSingleSubscription(base context
 	return authorization, err
 }
 
-func (subscriptions *chatSubscriptions) authorizeSubscriptionBatch(base context.Context, groupIDs []string, refusal monitoring.SubscriptionRefusal) (subscriptionAuthorization, error) {
+func (subscriptions *chatSubscriptions) authorizeSubscriptionBatch(base context.Context, groupIDs []string, phase monitoring.GroupAuthorizationPhase) (subscriptionAuthorization, error) {
 	authorization := subscriptionAuthorization{
 		rooms:   make(map[string]string, len(groupIDs)),
 		release: func() {},
@@ -180,6 +181,10 @@ func (subscriptions *chatSubscriptions) authorizeSubscriptionBatch(base context.
 		case <-subscriptions.connection.ctx.Done():
 			return authorization, subscriptions.connection.ctx.Err()
 		default:
+			refusal := monitoring.SubscriptionRefusedAuthSlots
+			if phase == monitoring.GroupAuthorizationFinal {
+				refusal = monitoring.SubscriptionRefusedFinalAuthSlots
+			}
 			subscriptions.metrics.RecordSubscriptionRefusal(refusal)
 			return authorization, errRateLimited
 		}
@@ -189,6 +194,7 @@ func (subscriptions *chatSubscriptions) authorizeSubscriptionBatch(base context.
 		authorization.denied = append(authorization.denied, groupIDs...)
 		return authorization, err
 	}
+	subscriptions.observeGroupAuthorizationBudget(ctx, protocol.FrameSubscribeMany, phase)
 	started := time.Now()
 	allowed, err := subscriptions.groupAuth.AuthorizeGroups(ctx, subscriptions.connection.session.SessionID, groupIDs)
 	if err == nil {
@@ -210,6 +216,12 @@ func (subscriptions *chatSubscriptions) authorizeSubscriptionBatch(base context.
 		}
 	}
 	return authorization, nil
+}
+
+func (subscriptions *chatSubscriptions) observeGroupAuthorizationBudget(ctx context.Context, kind protocol.FrameType, phase monitoring.GroupAuthorizationPhase) {
+	if deadline, ok := ctx.Deadline(); ok {
+		subscriptions.metrics.ObserveGroupAuthorizationBudget(kind, phase, time.Until(deadline))
+	}
 }
 
 func (subscriptions *chatSubscriptions) observeGroupAuthorization(started time.Time, err error) {
@@ -272,6 +284,7 @@ func (subscriptions *chatSubscriptions) joinAuthorized(ctx context.Context, chat
 			subscriptions.roomCoordinator.LeaveChat(recipient, room, chatID)
 			return monitoring.AtCommandStage(monitoring.GroupReauthorization, err)
 		}
+		subscriptions.observeGroupAuthorizationBudget(validateCtx, protocol.FrameSubscribe, monitoring.GroupAuthorizationFinal)
 		validatedRoom, err := subscriptions.groupAuth.AuthorizeGroup(validateCtx, subscriptions.connection.session.SessionID, chatID)
 		if err == nil {
 			err = subscriptions.groupAuthorizationError(validateCtx)

@@ -28,6 +28,7 @@ type Metrics struct {
 	RecoveryCloses       prometheus.Counter
 	GroupLeaseExpired    prometheus.Counter
 	groupAuthSeconds     *prometheus.HistogramVec
+	groupAuthBudget      *prometheus.HistogramVec
 	subscriptionRefusals *prometheus.CounterVec
 	RoomSubscriptions    prometheus.Gauge
 	RoomMemberships      prometheus.Gauge
@@ -69,7 +70,7 @@ func New(registry *prometheus.Registry) *Metrics {
 		frameErrors:          prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_error_frames_total", Help: "Error frames sent to browser clients by bounded reason."}, []string{"code"}),
 		RecoveryCloses:       prometheus.NewCounter(prometheus.CounterOpts{Name: "messenger_ws_recovery_closes_total", Help: "Sockets closed because the client must recover state."}),
 		GroupLeaseExpired:    prometheus.NewCounter(prometheus.CounterOpts{Name: "messenger_ws_group_lease_expired_total", Help: "Group subscriptions removed when their renewal lease expired."}),
-		subscriptionRefusals: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_subscription_refusals_total", Help: "Group subscriptions refused before authorization, by reason."}, []string{"reason"}),
+		subscriptionRefusals: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "messenger_ws_subscription_refusals_total", Help: "Subscription refusals by bounded reason."}, []string{"reason"}),
 		groupAuthSeconds:     prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_group_authorization_seconds", Help: "gRPC group subscription authorization latency."}, []string{"result"}),
 		RoomSubscriptions:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_room_subscriptions", Help: "Active room subscriptions on this node."}),
 		RoomMemberships:      prometheus.NewGauge(prometheus.GaugeOpts{Name: "messenger_ws_room_memberships", Help: "Local socket memberships across all rooms."}),
@@ -85,12 +86,26 @@ func New(registry *prometheus.Registry) *Metrics {
 		FanoutSeconds:        prometheus.NewHistogram(prometheus.HistogramOpts{Name: "messenger_ws_fanout_seconds", Help: "Local room-event fanout duration."}),
 		SavedEventLag:        prometheus.NewHistogram(prometheus.HistogramOpts{Name: "messenger_ws_saved_event_lag_seconds", Help: "Time from SQL message creation to a live WS room event; includes publisher delay.", Buckets: latencyBuckets}),
 
+		groupAuthBudget: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "messenger_ws_group_authorization_budget_seconds",
+			Help:    "Effective deadline budget remaining at the start of a group subscription authorization RPC.",
+			Buckets: []float64{.001, .005, .01, .025, .05, .1, .2, .25, .5, 1, 1.5, 2, 2.5, 2.75, 3, 5, 10, 20, 30, 60},
+		}, []string{"kind", "phase"}),
+
 		publishCapacityWait:       prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_publish_capacity_wait_seconds", Help: "RabbitMQ publisher capacity reservation duration, including waits that fail before admission.", Buckets: latencyBuckets}, []string{"result"}),
 		publishQueueWait:          prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_publish_queue_wait_seconds", Help: "RabbitMQ publisher job queue duration until worker pickup or shutdown drain; excludes channel acquisition.", Buckets: latencyBuckets}, []string{"result"}),
 		publishChannelAcquisition: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_publish_channel_acquisition_seconds", Help: "RabbitMQ publisher channel acquisition duration including connection, topology declaration, confirm setup and broker failover.", Buckets: latencyBuckets}, []string{"result"}),
 		publishConfirmation:       prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "messenger_ws_publish_confirmation_seconds", Help: "RabbitMQ publisher duration from wire send attempt to confirmation or final transport failure, even after caller cancellation.", Buckets: latencyBuckets}, []string{"result"}),
 	}
-	registry.MustRegister(m.capacity, m.QueuedItems, m.CommandItems, m.CommandBytes, m.Draining, m.Connections, m.handshake, m.applied, m.dismissed, m.receivedMessages, m.frameErrors, m.RecoveryCloses, m.GroupLeaseExpired, m.groupAuthSeconds, m.subscriptionRefusals, m.RoomSubscriptions, m.RoomMemberships, m.QueuedBytes, m.SlowCloses, m.publishSeconds, m.replay, m.SQLFallback, m.staleRooms, m.PositionSweep, m.OldestPositionAge, m.FanoutRecipients, m.FanoutSeconds, m.SavedEventLag)
+	registry.MustRegister(m.capacity, m.QueuedItems, m.CommandItems, m.CommandBytes, m.Draining, m.Connections, m.handshake, m.applied, m.dismissed, m.receivedMessages, m.frameErrors, m.RecoveryCloses, m.GroupLeaseExpired, m.groupAuthSeconds, m.groupAuthBudget, m.subscriptionRefusals, m.RoomSubscriptions, m.RoomMemberships, m.QueuedBytes, m.SlowCloses, m.publishSeconds, m.replay, m.SQLFallback, m.staleRooms, m.PositionSweep, m.OldestPositionAge, m.FanoutRecipients, m.FanoutSeconds, m.SavedEventLag)
+	for _, reason := range [...]SubscriptionRefusal{SubscriptionRefusedUserLimit, SubscriptionRefusedAuthSlots, SubscriptionRefusedFinalAuthSlots, SubscriptionRefusedRoomLimit} {
+		m.subscriptionRefusals.WithLabelValues(string(reason))
+	}
+	for _, kind := range [...]protocol.FrameType{protocol.FrameSubscribe, protocol.FrameSubscribeMany} {
+		for _, phase := range [...]GroupAuthorizationPhase{GroupAuthorizationInitial, GroupAuthorizationFinal} {
+			m.groupAuthBudget.WithLabelValues(string(kind), string(phase))
+		}
+	}
 	for _, reason := range roomFailureReasons {
 		m.staleRooms.WithLabelValues(string(reason))
 	}
@@ -136,6 +151,10 @@ func (m *Metrics) RecordSubscriptionRefusal(reason SubscriptionRefusal) {
 
 func (m *Metrics) ObserveGroupAuthorization(duration time.Duration, outcome AuthorizationOutcome) {
 	m.groupAuthSeconds.WithLabelValues(string(outcome)).Observe(duration.Seconds())
+}
+
+func (m *Metrics) ObserveGroupAuthorizationBudget(kind protocol.FrameType, phase GroupAuthorizationPhase, remaining time.Duration) {
+	m.groupAuthBudget.WithLabelValues(string(kind), string(phase)).Observe(max(0, remaining.Seconds()))
 }
 
 func (m *Metrics) RecordStaleRoom(reason RoomFailureReason) {

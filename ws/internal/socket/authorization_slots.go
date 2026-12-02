@@ -3,12 +3,14 @@ package socket
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"messenger/ws/internal/monitoring"
 )
 
 type authorizationSlots struct {
+	mu      sync.Mutex
 	all     chan struct{}
 	latest  chan struct{}
 	metrics *monitoring.Metrics
@@ -73,8 +75,12 @@ func (slots *authorizationSlots) latestWaitFailed(ctx context.Context, started t
 }
 
 func (slots *authorizationSlots) hold(path monitoring.AuthorizationPath, acquired time.Time, release func()) func() {
+	slots.mu.Lock()
 	slots.metrics.AcquireAuthorizationSlot(path)
+	slots.mu.Unlock()
 	return func() {
+		slots.mu.Lock()
+		defer slots.mu.Unlock()
 		release()
 		slots.metrics.ReleaseAuthorizationSlot(path, time.Since(acquired))
 	}

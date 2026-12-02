@@ -1,11 +1,14 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 
+import com.andrewtinyakov.messenger.infrastructure.outbox.ClaimedOutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.EventId
 import com.andrewtinyakov.messenger.infrastructure.outbox.MAX_EVENT_BYTES
 import com.andrewtinyakov.messenger.infrastructure.outbox.MemoryOutbox
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
+import com.andrewtinyakov.messenger.infrastructure.outbox.messages
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetrics
 import com.andrewtinyakov.messenger.infrastructure.outbox.outboxEvent
 import com.andrewtinyakov.messenger.infrastructure.outbox.outboxTransactions
@@ -14,6 +17,8 @@ import io.micrometer.core.instrument.Meter
 import io.micrometer.core.instrument.config.MeterFilter
 import io.micrometer.core.instrument.config.MeterFilterReply
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordingFile
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -28,6 +33,7 @@ import org.mockito.Mockito.`when`
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
+import java.nio.file.Files
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -50,8 +56,8 @@ class OutboxPublicationServiceTests {
         val claimed = mutableListOf<OutboxMessage>()
         var tails = 0
         val repository = object : OutboxClaimRepository by storage {
-            override fun claim(now: OffsetDateTime, limit: Int, owner: String, leaseUntil: OffsetDateTime): List<OutboxMessage> =
-                storage.claim(now, limit, owner, leaseUntil).also { claimed.addAll(it) }
+            override fun claim(now: OffsetDateTime, limit: Int, owner: String, leaseUntil: OffsetDateTime): List<ClaimedOutboxMessage> =
+                storage.claim(now, limit, owner, leaseUntil).also { claimed.addAll(it.messages()) }
 
             override fun claimGroupTail(
                 anchor: OutboxMessage,
@@ -59,9 +65,9 @@ class OutboxPublicationServiceTests {
                 limit: Int,
                 owner: String,
                 leaseUntil: OffsetDateTime,
-            ): List<OutboxMessage> {
+            ): List<ClaimedOutboxMessage> {
                 val tail = storage.claimGroupTail(anchor, now, limit, owner, leaseUntil)
-                claimed.addAll(tail)
+                claimed.addAll(tail.messages())
                 if (++tails == 2) throw failure
                 return tail
             }
@@ -79,7 +85,12 @@ class OutboxPublicationServiceTests {
             TransactionTemplate(manager),
         )
 
-        assertEquals(failure, assertThrows(IllegalStateException::class.java) { service.publishBatch() })
+        assertEquals(
+            failure,
+            assertThrows(IllegalStateException::class.java) {
+                service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO)
+            },
+        )
         assertEquals(rows.toSet(), claimed.toSet())
         assertTrue(published.isEmpty())
         verify(manager).rollback(status)
@@ -105,9 +116,11 @@ class OutboxPublicationServiceTests {
             tx = TransactionTemplate(manager),
         )
 
-        assertThrows(IllegalStateException::class.java) { service.publishBatch() }
+        assertThrows(IllegalStateException::class.java) { service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO) }
 
         assertTrue(published.isEmpty())
+        assertEquals(1.0, metrics.get("messenger.outbox.claims").tags("trigger", "notified", "result", "failed").counter().count())
+        assertEquals(0L, metrics.find("messenger.outbox.claim.wait").timers().sumOf { it.count() })
         assertEquals(0.0, metrics.get("messenger.outbox.claimed").counter().count())
         assertEquals(0.0, metrics.find("messenger.outbox.publish").counters().sumOf { it.count() })
         assertBatch(metrics, "failed")
@@ -139,7 +152,7 @@ class OutboxPublicationServiceTests {
                 },
                 properties,
             )
-            assertEquals(3, service.publishBatch())
+            assertEquals(3, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
             assertEquals(3, published.size)
             assertEquals(3, repository.remaining().size)
             published.groupBy { it.room }.values.forEach { prefix ->
@@ -161,7 +174,7 @@ class OutboxPublicationServiceTests {
             OutboxPublisherProperties(concurrency = 2, roomBatchSize = 3, batchBytes = 4 * MAX_EVENT_BYTES),
         )
 
-        assertEquals(4, service.publishBatch())
+        assertEquals(4, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals((listOf(first) + ordered.take(3)).toSet(), published.toSet())
         assertEquals(ordered.take(3), published.filter { it.room == room })
         assertEquals(ordered.takeLast(2), storage.remaining())
@@ -194,7 +207,7 @@ class OutboxPublicationServiceTests {
             },
             OutboxPublisherProperties(roomBatchSize = 2, batchBytes = 3 * MAX_EVENT_BYTES),
         )
-        val batch = CompletableFuture.supplyAsync { service.publishBatch() }
+        val batch = CompletableFuture.supplyAsync { service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO) }
         try {
             assertTrue(slowStarted.await(2, TimeUnit.SECONDS))
             assertTrue(healthyCompleted.await(2, TimeUnit.SECONDS))
@@ -204,7 +217,7 @@ class OutboxPublicationServiceTests {
         }
         assertEquals(3, batch.get(5, TimeUnit.SECONDS))
         assertEquals(ordered.take(2), published.filter { it.room == room })
-        assertEquals(1, service.publishBatch())
+        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertTrue(storage.remaining().isEmpty())
     }
 
@@ -223,7 +236,7 @@ class OutboxPublicationServiceTests {
             },
         )
 
-        assertEquals(2, service.publishBatch())
+        assertEquals(2, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(rows.toSet(), published.toSet())
         assertTrue(repository.remaining().isEmpty())
     }
@@ -240,7 +253,7 @@ class OutboxPublicationServiceTests {
             outboxEventPublisher = OutboxEventPublisher { published.add(it) },
         )
 
-        assertEquals(rows.size, service.publishBatch())
+        assertEquals(rows.size, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(ordered, published.filter { it.room == room })
         assertTrue(repository.remaining().isEmpty())
     }
@@ -263,7 +276,7 @@ class OutboxPublicationServiceTests {
             metrics = metrics,
         )
 
-        assertEquals(2, service.publishBatch())
+        assertEquals(2, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(listOf(failed, later), repository.remaining())
         assertFalse(attempted.contains(later))
         assertEquals(2.0, metrics.get("messenger.outbox.publish").tag("result", "success").counter().count())
@@ -285,9 +298,9 @@ class OutboxPublicationServiceTests {
             properties = OutboxPublisherProperties(batchBytes = MAX_EVENT_BYTES),
         )
 
-        assertEquals(1, service.publishBatch())
+        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(listOf(rows[1]), repository.remaining())
-        assertEquals(1, service.publishBatch())
+        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(rows, published.toList())
         assertTrue(repository.remaining().isEmpty())
     }
@@ -304,9 +317,88 @@ class OutboxPublicationServiceTests {
             outboxEventPublisher = OutboxEventPublisher { published.add(it) },
         )
 
-        assertEquals(1, service.publishBatch())
+        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(listOf(healthy), published.toList())
         assertEquals(listOf(oversized, later), repository.remaining())
+    }
+
+    @Test
+    fun `claims report their trigger and anchor fill and record joinable eligibility events`() {
+        val room = "group:test-${newId()}"
+        val created = OffsetDateTime.now()
+        val group = List(3) { order -> outboxEvent(room).copy(groupPublicationOrder = order.toLong() + 1, createdAt = created) }
+        val user = outboxEvent("user:test-${newId()}").copy(createdAt = created)
+        val metrics = SimpleMeterRegistry()
+        val service = publicationService(
+            MemoryOutbox(group + user),
+            OutboxEventPublisher {},
+            OutboxPublisherProperties(concurrency = 2, roomBatchSize = 2),
+            metrics,
+        )
+        val path = Files.createTempFile("messenger-outbox-claims-", ".jfr")
+        try {
+            Recording().use { recording ->
+                listOf("messenger.OutboxClaim", "messenger.OutboxClaimedRow", "messenger.SendStage").forEach { recording.enable(it) }
+                recording.start()
+                assertEquals(3, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ofMillis(7)))
+                assertEquals(1, service.publishBatch(OutboxClaimTrigger.CONTINUED, Duration.ZERO))
+                assertEquals(0, service.publishBatch(OutboxClaimTrigger.POLL, Duration.ofSeconds(1)))
+                recording.stop()
+                recording.dump(path)
+            }
+            val events = RecordingFile.readAllEvents(path)
+            val claims = events.filter { it.eventType.name == "messenger.OutboxClaim" }.sortedBy { it.getLong("claimId") }
+            assertEquals(
+                listOf(
+                    listOf("notified", "full", 2, 2, 3, Duration.ofMillis(7)),
+                    listOf("continued", "partial", 1, 2, 1, Duration.ZERO),
+                    listOf("poll", "empty", 0, 2, 0, Duration.ofSeconds(1)),
+                ),
+                claims.map {
+                    listOf(
+                        it.getString("trigger"),
+                        it.getString("result"),
+                        it.getInt("anchors"),
+                        it.getInt("anchorLimit"),
+                        it.getInt("rows"),
+                        it.getDuration("idleWait"),
+                    )
+                },
+            )
+            val rows = events.filter { it.eventType.name == "messenger.OutboxClaimedRow" }
+            assertEquals(
+                setOf(
+                    listOf(group[0].id.value, "anchor", room, 1L, 1),
+                    listOf(user.id.value, "anchor", null, 0L, 1),
+                    listOf(group[1].id.value, "tail", room, 2L, 1),
+                    listOf(group[2].id.value, "anchor", room, 3L, 1),
+                ),
+                rows.map {
+                    listOf(
+                        it.getString("eventId"),
+                        it.getString("role"),
+                        it.getString("groupRoom"),
+                        it.getLong("publicationOrder"),
+                        it.getInt("attempt"),
+                    )
+                }.toSet(),
+            )
+            assertEquals(
+                mapOf(group[0].id.value to 1L, user.id.value to 1L, group[1].id.value to 1L, group[2].id.value to 2L),
+                rows.associate { it.getString("eventId") to it.getLong("claimId") },
+            )
+            assertEquals(
+                (group + user).map { it.id.value }.toSet(),
+                events.filter { it.eventType.name == "messenger.SendStage" && it.getString("stage") == "outbox_completed" }
+                    .map { it.getString("eventId") }.toSet(),
+            )
+        } finally {
+            Files.deleteIfExists(path)
+        }
+        for ((trigger, result) in listOf("notified" to "full", "continued" to "partial", "poll" to "empty")) {
+            assertEquals(1.0, metrics.get("messenger.outbox.claims").tags("trigger", trigger, "result", result).counter().count())
+        }
+        assertEquals(4L, metrics.find("messenger.outbox.claim.wait").tag("basis", "created").timers().sumOf { it.count() })
     }
 
     @Test
@@ -314,7 +406,7 @@ class OutboxPublicationServiceTests {
         val metrics = SimpleMeterRegistry()
         val service = publicationService(MemoryOutbox(emptyList()), OutboxEventPublisher { error("No event expected") }, metrics = metrics)
 
-        assertEquals(0, service.publishBatch())
+        assertEquals(0, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertBatch(metrics, "empty")
         assertPhase(metrics, "claim", "success")
         assertEquals(0L, metrics.find("messenger.outbox.stage").tag("phase", "publish").timers().sumOf { it.count() })
@@ -327,7 +419,7 @@ class OutboxPublicationServiceTests {
         val metrics = SimpleMeterRegistry()
         val service = publicationService(storage, OutboxEventPublisher {}, metrics = metrics)
 
-        assertEquals(1, service.publishBatch())
+        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertTrue(storage.remaining().isEmpty())
         assertBatch(metrics, "work")
         for (phase in listOf("claim", "publish", "complete")) assertPhase(metrics, phase, "success")
@@ -359,7 +451,7 @@ class OutboxPublicationServiceTests {
             clock = clock,
         )
 
-        assertEquals(2, service.publishBatch())
+        assertEquals(2, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertTrue(storage.remaining().isEmpty())
         assertEquals(2, metrics.find("messenger.outbox.publication.age").timers().size)
         assertEquals(0.0, metrics.find("messenger.outbox.publication.age.invalid").counters().sumOf { it.count() })
@@ -377,7 +469,7 @@ class OutboxPublicationServiceTests {
         val published = ConcurrentLinkedQueue<OutboxMessage>()
         val service = publicationService(storage, OutboxEventPublisher { published.add(it) }, metrics = metrics, clock = clock)
 
-        assertEquals(2, service.publishBatch())
+        assertEquals(2, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(rows.toSet(), published.toSet())
         assertTrue(storage.remaining().isEmpty())
         assertEquals(0L, metrics.find("messenger.outbox.publication.age").timers().sumOf { it.count() })
@@ -410,7 +502,7 @@ class OutboxPublicationServiceTests {
                     return MeterFilterReply.NEUTRAL
                 }
             })
-            assertEquals(1, service.publishBatch())
+            assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
             assertTrue(storage.remaining().isEmpty())
             assertEquals(1.0, metrics.get("messenger.outbox.publish").tag("result", "success").counter().count())
         }
@@ -428,7 +520,9 @@ class OutboxPublicationServiceTests {
         val metrics = SimpleMeterRegistry()
         val service = publicationService(repository, OutboxEventPublisher {}, metrics = metrics)
 
-        assertThrows(java.util.concurrent.ExecutionException::class.java) { service.publishBatch() }
+        assertThrows(java.util.concurrent.ExecutionException::class.java) {
+            service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO)
+        }
         assertEquals(listOf(row), storage.remaining())
         assertBatch(metrics, "failed")
         assertPhase(metrics, "publish", "success")
@@ -454,7 +548,7 @@ class OutboxPublicationServiceTests {
             metrics,
         )
 
-        assertEquals(1, service.publishBatch())
+        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(listOf(first), attempted.toList())
         assertEquals(listOf(second), storage.remaining())
         assertBatch(metrics, "work")

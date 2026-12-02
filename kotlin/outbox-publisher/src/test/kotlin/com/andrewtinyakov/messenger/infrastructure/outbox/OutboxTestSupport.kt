@@ -24,3 +24,5 @@ internal fun outboxTransactions(): TransactionTemplate {
     `when`(manager.getTransaction(any())).thenReturn(mock(TransactionStatus::class.java))
     return TransactionTemplate(manager)
 }
+
+internal fun List<ClaimedOutboxMessage>.messages(): List<OutboxMessage> = map { it.message }

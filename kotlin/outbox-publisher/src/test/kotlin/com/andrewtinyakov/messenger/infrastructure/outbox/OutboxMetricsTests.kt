@@ -1,5 +1,7 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox
 
+import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowState
+import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowStates
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxBatchOutcome
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetrics
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxPublicationOutcome
@@ -61,7 +63,80 @@ class OutboxMetricsTests {
                 assertScraped("messenger_outbox_publication_age_invalid_total{reason=\"$reason\",room_kind=\"$room\"} 0.0")
             }
         }
+        for (trigger in listOf("connected", "notified", "poll", "continued")) {
+            for (result in listOf("empty", "partial", "full", "failed")) {
+                assertScraped("messenger_outbox_claims_total{result=\"$result\",trigger=\"$trigger\"} 0.0")
+            }
+        }
+        for (room in listOf("group", "user")) {
+            for (basis in listOf("created", "lease_expiry")) {
+                assertScraped(
+                    "messenger_outbox_claim_wait_seconds_count{basis=\"$basis\",room_kind=\"$room\"} 0",
+                    "messenger_outbox_claim_wait_invalid_total{basis=\"$basis\",room_kind=\"$room\"} 0.0",
+                )
+            }
+        }
+        for (state in listOf("claimable", "leased", "blocked")) {
+            assertScraped(
+                "messenger_outbox_backlog_state_rows{state=\"$state\"} 0.0",
+                "messenger_outbox_backlog_state_oldest_age_seconds{state=\"$state\"} 0.0",
+            )
+        }
+        assertScraped("messenger_outbox_backlog_state_truncated 0.0")
         assertTrue(registry.meters.all { !it.id.description.isNullOrBlank() })
+    }
+
+    @Test
+    fun `claim wait starts retries at lease expiry and first attempts at creation`() {
+        val claimStart = OffsetDateTime.ofInstant(now, ZoneOffset.UTC)
+        val group = outboxEvent("group:test").copy(createdAt = claimStart.minusSeconds(10))
+        val user = outboxEvent("user:test").copy(createdAt = claimStart.minusNanos(40_000_000))
+        metrics.claimWaited(ClaimedOutboxMessage(group, attempt = 2, previousLeaseUntil = claimStart.minusNanos(300_000_000)), claimStart)
+        metrics.claimWaited(ClaimedOutboxMessage(group, attempt = 1, previousLeaseUntil = null), claimStart)
+        metrics.claimWaited(ClaimedOutboxMessage(user, attempt = 1, previousLeaseUntil = null), claimStart)
+        metrics.claimWaited(ClaimedOutboxMessage(user.copy(createdAt = null), attempt = 1, previousLeaseUntil = null), claimStart)
+        metrics.claimWaited(ClaimedOutboxMessage(user, attempt = 3, previousLeaseUntil = claimStart.plusSeconds(1)), claimStart)
+
+        assertScraped(
+            "messenger_outbox_claim_wait_seconds_count{basis=\"lease_expiry\",room_kind=\"group\"} 1",
+            "messenger_outbox_claim_wait_seconds_sum{basis=\"lease_expiry\",room_kind=\"group\"} 0.3",
+            "messenger_outbox_claim_wait_seconds_count{basis=\"created\",room_kind=\"group\"} 1",
+            "messenger_outbox_claim_wait_seconds_sum{basis=\"created\",room_kind=\"group\"} 10.0",
+            "messenger_outbox_claim_wait_seconds_bucket{basis=\"created\",room_kind=\"user\",le=\"0.025\"} 0",
+            "messenger_outbox_claim_wait_seconds_bucket{basis=\"created\",room_kind=\"user\",le=\"0.05\"} 1",
+            "messenger_outbox_claim_wait_invalid_total{basis=\"created\",room_kind=\"user\"} 1.0",
+            "messenger_outbox_claim_wait_invalid_total{basis=\"lease_expiry\",room_kind=\"user\"} 1.0",
+        )
+    }
+
+    @Test
+    fun `claim state gauges age between samples and report a truncated window`() {
+        metrics.rowStatesSampled(
+            OutboxRowStates(
+                rows = mapOf(OutboxRowState.CLAIMABLE to 3, OutboxRowState.BLOCKED to 2),
+                oldestCreatedAt = mapOf(
+                    OutboxRowState.CLAIMABLE to now.minusSeconds(4).atOffset(ZoneOffset.UTC),
+                    OutboxRowState.BLOCKED to now.minusSeconds(9).atOffset(ZoneOffset.UTC),
+                ),
+                window = 5,
+            ),
+        )
+        `when`(clock.instant()).thenReturn(now.plusSeconds(2))
+        assertScraped(
+            "messenger_outbox_backlog_state_rows{state=\"claimable\"} 3.0",
+            "messenger_outbox_backlog_state_rows{state=\"blocked\"} 2.0",
+            "messenger_outbox_backlog_state_rows{state=\"leased\"} 0.0",
+            "messenger_outbox_backlog_state_oldest_age_seconds{state=\"claimable\"} 6.0",
+            "messenger_outbox_backlog_state_oldest_age_seconds{state=\"blocked\"} 11.0",
+            "messenger_outbox_backlog_state_oldest_age_seconds{state=\"leased\"} 0.0",
+            "messenger_outbox_backlog_state_truncated 1.0",
+        )
+        metrics.rowStatesSampled(OutboxRowStates(mapOf(OutboxRowState.LEASED to 1), emptyMap(), window = 5))
+        assertScraped(
+            "messenger_outbox_backlog_state_rows{state=\"claimable\"} 0.0",
+            "messenger_outbox_backlog_state_oldest_age_seconds{state=\"claimable\"} 0.0",
+            "messenger_outbox_backlog_state_truncated 0.0",
+        )
     }
 
     @Test

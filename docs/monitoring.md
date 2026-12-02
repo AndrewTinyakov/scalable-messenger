@@ -134,7 +134,7 @@ Mount that configuration into each profiling replica and temporarily supply a bo
 -XX:StartFlightRecording=name=send,settings=/tmp/send-stages.jfc,filename=/tmp/send-stages.jfr,duration=180s,maxsize=64m,dumponexit=true
 ```
 
-Copy each replica's completed recording before recreating its container. Remove profiling flags and mounts after the experiment. Parse custom events with `jfr print --json --events messenger.SendStage send-stages.jfr`. Receipt events begin at listener entry before decoding; use startTime. event_prepared joins request IDs to outbox event IDs. Transaction markers reflect actual afterCompletion status, including unknown outcomes. Preserve separate retry attempts when joining records.
+Copy each replica's completed recording before recreating its container. Remove profiling flags and mounts after the experiment. Parse custom events with `jfr print --json --events messenger.SendStage send-stages.jfr`. The publisher also records `outbox_completed` per event ID after its completion transaction commits. For outbox claim eligibility, enable the publisher's events described in [Outbox claim timing](#outbox-claim-timing) as well. Receipt events begin at listener entry before decoding; use startTime. event_prepared joins request IDs to outbox event IDs. Transaction markers reflect actual afterCompletion status, including unknown outcomes. Preserve separate retry attempts when joining records.
 
 Cross-process timing depends on clock alignment. An afterCompletion callback can run after another process has observed the committed row. A recipient can receive a publication before the publisher receives its Redis response. Small negative differences at those boundaries do not establish reordered delivery. Recording overhead and partial capture windows must be stated separately from unprofiled latency measurements.
 
@@ -157,6 +157,55 @@ WebSocket setup timing ends before the read loop on accepted connections, so it 
 Open sockets recheck their SQL session every 4 to 6 minutes in batches of up to 100 sessions. `messenger_ws_session_checks_total` counts active, revoked and unavailable results per socket. A passing check authorizes the socket for 15 more minutes, never past session expiry. A failed RPC retries after 30 seconds and keeps the socket open. A socket closes with `session_revoked` once its session is gone, or when checks keep failing past its authorization deadline.
 
 The database recording-failure alert warns when observations are lost while application work continues. The persistent lock alert warns when a lock-waiting query remains older than five seconds for two minutes. These are diagnostic thresholds, not product SLOs.
+
+## Outbox claim timing
+
+The time from a message's SQL commit to its first outbox claim has three parts. First the row is ineligible: an earlier event in its group room is still unpublished, or a live lease from an earlier attempt still covers it. Then it is eligible and waits for a claim. Each publisher replica runs one claim at a time, after the previous batch's hydration, publication and completion finish, or after a wakeup or poll. An eligible row can also miss a claim when older rows fill its anchor limit or when the other replica has locked it. Last, the claim transaction runs: pool acquisition, the claim statements and commit.
+
+A row is eligible when its transaction has committed, its lease is empty or expired, and it is a user room event or the oldest unpublished event of its group room. Rows claimed as a group tail join their head's claim.
+
+| Question | Signal | Measured or proxy |
+| --- | --- | --- |
+| How long does a retried row wait after its lease expires? | `messenger_outbox_claim_wait_seconds{basis="lease_expiry"}` | Measured. A claim with attempt above one became eligible when its previous lease expired; the wait ends at the start of the claim transaction. Both times come from publisher clocks. |
+| How long does a first attempt wait from creation to its claim? | `messenger_outbox_claim_wait_seconds{basis="created"}` | Proxy and upper bound. `created_at` is the producing transaction's start, so the value adds pre-commit work and, for group rows, time spent behind an earlier event. |
+| Are rows eligible but unclaimed right now? | `messenger_outbox_backlog_state_rows` and `messenger_outbox_backlog_state_oldest_age_seconds` with `state` claimable, leased or blocked | Measured classification of the oldest 10,000 pending rows every 15 seconds, using the claim predicate. Age runs from creation, so the claimable age bounds the eligible wait from above. `messenger_outbox_backlog_state_truncated` is one when newer rows were left unclassified. |
+| Did claims run short of rows or leave work behind? | `messenger_outbox_claims_total` by `trigger` and `result` | Measured. A full result filled the anchor limit (the smaller of batch size and concurrency), so older eligible rows may still be waiting. Triggers are `connected`, `notified`, `poll` (the wait timed out without a wakeup) and `continued` (the previous batch completed work). |
+| How long does the claim wait for a connection? | `messenger_database_transaction_phase_seconds{entrypoint="outbox-publisher",phase="begin"}` | Measured Hikari acquisition plus JDBC transaction setup. The claim is the only Spring transaction on the `outbox-publisher` thread. `hikaricp_connections_acquire_seconds` and `hikaricp_connections_pending` cover the whole publisher pool. |
+| How long do the claim statements and commit take? | The same series with `phase="active"` and `phase="commit"` | Measured. A PgBouncer wait for a server connection lands in `active`, because PgBouncer assigns one at the first statement. No PgBouncer exporter is scraped, so that wait is not separated. |
+| How long is the claim loop busy between claims? | `messenger_outbox_batch_seconds{outcome="work"}` and `messenger_outbox_stage_seconds` for hydrate, publish and complete | Measured per batch. An eligible row arriving at a random moment waits for the rest of the current batch. |
+
+Every replica samples the same shared state, so take the maximum across replicas rather than the sum. Labels come from fixed sets; no series carries a room, chat or event ID.
+
+Queries for a benchmark stage window `$w`:
+
+```promql
+histogram_quantile(0.99, sum by (le, room_kind, basis) (rate(messenger_outbox_claim_wait_seconds_bucket{job="outbox-publisher"}[$w])))
+sum by (room_kind, basis) (increase(messenger_outbox_claim_wait_invalid_total{job="outbox-publisher"}[$w]))
+histogram_quantile(0.99, sum by (le, phase) (rate(messenger_database_transaction_phase_seconds_bucket{job="outbox-publisher",entrypoint_kind="thread",entrypoint="outbox-publisher",outcome="success"}[$w])))
+histogram_quantile(0.99, sum by (le) (rate(hikaricp_connections_acquire_seconds_bucket{job="outbox-publisher"}[$w])))
+max(max_over_time(hikaricp_connections_pending{job="outbox-publisher"}[$w]))
+sum by (trigger, result) (increase(messenger_outbox_claims_total{job="outbox-publisher"}[$w]))
+max by (state) (max_over_time(messenger_outbox_backlog_state_rows{job="outbox-publisher"}[$w]))
+max by (state) (max_over_time(messenger_outbox_backlog_state_oldest_age_seconds{job="outbox-publisher"}[$w]))
+max(max_over_time(messenger_outbox_backlog_state_truncated{job="outbox-publisher"}[$w]))
+histogram_quantile(0.99, sum by (le) (rate(messenger_outbox_batch_seconds_bucket{job="outbox-publisher",outcome="work"}[$w])))
+```
+
+Per-row eligibility comes from JFR. Enable the publisher's events with the send stages:
+
+```sh
+jfr configure --input none --output send-stages.jfc '+messenger.SendStage#enabled=true' '+messenger.SendStage#stackTrace=false' '+messenger.OutboxClaim#enabled=true' '+messenger.OutboxClaimedRow#enabled=true'
+```
+
+`messenger.OutboxClaim` spans one claim transaction. Its fields are `claimId`, `trigger`, `result`, `idleWait` (time blocked waiting for a wakeup or poll before this claim), `begin`, `statements`, `commit`, `anchors`, `anchorLimit` and `rows`. `messenger.OutboxClaimedRow` is recorded per claimed row after commit with `claimId`, `eventId`, `role` (anchor or tail), `groupRoom` and `publicationOrder` (group rooms only), `attempt`, `createdAt` and `previousLeaseUntil`. User room addresses are omitted because they contain user IDs. `claimId` is unique within one replica's recording.
+
+Derive each row's eligibility start as follows, collecting every publisher replica's recording:
+
+- A row with attempt above one became eligible at `previousLeaseUntil`.
+- A user room row became eligible at its request's `transaction_committed`, joined through `event_prepared`. Events without a send request fall back to `createdAt`, a proxy.
+- A group row became eligible at the later of its commit and its predecessor's release. The predecessor is the claimed row with the same `groupRoom` and the next lower `publicationOrder`. If the predecessor was claimed earlier, the release is its `outbox_completed` stage. If both were claimed together, the row shares the predecessor's eligibility start. When the predecessor is missing from the recordings, report the row's eligibility as unknown rather than estimating it.
+
+The eligible wait is the claim event's start minus that eligibility start. Commit-to-claim then splits into ineligible time, eligible wait and the claim transaction's duration. Clock alignment caveats from request-level profiling apply.
 
 ## Remaining monitoring and performance work
 

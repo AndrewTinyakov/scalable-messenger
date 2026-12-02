@@ -86,6 +86,8 @@ class OutboxBacklogServiceTests {
             )
         }
         val metrics = OutboxMetrics(counters, clock)
+        metrics.backlogSampled(1, null)
+        assertEquals(1.0, counters.get("messenger.outbox.backlog.sample.healthy").gauge().value())
 
         OutboxBacklogService(failingStates, metrics, clock).sampleBacklog()
         val failingBoth = object : OutboxClaimRepository by failingStates {

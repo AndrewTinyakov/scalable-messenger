@@ -79,15 +79,20 @@ class OutboxPublicationService(
         val leaseUntil = now.plus(properties.lease)
         val limit = minOf(properties.batchSize, properties.batchBytes / MAX_EVENT_BYTES)
         val anchorLimit = minOf(limit, properties.concurrency)
+        var statementsStartedAt = now
         val rooms = try {
             observePhase(OutboxStage.CLAIM) {
-                tx.execute {
-                    timing.began()
-                    claimAnchorsWithGroupTails(now, leaseUntil, limit, anchorLimit).also { timing.executed() }
+                try {
+                    tx.execute {
+                        timing.began()
+                        statementsStartedAt = OffsetDateTime.now(clock)
+                        claimAnchorsWithGroupTails(now, leaseUntil, limit, anchorLimit).also { timing.executed() }
+                    }
+                } finally {
+                    timing.finished()
                 }
             }
         } catch (error: Exception) {
-            timing.finished()
             metrics.claimFinished(trigger, OutboxClaimResult.FAILED)
             OutboxClaimRecorder.claimed(
                 event,
@@ -102,7 +107,6 @@ class OutboxPublicationService(
             )
             throw error
         }
-        timing.finished()
         val anchors = rooms.flatMap { it.anchors }
         val result = when (anchors.size) {
             0 -> OutboxClaimResult.EMPTY
@@ -111,7 +115,7 @@ class OutboxPublicationService(
         }
         metrics.claimFinished(trigger, result)
         OutboxClaimRecorder.claimed(event, claimId, trigger, idleWait, timing, result, anchorLimit, anchors, rooms.flatMap { it.tail })
-        recordClaimed(rooms, now)
+        recordClaimed(rooms, statementsStartedAt)
         return rooms
     }
 
@@ -141,12 +145,12 @@ class OutboxPublicationService(
         return outboxClaimRepository.claimGroupTail(anchor, OffsetDateTime.now(clock), minOf(wanted, remaining), owner, leaseUntil)
     }
 
-    private fun recordClaimed(rooms: List<ClaimedRoom>, claimStartedAt: OffsetDateTime) {
+    private fun recordClaimed(rooms: List<ClaimedRoom>, statementsStartedAt: OffsetDateTime) {
         val rows = rooms.flatMap { it.anchors + it.tail }
         if (SendStageRecorder.isEnabled) {
             rows.forEach { row -> SendStageRecorder.record(SendStage.OUTBOX_CLAIM_COMMITTED, eventId = row.message.id.value) }
         }
-        rows.forEach { metrics.claimWaited(it, claimStartedAt) }
+        rows.forEach { metrics.claimWaited(it, statementsStartedAt) }
         metrics.claimed(rows.size)
     }
 

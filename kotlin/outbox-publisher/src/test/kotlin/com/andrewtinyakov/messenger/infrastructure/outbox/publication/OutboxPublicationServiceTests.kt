@@ -13,6 +13,7 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetri
 import com.andrewtinyakov.messenger.infrastructure.outbox.outboxEvent
 import com.andrewtinyakov.messenger.infrastructure.outbox.outboxTransactions
 import com.andrewtinyakov.messenger.shared.id.newId
+import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.Meter
 import io.micrometer.core.instrument.config.MeterFilter
 import io.micrometer.core.instrument.config.MeterFilterReply
@@ -399,6 +400,79 @@ class OutboxPublicationServiceTests {
             assertEquals(1.0, metrics.get("messenger.outbox.claims").tags("trigger", trigger, "result", result).counter().count())
         }
         assertEquals(4L, metrics.find("messenger.outbox.claim.wait").tag("basis", "created").timers().sumOf { it.count() })
+    }
+
+    @Test
+    fun `a failed claim statement reports its own phase time and keeps the database error`() {
+        val failure = IllegalStateException("Claim statement failed")
+        val repository = object : OutboxClaimRepository by MemoryOutbox(emptyList()) {
+            override fun claim(now: OffsetDateTime, limit: Int, owner: String, leaseUntil: OffsetDateTime): List<ClaimedOutboxMessage> {
+                Thread.sleep(20)
+                throw failure
+            }
+        }
+        val metrics = object : SimpleMeterRegistry() {
+            override fun newCounter(id: Meter.Id): Counter =
+                if (id.name == "messenger.outbox.claims") {
+                    object : Counter {
+                        override fun increment(amount: Double) = error("Counter failed")
+
+                        override fun count() = 0.0
+
+                        override fun getId() = id
+                    }
+                } else {
+                    super.newCounter(id)
+                }
+        }
+        val service = publicationService(repository, OutboxEventPublisher { error("No event expected") }, metrics = metrics)
+        val path = Files.createTempFile("messenger-outbox-claim-failure-", ".jfr")
+        try {
+            Recording().use { recording ->
+                recording.enable("messenger.OutboxClaim")
+                recording.start()
+                assertEquals(
+                    failure,
+                    assertThrows(IllegalStateException::class.java) {
+                        service.publishBatch(OutboxClaimTrigger.POLL, Duration.ZERO)
+                    },
+                )
+                recording.stop()
+                recording.dump(path)
+            }
+            val claim = RecordingFile.readAllEvents(path).single { it.eventType.name == "messenger.OutboxClaim" }
+            assertEquals("failed", claim.getString("result"))
+            assertTrue(claim.getDuration("statements") >= Duration.ofMillis(20))
+            assertEquals(Duration.ZERO, claim.getDuration("commit"))
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+
+    @Test
+    fun `a failing claim counter leaves committed claims to publish and complete`() {
+        val row = outboxEvent()
+        val storage = MemoryOutbox(listOf(row))
+        val metrics = object : SimpleMeterRegistry() {
+            override fun newCounter(id: Meter.Id): Counter =
+                if (id.name == "messenger.outbox.claims") {
+                    object : Counter {
+                        override fun increment(amount: Double) = error("Counter failed")
+
+                        override fun count() = 0.0
+
+                        override fun getId() = id
+                    }
+                } else {
+                    super.newCounter(id)
+                }
+        }
+        val published = ConcurrentLinkedQueue<OutboxMessage>()
+        val service = publicationService(storage, OutboxEventPublisher { published.add(it) }, metrics = metrics)
+
+        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+        assertEquals(listOf(row), published.toList())
+        assertTrue(storage.remaining().isEmpty())
     }
 
     @Test

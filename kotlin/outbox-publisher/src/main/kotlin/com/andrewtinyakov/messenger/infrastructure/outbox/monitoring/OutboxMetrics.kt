@@ -105,7 +105,7 @@ class OutboxMetrics(
     private val claimWaits = OutboxRoomKind.entries.flatMap { room ->
         OutboxClaimWaitBasis.entries.map { basis ->
             (room to basis) to Timer.builder("messenger.outbox.claim.wait")
-                .description("Time from a claimed outbox event's eligibility basis to the start of the claim transaction.")
+                .description("Time from a claimed outbox event's eligibility basis to the start of the claim statements.")
                 .tags("room_kind", room.metricValue, "basis", basis.metricValue)
                 .serviceLevelObjectives(*PUBLICATION_AGE_BUCKETS).register(registry)
         }
@@ -136,7 +136,7 @@ class OutboxMetrics(
                 .tag("state", state.metricValue).baseUnit("seconds").register(registry)
         }
         Gauge.builder("messenger.outbox.backlog.state.truncated", stateTruncated, AtomicLong::toDouble)
-            .description("Whether the last claim state sample examined its full window and left newer pending events unclassified.")
+            .description("Whether the last claim state sample filled its window, so newer pending events may be unclassified.")
             .register(registry)
         Gauge.builder("messenger.outbox.pending", pending, AtomicLong::toDouble)
             .description("Pending outbox events at the last successful database sample.").register(registry)
@@ -169,14 +169,19 @@ class OutboxMetrics(
 
     fun claimed(count: Int) = claimed.increment(count.toDouble())
 
-    fun claimFinished(trigger: OutboxClaimTrigger, result: OutboxClaimResult) = claims.getValue(trigger to result).increment()
+    fun claimFinished(trigger: OutboxClaimTrigger, result: OutboxClaimResult) {
+        try {
+            claims.getValue(trigger to result).increment()
+        } catch (_: RuntimeException) {
+        }
+    }
 
-    fun claimWaited(row: ClaimedOutboxMessage, claimStartedAt: OffsetDateTime) {
+    fun claimWaited(row: ClaimedOutboxMessage, statementsStartedAt: OffsetDateTime) {
         try {
             val room = if (RoomAddress.isGroup(row.message.room)) OutboxRoomKind.GROUP else OutboxRoomKind.USER
             val retry = row.attempt > 1 && row.previousLeaseUntil != null
             val basis = if (retry) OutboxClaimWaitBasis.LEASE_EXPIRY else OutboxClaimWaitBasis.CREATED
-            val wait = (if (retry) row.previousLeaseUntil else row.message.createdAt)?.let { Duration.between(it, claimStartedAt) }
+            val wait = (if (retry) row.previousLeaseUntil else row.message.createdAt)?.let { Duration.between(it, statementsStartedAt) }
             if (wait == null || wait.isNegative) {
                 invalidClaimWaits.getValue(room to basis).increment()
             } else {

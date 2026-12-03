@@ -99,6 +99,7 @@ export class SendRequests {
   private readonly key: string
   private readonly queuePrefix: string
   private readonly claims = new Map<string, SendQueueRelease>()
+  private readonly untransferred = new Set<string>()
   private session?: Session
   private unsubscribe: () => void = () => {}
   private readonly paused = new Set<string>()
@@ -171,6 +172,7 @@ export class SendRequests {
     this.unsubscribe = () => {}
     for (const release of this.claims.values()) release()
     this.claims.clear()
+    this.untransferred.clear()
     this.armPacer(Infinity)
     this.checker = this.rearm(this.checker, Infinity, () => {})
   }
@@ -221,7 +223,8 @@ export class SendRequests {
     try {
       owned()
     } finally {
-      release()
+      if (this.untransferred.has(key)) this.claims.set(key, release)
+      else release()
     }
     return true
   }
@@ -255,8 +258,8 @@ export class SendRequests {
     const adopted = snapshot.sends.filter((send) => !known.has(send.requestId))
     for (const send of adopted) if (isUnresolved(send)) this.unverified.add(send.requestId)
     this.retired = retire(this.retired, snapshot.retired)
+    this.untransferred.add(key)
     this.commit(mergeByCreation(this.sends, adopted))
-    if (this.persistence === 'durable') this.removeQueue(key)
   }
 
   private removeQueue(key: string): void {
@@ -757,6 +760,7 @@ export class SendRequests {
       [...this.persisted].filter((requestId) => !stored.has(requestId)),
     )
     this.persisted = stored
+    if (this.ownership.phase === 'closed') return this.adapters.onChange(this.list())
     const persistence: SendPersistence = writeSendSnapshot(this.adapters.storage, this.key, {
       sends: this.sends,
       retired: this.retired,
@@ -767,6 +771,16 @@ export class SendRequests {
       this.persistence = persistence
       this.adapters.onPersistence?.(persistence)
     }
+    if (persistence === 'durable') this.releaseTransferred()
     this.adapters.onChange(this.list())
+  }
+
+  private releaseTransferred(): void {
+    for (const key of this.untransferred) {
+      this.removeQueue(key)
+      this.claims.get(key)?.()
+      this.claims.delete(key)
+    }
+    this.untransferred.clear()
   }
 }

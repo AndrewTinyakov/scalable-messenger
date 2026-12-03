@@ -20,6 +20,7 @@ function setup(protocol: string) {
   }
   const values = new Map<string, string>()
   vi.stubGlobal('WebSocket', { OPEN: 1 })
+  vi.stubGlobal('navigator', {})
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
@@ -103,5 +104,33 @@ describe('send frames', () => {
     for (const body of ['one', 'two', 'three']) fixture.requests.start(chatId, body)
     await settleFirst(fixture)
     expect(fixture.sent.map((frame) => frame.type)).toEqual(['send', 'send'])
+  })
+
+  it('opens with storage that refuses enumeration', () => {
+    vi.stubGlobal('WebSocket', { OPEN: 1 })
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new DOMException('denied', 'SecurityError')
+      },
+      setItem: () => {
+        throw new DOMException('denied', 'SecurityError')
+      },
+      removeItem: () => {},
+      key: () => null,
+      get length(): number {
+        throw new DOMException('denied', 'SecurityError')
+      },
+    })
+    const persistence = vi.fn()
+    const requests = createMessengerSendRequests(
+      'relay.user.device',
+      { sendStatuses: vi.fn(async () => []), sendStatus: vi.fn() } as never,
+      { current: null },
+      vi.fn(),
+      persistence,
+    )
+    expect(() => requests.open()).not.toThrow()
+    expect(requests.start(chatId, 'kept in memory').ok).toBe(true)
+    expect(persistence).toHaveBeenCalledWith('memory')
   })
 })

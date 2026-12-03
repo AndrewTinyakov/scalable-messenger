@@ -33,10 +33,12 @@ function browserLocks(): SendQueueLocks | undefined {
 
 function storageKeys(): string[] {
   const keys: string[] = []
-  for (let index = 0; index < localStorage.length; index++) {
-    const key = localStorage.key(index)
-    if (key !== null) keys.push(key)
-  }
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (key !== null) keys.push(key)
+    }
+  } catch {}
   return keys
 }
 

@@ -43,6 +43,10 @@ function preferenceFields(chat: RowSummary) {
   }
 }
 
+function withCurrentFields(row: Chat, current?: Chat): Chat {
+  return current ? { ...row, ...previewFields(current), ...preferenceFields(current) } : row
+}
+
 function unreadBound(current: Chat, summary: RowSummary): number | undefined {
   const gap = BigInt(current.lastSequence) - BigInt(summary.lastSequence)
   if (gap < 0n || summary.unreadCountCapped || current.unreadCountCapped) return undefined
@@ -164,7 +168,13 @@ export function useChatDirectory({
     [fenced],
   )
   const mergeFields = useCallback(
-    (base: Chat, summary: RowSummary, requestGeneration: number, current: boolean) => {
+    (
+      base: Chat,
+      summary: RowSummary,
+      requestGeneration: number,
+      current: boolean,
+      refetchFenced = true,
+    ) => {
       const preview = requestGeneration >= (previewGenerationsRef.current.get(base.id) ?? 0)
       const preferences = requestGeneration >= (preferenceGenerationsRef.current.get(base.id) ?? 0)
       let row: Chat = preferences ? { ...base, ...preferenceFields(summary) } : base
@@ -188,7 +198,7 @@ export function useChatDirectory({
       if (preview || !current) {
         const shown = row
         row = withoutFencedPreview(shown, requestGeneration)
-        if (row !== shown) refetchFencedRef.current(base.id)
+        if (row !== shown && refetchFenced) refetchFencedRef.current(base.id)
       }
       if (preferences) raiseGeneration(preferenceGenerationsRef.current, base.id, requestGeneration)
       return { row, preview }
@@ -239,7 +249,10 @@ export function useChatDirectory({
             else list.push(opened)
             seen.add(current.id)
           } catch (cause) {
-            removedSelected = cause instanceof ApiError && cause.status === 404
+            removedSelected =
+              cause instanceof ApiError &&
+              cause.status === 404 &&
+              (membershipEvidenceRef.current.get(current.id)?.joined ?? 0) <= requestGeneration
             if (removedSelected) {
               if (index >= 0) list.splice(index, 1)
               seen.delete(current.id)
@@ -265,9 +278,7 @@ export function useChatDirectory({
             installedFromPage.add(chat.id)
             const rostered = withCurrentMembership(chat, requestGeneration, current)
             return mergeFields(
-              current
-                ? { ...rostered, ...previewFields(current), ...preferenceFields(current) }
-                : rostered,
+              withCurrentFields(rostered, current),
               chat,
               requestGeneration,
               current !== undefined,
@@ -384,9 +395,7 @@ export function useChatDirectory({
         )
         const updated = applyOptimisticRead(
           mergeFields(
-            existing
-              ? { ...rostered, ...previewFields(existing), ...preferenceFields(existing) }
-              : rostered,
+            withCurrentFields(rostered, existing),
             chat,
             requestGeneration,
             existing !== undefined,
@@ -449,9 +458,7 @@ export function useChatDirectory({
       const existing = chatsRef.current.find((item) => item.id === chat.id)
       const rostered = withCurrentMembership(chat, generation, existing)
       const remembered = mergeFields(
-        existing
-          ? { ...rostered, ...previewFields(existing), ...preferenceFields(existing) }
-          : rostered,
+        withCurrentFields(rostered, existing),
         chat,
         generation,
         existing !== undefined,
@@ -501,7 +508,7 @@ export function useChatDirectory({
       const next = chatsRef.current.map((existing) => {
         const summary = byId.get(existing.id)
         if (!summary || removedChatRef.current.has(existing.id)) return existing
-        const { row, preview } = mergeFields(existing, summary, requestGeneration, true)
+        const { row, preview } = mergeFields(existing, summary, requestGeneration, true, false)
         if (!preview) superseded.push({ chatId: summary.id, lastSequence: summary.lastSequence })
         const updated = applyOptimisticRead(row)
         installed.push(updated)

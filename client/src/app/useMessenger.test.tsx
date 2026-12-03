@@ -3098,6 +3098,38 @@ describe('ambiguous member removal', () => {
     expect(frames('send').map((frame) => frame.body)).toEqual(['Rejoined'])
   })
 
+  it('keeps the selected chat when its directory lookup returns a 404 that a newer join overtook', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState(null, '', `/groups/${chatId}`)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    holdChatRequests = true
+    holdLookups = true
+    memberRemoved = true
+    await act(async () => {
+      messenger.refreshChats(false, true)
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    await act(async () => {
+      chatRequests.shift()!(Response.json({ chats: [], nextCursor: null }))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(lookupRequests).toHaveLength(1)
+    memberRemoved = false
+    holdLookups = false
+    holdChatRequests = false
+    await act(async () => {
+      chatCreated(sockets[0], '01BX5ZZKBKACTAV9WEVGEMMVT5')
+      lookupRequests.shift()!()
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(messenger.selectedId).toBe(chatId)
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(true)
+  })
+
   it('keeps unsent intents through a bounded run of failed checks and retries after reconnecting', async () => {
     vi.useFakeTimers()
     await renderMessenger()

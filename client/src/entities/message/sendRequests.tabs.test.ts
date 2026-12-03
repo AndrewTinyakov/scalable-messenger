@@ -224,4 +224,54 @@ describe('send queues across tabs', () => {
     expect(instance.sent.map((send) => send.body)).toEqual(['after reopen'])
     expect(locks.isHeld(key('a'))).toBe(true)
   })
+
+  it('keeps a queue it could not durably take over locked until it stores the requests', async () => {
+    const { values, locks, tab } = device()
+    const first = tab('a')
+    await settle()
+    first.requests.start(chatId, 'from a')
+    const requestId = first.requests.list()[0].requestId
+    let full = true
+    const storage = memoryStorage(values)
+    const second = tab('b', {
+      storage: {
+        ...storage,
+        setItem: (key, value) => {
+          if (full && key === `${PREFIX}.pending.b`)
+            throw new DOMException('full', 'QuotaExceededError')
+          storage.setItem(key, value)
+        },
+      },
+    })
+    await settle()
+    first.requests.close()
+    await settle()
+    expect(second.requests.list().map((send) => send.requestId)).toEqual([requestId])
+    expect(values.has(key('a'))).toBe(true)
+    expect(locks.isHeld(key('a'))).toBe(true)
+    const third = tab('c')
+    await settle()
+    expect(third.requests.list()).toEqual([])
+    full = false
+    second.requests.start(otherChatId, 'stored')
+    await settle()
+    expect(values.has(key('a'))).toBe(false)
+    expect(locks.isHeld(key('a'))).toBe(false)
+    expect(storedSends(values, key('b')).map((send) => send.requestId)).toContain(requestId)
+  })
+
+  it('stops writing its queue after closing so a takeover cannot be undone', async () => {
+    const { values, tab } = device()
+    const first = tab('a')
+    await settle()
+    first.requests.start(chatId, 'from a')
+    const requestId = first.requests.list()[0].requestId
+    first.requests.close()
+    const second = tab('b')
+    await settle()
+    expect(values.has(key('a'))).toBe(false)
+    first.requests.rejected(requestId, 'late answer')
+    expect(values.has(key('a'))).toBe(false)
+    expect(second.requests.list().map((send) => send.requestId)).toEqual([requestId])
+  })
 })

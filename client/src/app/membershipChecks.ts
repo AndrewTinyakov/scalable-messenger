@@ -63,10 +63,6 @@ export class MembershipChecks {
     void this.run(chatId, check, true)
   }
 
-  pending(chatId: string): boolean {
-    return this.checks.has(chatId)
-  }
-
   retryParked(): void {
     for (const [chatId, check] of this.checks) {
       if (check.phase === 'waiting') {

@@ -20,6 +20,7 @@ class OutboxPublisherPropertiesTests {
             "messenger.publisher.room-batch-size=3",
             "messenger.publisher.worker-join-timeout=3s",
             "messenger.publisher.room-publication-queue-capacity=50",
+            "messenger.publisher.listen-timeout=3s",
         ).run { context ->
             assertThat(context).hasNotFailed()
             assertThat(context.getBean(OutboxPublisherProperties::class.java)).isEqualTo(
@@ -33,6 +34,7 @@ class OutboxPublisherPropertiesTests {
                     roomBatchSize = 3,
                     workerJoinTimeout = Duration.ofSeconds(3),
                     roomPublicationQueueCapacity = 50,
+                    listenTimeout = Duration.ofSeconds(3),
                 ),
             )
         }
@@ -52,6 +54,8 @@ class OutboxPublisherPropertiesTests {
             "messenger.publisher.room-batch-size=101",
             "messenger.publisher.worker-join-timeout=0s",
             "messenger.publisher.room-publication-queue-capacity=0",
+            "messenger.publisher.listen-timeout=999ms",
+            "messenger.publisher.listen-timeout=61s",
         )) {
             runner.withPropertyValues(property).run { context ->
                 assertThat(context).hasFailed()

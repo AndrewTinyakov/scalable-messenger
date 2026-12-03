@@ -24,6 +24,7 @@ data class OutboxPublisherProperties(
     val workerJoinTimeout: Duration = Duration.ofSeconds(2),
     val roomPublicationQueueCapacity: Int = 500,
     val listenUrl: String? = null,
+    val listenTimeout: Duration = Duration.ofSeconds(5),
 ) {
     init {
         require(pollInterval in Duration.ofMillis(100)..Duration.ofSeconds(60)) {
@@ -39,5 +40,8 @@ data class OutboxPublisherProperties(
         }
         require(workerJoinTimeout.isPositive) { "Publisher worker join timeout must be positive" }
         require(roomPublicationQueueCapacity > 0) { "Room publication queue capacity must be positive" }
+        require(listenTimeout in Duration.ofSeconds(1)..Duration.ofSeconds(60)) {
+            "Publisher listen timeout must be between 1 and 60 seconds"
+        }
     }
 }

@@ -1,31 +1,24 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
-import org.postgresql.PGProperty
-import org.springframework.beans.factory.annotation.Value
+import org.postgresql.ds.PGSimpleDataSource
+import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import java.sql.DriverManager
-import java.util.Properties
 
 @Configuration(proxyBeanMethods = false)
 class OutboxListenConfiguration {
     @Bean
-    fun outboxListenConnections(
-        properties: OutboxPublisherProperties,
-        @Value("\${spring.datasource.url}") datasourceUrl: String,
-        @Value("\${spring.datasource.username:}") username: String,
-        @Value("\${spring.datasource.password:}") password: String,
-    ): OutboxListenConnections {
-        val url = properties.listenUrl ?: datasourceUrl
-        val timeoutSeconds = properties.listenTimeout.toSeconds().toString()
-        val connectionProperties = Properties().apply {
-            setProperty(PGProperty.USER.getName(), username)
-            setProperty(PGProperty.PASSWORD.getName(), password)
-            setProperty(PGProperty.CONNECT_TIMEOUT.getName(), timeoutSeconds)
-            setProperty(PGProperty.LOGIN_TIMEOUT.getName(), timeoutSeconds)
-            setProperty(PGProperty.SOCKET_TIMEOUT.getName(), timeoutSeconds)
+    fun outboxListenConnections(properties: OutboxPublisherProperties, dataSource: DataSourceProperties): OutboxListenConnections {
+        val timeoutSeconds = properties.listenTimeout.toSeconds().toInt()
+        val listenDataSource = PGSimpleDataSource().apply {
+            setURL(properties.listenUrl ?: dataSource.determineUrl())
+            user = dataSource.determineUsername()
+            password = dataSource.determinePassword()
+            connectTimeout = timeoutSeconds
+            loginTimeout = timeoutSeconds
+            socketTimeout = timeoutSeconds
         }
-        return OutboxListenConnections { DriverManager.getConnection(url, connectionProperties) }
+        return OutboxListenConnections { listenDataSource.connection }
     }
 }

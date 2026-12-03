@@ -9,8 +9,9 @@ import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.SQLException
 import java.time.Duration
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 internal class OutboxWakeupListener(
     private val connections: OutboxListenConnections,
@@ -19,24 +20,22 @@ internal class OutboxWakeupListener(
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val thread = Thread.ofPlatform().name("outbox-listener").daemon(true).unstarted(::run)
-    private val watchdog = Executors.newSingleThreadScheduledExecutor { task ->
+    private val watchdog = ScheduledThreadPoolExecutor(1) { task ->
         Thread.ofPlatform().name("outbox-listener-watchdog").daemon(true).unstarted(task)
-    }
+    }.apply { removeOnCancelPolicy = true }
     private val readDeadline = properties.pollInterval + properties.listenTimeout.multipliedBy(2)
 
-    @Volatile
-    private var stopping = false
+    private val state = AtomicReference<OutboxListenerState>(OutboxListenerState.Disconnected)
 
-    @Volatile
-    private var connection: Connection? = null
+    private val stopping: Boolean
+        get() = state.get() == OutboxListenerState.Stopping
 
     fun start() {
         thread.start()
     }
 
     fun stop() {
-        stopping = true
-        connection?.let(::abort)
+        (state.getAndSet(OutboxListenerState.Stopping) as? OutboxListenerState.Connected)?.let { abort(it.connection) }
         thread.interrupt()
         var interrupted = false
         while (thread.isAlive) {
@@ -54,8 +53,14 @@ internal class OutboxWakeupListener(
         while (!stopping) {
             try {
                 connections.open().use { opened ->
-                    connection = opened
-                    if (!stopping) listen(opened)
+                    val attached = OutboxListenerState.Connected(opened)
+                    if (state.compareAndSet(OutboxListenerState.Disconnected, attached)) {
+                        try {
+                            listen(opened)
+                        } finally {
+                            state.compareAndSet(attached, OutboxListenerState.Disconnected)
+                        }
+                    }
                 }
             } catch (_: InterruptedException) {
                 return
@@ -67,8 +72,6 @@ internal class OutboxWakeupListener(
                 } catch (_: InterruptedException) {
                     return
                 }
-            } finally {
-                connection = null
             }
         }
     }

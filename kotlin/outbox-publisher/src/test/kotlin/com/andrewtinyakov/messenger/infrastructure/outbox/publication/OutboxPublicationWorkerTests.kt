@@ -180,6 +180,40 @@ class OutboxPublicationWorkerTests {
     }
 
     @Test
+    fun `a listen connection that opens after stop begins closes without listening`() {
+        val late = MockListenConnection()
+        val opening = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val publisher = OutboxPublicationWorker(
+            {
+                opening.countDown()
+                while (release.count > 0) {
+                    try {
+                        release.await()
+                    } catch (_: InterruptedException) {
+                        continue
+                    }
+                }
+                late.connection
+            },
+            mock(OutboxPublicationService::class.java),
+            OutboxPublisherProperties(pollInterval = Duration.ofMillis(100), workerJoinTimeout = Duration.ofMillis(100)),
+        )
+        try {
+            publisher.start()
+            assertTrue(opening.await(1, TimeUnit.SECONDS))
+            publisher.stop()
+            release.countDown()
+            publisher.stop()
+        } finally {
+            release.countDown()
+            publisher.stop()
+        }
+        verify(late.connection).close()
+        assertTrue(mockingDetails(late.statement).invocations.none { it.method.name == "execute" })
+    }
+
+    @Test
     fun `a stalled notification read is aborted and the listener reconnects`() {
         val stalled = MockListenConnection()
         val healthy = MockListenConnection()
@@ -242,6 +276,7 @@ class OutboxPublicationWorkerTests {
             val stopping = System.nanoTime()
             publisher.stop()
             assertTrue(Duration.ofNanos(System.nanoTime() - stopping) < Duration.ofSeconds(1))
+            verify(listen.connection).abort(any())
         } finally {
             aborted.countDown()
             publisher.stop()

@@ -33,8 +33,6 @@ interface SessionRepository {
 
     fun deleteSession(sessionId: SessionId): AuthenticatedSession?
 
-    fun retireUserSession(userId: UserId, sessionId: SessionId, now: OffsetDateTime, until: OffsetDateTime): AuthenticatedSession?
-
     fun deleteUserSession(userId: UserId, sessionId: SessionId): AuthenticatedSession?
 
     fun deleteOtherUserSessions(userId: UserId, keptSessionId: SessionId): List<SessionId>

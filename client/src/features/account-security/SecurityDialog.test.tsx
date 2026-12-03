@@ -2,6 +2,7 @@ import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { observeCredentialRotation } from '../../entities/session/credentialRotation'
 import type { ActiveSession, Session } from '../../entities/session/model'
 import { SecurityDialog } from './SecurityDialog'
 
@@ -227,8 +228,10 @@ describe('account security dialog', () => {
   })
 
   it('changes the password, clears the form and refreshes the device list', async () => {
+    let rotationDuringRequest = false
     respond = (request) => {
       if (request.url.pathname !== '/api/v1/auth/password') return undefined
+      rotationDuringRequest = observeCredentialRotation().pending
       sessions = [current]
       return Response.json({ revokedSessions: 2 })
     }
@@ -248,6 +251,8 @@ describe('account security dialog', () => {
       'X-Messenger-CSRF': '1',
       'X-Messenger-User': session.user.id,
     })
+    expect(rotationDuringRequest).toBe(true)
+    expect(observeCredentialRotation().pending).toBe(false)
     expect(text()).toContain('Password changed. Signed out 2 other devices.')
     expect(container.querySelector<HTMLInputElement>('#security-current-password')!.value).toBe('')
     expect(rows()).toHaveLength(1)

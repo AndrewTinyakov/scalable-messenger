@@ -84,7 +84,7 @@ class AuthenticationService(
             upgradedHash?.let { userRepository.replacePasswordHash(userId = user.id, expectedHash = user.passwordHash, newHash = it) }
             sessionIssuanceService.issue(user = user, requestedDeviceId = device, deviceLabel = DeviceLabel.fromUserAgent(userAgent))
         }
-        loginThrottleService.clear(username = normalized, clientIp = clientIp)
+        loginThrottleService.clearAfterSuccess(username = normalized, clientIp = clientIp)
         return credentials
     }
 

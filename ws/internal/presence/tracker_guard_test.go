@@ -15,7 +15,7 @@ import (
 func TestTrackerHoldsWritesWhileItsGatewayRegistrationMayHaveExpired(t *testing.T) {
 	store := newFakeStore()
 	var registered atomic.Bool
-	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", registered.Load() }, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", registered.Load() }, nil, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go tracker.Run(ctx)
@@ -36,5 +36,18 @@ func TestTrackerHoldsWritesWhileItsGatewayRegistrationMayHaveExpired(t *testing.
 func TestPresenceLeaseOutlivesTheActiveRefresh(t *testing.T) {
 	if refresh := DefaultConfig().LastSeenActive; 2*refresh >= redisroom.PresenceLease {
 		t.Fatalf("refresh %v leaves too little margin before the %v contribution lease", refresh, redisroom.PresenceLease)
+	}
+}
+
+func TestTrackerReportsAFencedIdentityOncePerBatch(t *testing.T) {
+	store := newFakeStore()
+	store.writeErr = redisroom.ErrPresenceFenced
+	var reports []string
+	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, func(gateway string) { reports = append(reports, gateway) }, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tracker.SetActive(user(1), true)
+	tracker.SetActive(user(2), true)
+	tracker.writePending(t.Context())
+	if len(reports) != 1 || reports[0] != "gateway" {
+		t.Fatalf("reports = %v, want one notice for gateway", reports)
 	}
 }

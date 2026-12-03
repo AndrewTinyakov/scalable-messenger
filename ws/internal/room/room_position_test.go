@@ -397,7 +397,7 @@ func TestContinuityReplayMetricsRecordFailuresWithoutDispatch(t *testing.T) {
 			rooms := newPositionRooms(store)
 			sink := &positionSink{}
 			addPositionRoom(rooms, "group:chat", sink)
-			if rooms.replayRoomThrough(context.Background(), rooms.rooms["group:chat"], "epoch", "1-0", "3-0") == nil {
+			if rooms.replayRoomThrough(context.Background(), rooms.rooms["group:chat"], rooms.rooms["group:chat"].ready, "epoch", "1-0", "3-0") == nil {
 				t.Fatal("incomplete replay succeeded")
 			}
 			if len(sink.events) != 0 || replayCounterValue(t, rooms.metrics.ContinuityReplayEvents) != 0 {
@@ -482,5 +482,49 @@ func TestQuietPositionCheckSkipsARecoveringRoom(t *testing.T) {
 	rooms.checkAll(context.Background())
 	if len(sink.events) != 0 {
 		t.Fatalf("events = %+v, want none", sink.events)
+	}
+}
+
+func TestPositionReplayFromALostFeedCannotAffectItsReplacement(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		name := "replay"
+		if fails {
+			name = "fallback"
+		}
+		t.Run(name, func(t *testing.T) {
+			store := &positionStore{tail: func(context.Context, string) (string, string, error) {
+				return "epoch", "2-0", nil
+			}}
+			rooms := newRooms(store, slog.New(slog.NewTextHandler(io.Discard, nil)), 8, 8, 4096, time.Second, monitoring.New(prometheus.NewRegistry()))
+			room, chat := "group:chat", "chat"
+			original, joining := &positionSink{}, &positionSink{}
+			addPositionRoom(rooms, room, original)
+			entry := rooms.rooms[room]
+			var newMember *roomMember
+			store.replay = func(context.Context, string, string, string, int64) ([]redisroom.Live, error) {
+				rooms.loseFeed(entry, errors.New("feed lost"))
+				_, member, err := rooms.beginJoin(joining, room, chat)
+				if err != nil {
+					t.Fatal(err)
+				}
+				member.joinMu.Unlock()
+				newMember = member
+				if fails {
+					return nil, redisroom.ErrGap
+				}
+				return []redisroom.Live{positionLive("2-0", "1-0")}, nil
+			}
+			candidate, ok := rooms.quietPosition(entry)
+			if !ok {
+				t.Fatal("room is not ready for a position check")
+			}
+			rooms.checkPositions(t.Context(), []positionCandidate{candidate})
+			if _, _, last := rooms.roomPosition(room); last != "1-0" {
+				t.Fatalf("position = %q, want the previous 1-0", last)
+			}
+			if len(joining.events) != 0 || len(newMember.buffer) != 0 {
+				t.Fatal("old position check redirected the new join or delivered a replay to it")
+			}
+		})
 	}
 }

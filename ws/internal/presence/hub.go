@@ -165,7 +165,7 @@ func (h *Hub) Watch(ctx context.Context, w Watcher, add, remove []string, reset 
 	if renew {
 		h.renew(r)
 	}
-	return h.loadSnapshotsAfterSubscribe(ctx, unknown)
+	return h.loadSnapshotsAfterSubscribe(ctx, unknown, false)
 }
 
 func (h *Hub) abandonAdds(wt *watch, ids []string) {

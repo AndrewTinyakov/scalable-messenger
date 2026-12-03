@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"messenger/ws/internal/redisroom"
@@ -174,5 +175,65 @@ func TestBackgroundRenewalsShareTheGatewayLimit(t *testing.T) {
 			t.Fatal("the queued renewal never ran after the slot was released")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestCountWaitingForAFeedLeavesTheBackgroundSlotFree(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bad, healthy := user(1), user(2)
+		auth := &fakeAuth{members: map[string][]string{"group": {bad}}}
+		config := testConfig()
+		config.Background = 1
+		hub := startHub(t, newFakeStore(), auth, config)
+		bob, carol := newFakeWatcher(), newFakeWatcher()
+		if err := hub.WatchOnlineCount(t.Context(), bob, "group"); err != nil {
+			t.Fatal(err)
+		}
+		bob.next(t)
+		if err := hub.Watch(t.Context(), carol, []string{healthy}, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		carol.next(t)
+		hub.loseBucket(watchedBucket(t, hub, bad))
+		hub.Revalidate(bob)
+		synctest.Wait()
+		hub.Revalidate(carol)
+		synctest.Wait()
+		auth.mu.Lock()
+		calls, rosters := len(auth.calls), auth.rosterCalls
+		auth.mu.Unlock()
+		if rosters != 2 || calls != 2 {
+			t.Fatalf("roster calls=%d, healthy visibility calls=%d, want 2 of each while the other feed is down", rosters, calls)
+		}
+	})
+}
+
+func TestSnapshotStartedWhileAFeedIsDownCannotPublishAfterReadiness(t *testing.T) {
+	base := newFakeStore()
+	store := &heldSnapshotStore{fakeStore: base}
+	alice := user(1)
+	hub := startHub(t, store, &fakeAuth{}, testConfig())
+	bob := newFakeWatcher()
+	if err := hub.Watch(t.Context(), bob, []string{alice}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	bob.next(t)
+	b := watchedBucket(t, hub, alice)
+	hub.loseBucket(b)
+	base.mu.Lock()
+	store.held, store.entered = make(chan struct{}), make(chan struct{})
+	base.states[alice] = redisroom.PresenceState{Online: true, Version: 9}
+	held := store.held
+	base.mu.Unlock()
+	obsolete := make(chan error, 1)
+	go func() { obsolete <- hub.loadSnapshots(t.Context(), []string{alice}) }()
+	<-store.entered
+	hub.markBucketLive(b)
+	close(held)
+	if err := <-obsolete; err != nil {
+		t.Fatal(err)
+	}
+	if state, known := subjectState(hub, alice); known {
+		t.Fatalf("snapshot taken during an outage published %+v after reconnect", state)
 	}
 }

@@ -94,6 +94,7 @@ func (r *Rooms) resubscribe(ctx context.Context, entry *localRoom) roomFeed {
 }
 
 type positionMark struct {
+	ready      chan struct{}
 	epoch      string
 	last       string
 	lastLiveAt time.Time
@@ -102,7 +103,7 @@ type positionMark struct {
 func (r *Rooms) markPosition(entry *localRoom) positionMark {
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
-	return positionMark{epoch: entry.epoch, last: entry.lastID, lastLiveAt: entry.lastLiveAt}
+	return positionMark{ready: entry.ready, epoch: entry.epoch, last: entry.lastID, lastLiveAt: entry.lastLiveAt}
 }
 
 func (r *Rooms) reconcileAfterResubscribe(ctx context.Context, entry *localRoom, sampledAfter positionMark, epoch, last string) {
@@ -113,13 +114,17 @@ func (r *Rooms) reconcileAfterResubscribe(ctx context.Context, entry *localRoom,
 		return
 	}
 	entry.mu.Lock()
+	if entry.ready != sampledAfter.ready {
+		entry.mu.Unlock()
+		return
+	}
 	entry.lastPositionAt = time.Now()
 	moved := entry.epoch != sampledAfter.epoch || entry.lastID != sampledAfter.last || !entry.lastLiveAt.Equal(sampledAfter.lastLiveAt)
 	entry.mu.Unlock()
 	if moved && oldEpoch == epoch && !streamAfter(last, oldLast) {
 		return
 	}
-	r.reconcileRoomPosition(ctx, entry, oldEpoch, oldLast, epoch, last)
+	r.reconcileRoomPosition(ctx, entry, sampledAfter.ready, oldEpoch, oldLast, epoch, last)
 }
 
 func (r *Rooms) loseFeed(entry *localRoom, cause error) chan struct{} {

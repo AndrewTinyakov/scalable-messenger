@@ -405,7 +405,7 @@ func TestHubSendsOnlineCountForSmallGroups(t *testing.T) {
 
 func TestTrackerWritesOnlyAfterGrace(t *testing.T) {
 	store := newFakeStore()
-	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, nil, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go tracker.Run(ctx)
@@ -580,7 +580,7 @@ func TestHubBoundsRejectionsForHiddenSockets(t *testing.T) {
 
 func TestTrackerRemovesGatewayFromItsIndex(t *testing.T) {
 	store := newFakeStore()
-	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, nil, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	store.SetPresence(context.Background(), "dead", map[string]bool{user(1): true})
 	if err := tracker.RemoveGateway(context.Background(), "dead"); err != nil {
 		t.Fatal(err)
@@ -592,7 +592,7 @@ func TestTrackerRemovesGatewayFromItsIndex(t *testing.T) {
 
 func TestTrackerClearsRecentlyOfflineUsersAgainOnRefresh(t *testing.T) {
 	store := newFakeStore()
-	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, nil, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	alice := user(1)
 	tracker.SetActive(alice, true)
 	tracker.writePending(context.Background())
@@ -739,7 +739,7 @@ func TestHubSendsTheCountAgainWhenOnlyTheGroupSizeChanges(t *testing.T) {
 
 func TestStoppedTrackerClearsUsersStillInGraceWithoutLaterWrites(t *testing.T) {
 	store := newFakeStore()
-	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return "gateway", true }, nil, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() { tracker.Run(ctx); close(stopped) }()

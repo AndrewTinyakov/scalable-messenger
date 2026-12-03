@@ -40,7 +40,7 @@ func (h *Hub) WatchOnlineCount(ctx context.Context, w Watcher, chatID string) er
 	if wt == nil || chatID == "" {
 		return nil
 	}
-	return h.resolveCount(ctx, wt, chatID, unsentCount, generation)
+	return h.resolveCount(ctx, wt, chatID, unsentCount, generation, false)
 }
 
 func (h *Hub) refreshCount(wt *watch, chatID string) {
@@ -87,16 +87,9 @@ func (h *Hub) refreshQueuedCount(wt *watch) bool {
 	}
 	wt.resolving = generation
 	h.mu.Unlock()
-	if err := h.acquireBackground(h.ctx); err != nil {
-		h.mu.Lock()
-		wt.countRefresh = countRefreshIdle
-		h.mu.Unlock()
-		return false
-	}
 	ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
-	err := h.resolveCount(ctx, wt, chatID, sent, generation)
+	err := h.resolveCount(ctx, wt, chatID, sent, generation, true)
 	cancel()
-	h.releaseBackground()
 	if errors.Is(err, grpcauth.ErrUnauthorized) {
 		h.mu.Lock()
 		if wt.countGeneration == generation {
@@ -108,7 +101,7 @@ func (h *Hub) refreshQueuedCount(wt *watch) bool {
 	return true
 }
 
-func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent countValue, generation uint64) error {
+func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent countValue, generation uint64, background bool) error {
 	defer func() {
 		h.mu.Lock()
 		if wt.resolving == generation {
@@ -116,7 +109,15 @@ func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent c
 		}
 		h.mu.Unlock()
 	}()
+	if background {
+		if err := h.acquireBackground(ctx); err != nil {
+			return err
+		}
+	}
 	total, members, err := h.auth.OnlineCountMembers(ctx, wt.watcher.PresenceSession(), chatID, h.config.MaxCountGroup)
+	if background {
+		h.releaseBackground()
+	}
 	if err != nil {
 		return monitoring.AtCommandStage(monitoring.PresenceAuthorization, err)
 	}
@@ -142,7 +143,7 @@ func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent c
 	}
 	h.pending[wt] = struct{}{}
 	h.mu.Unlock()
-	if err := h.loadSnapshotsAfterSubscribe(ctx, unknown); err != nil {
+	if err := h.loadSnapshotsAfterSubscribe(ctx, unknown, background); err != nil {
 		return err
 	}
 	h.flushWatch(wt)

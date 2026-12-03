@@ -420,6 +420,35 @@ func TestFleetRepairsRolledBackCountsAfterAnAdmissionFault(t *testing.T) {
 	}
 }
 
+func TestFailedRepairWritesStayWithinThePacedBudget(t *testing.T) {
+	store := newFakeStore()
+	f := testFleet(store)
+	f.config.RepairBudget = 2
+	ctx := t.Context()
+	for _, userID := range []string{"alice", "bob", "carol"} {
+		if admitted, err := f.Admit(ctx, userID); err != nil || !admitted {
+			t.Fatalf("admit %s = %v, %v", userID, admitted, err)
+		}
+	}
+	clear(store.counts)
+	store.writeErrs = 2
+	f.requestRepair()
+	f.repairCounts(ctx)
+	f.writeDirty(ctx)
+	total := func() int { return store.total("alice") + store.total("bob") + store.total("carol") }
+	if got := total(); got != 0 {
+		t.Fatalf("unpaced writer restored %d failed repairs", got)
+	}
+	f.repairCounts(ctx)
+	if got := total(); got != 2 {
+		t.Fatalf("one paced batch restored %d counts, want 2", got)
+	}
+	f.repairCounts(ctx)
+	if got := total(); got != 3 {
+		t.Fatalf("paced retries restored %d counts, want 3", got)
+	}
+}
+
 type failingPresenceState struct{ *fakeState }
 
 func (failingPresenceState) RemoveGateway(context.Context, string) error {
@@ -444,6 +473,68 @@ func TestFleetClearsDeadGatewayCountsWhenPresenceCleanupFails(t *testing.T) {
 	defer store.mu.Unlock()
 	if store.dead[crashed.ID()] {
 		t.Fatal("gateway was forgotten before its presence was cleaned")
+	}
+}
+
+type blockedPresenceState struct {
+	*fakeState
+	resume chan struct{}
+}
+
+func (s blockedPresenceState) RemoveGateway(context.Context, string) error {
+	<-s.resume
+	return nil
+}
+
+func TestFleetClearsDeadGatewayCountsWhilePresenceCleanupWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newFakeStore()
+		crashed := testFleet(store)
+		ctx := t.Context()
+		if admitted, err := crashed.Admit(ctx, "bob"); err != nil || !admitted {
+			t.Fatalf("admit = %v, %v", admitted, err)
+		}
+		presence := blockedPresenceState{fakeState: newFakeState(), resume: make(chan struct{})}
+		survivor := testFleetWith(store, presence)
+		done := make(chan error, 1)
+		go func() { done <- survivor.clean(ctx, crashed.ID(), nil) }()
+		synctest.Wait()
+		total, forgotten := store.total("bob"), store.dead[crashed.ID()]
+		close(presence.resume)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if total != 0 || forgotten {
+			t.Fatalf("while presence waited: count=%d forgotten=%v, want cleared count and retained identity", total, forgotten)
+		}
+	})
+}
+
+func TestFencedGatewayRotatesWhenItsDeadMarkerIsMissing(t *testing.T) {
+	store := newFakeStore()
+	state := newFakeState()
+	f := testFleetWith(store, state)
+	ctx := t.Context()
+	f.heartbeat(ctx)
+	<-state.renewed
+	old := f.ID()
+	f.PresenceFenced(old)
+	f.PresenceFenced(old)
+	if _, writable := f.PresenceIdentity(); writable {
+		t.Fatal("a fenced identity stayed writable")
+	}
+	f.heartbeat(ctx)
+	next, writable := f.PresenceIdentity()
+	if !writable || next == old {
+		t.Fatalf("next identity = %q writable=%v, want a registered replacement for %q", next, writable, old)
+	}
+	f.PresenceFenced(old)
+	f.heartbeat(ctx)
+	if current, writable := f.PresenceIdentity(); !writable || next != current {
+		t.Fatalf("late notice rotated live gateway %q to %q", next, current)
+	}
+	if len(state.renewed) != 1 {
+		t.Fatalf("renewals = %d, want one for the fenced identity", len(state.renewed))
 	}
 }
 

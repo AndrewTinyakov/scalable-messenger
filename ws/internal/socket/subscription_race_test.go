@@ -61,9 +61,10 @@ func (limiter *rejectingSubscribeLimiter) AllowSubscribeBatch(_ context.Context,
 }
 
 type raceRooms struct {
-	onJoin func()
-	joins  int
-	leaves int
+	onJoin  func()
+	onLeave func()
+	joins   int
+	leaves  int
 }
 
 func (rooms *raceRooms) Join(_ context.Context, _ roomregistry.Recipient, _, _, _, _ string) error {
@@ -73,10 +74,15 @@ func (rooms *raceRooms) Join(_ context.Context, _ roomregistry.Recipient, _, _, 
 	}
 	return nil
 }
-func (*raceRooms) LeaveAll(roomregistry.Recipient)                        {}
-func (rooms *raceRooms) LeaveChat(roomregistry.Recipient, string, string) { rooms.leaves++ }
-func (*raceRooms) RunChecks(context.Context)                              {}
-func (*raceRooms) Close()                                                 {}
+func (*raceRooms) LeaveAll(roomregistry.Recipient) {}
+func (rooms *raceRooms) LeaveChat(roomregistry.Recipient, string, string) {
+	rooms.leaves++
+	if rooms.onLeave != nil {
+		rooms.onLeave()
+	}
+}
+func (*raceRooms) RunChecks(context.Context) {}
+func (*raceRooms) Close()                    {}
 
 func newRaceConnection(t *testing.T, rooms RoomCoordinator, authorize groupAuthorizerFunc, configure ...func(*Server)) *Connection {
 	t.Helper()
@@ -225,6 +231,32 @@ func TestGroupRemovalRevokesRemovedMemberAndNotifiesRemainingMembers(t *testing.
 	}
 	removed.Close()
 	other.Close()
+}
+
+func TestPersonalRemovalDuringGroupLeaveStillSignalsRecovery(t *testing.T) {
+	rooms := &raceRooms{}
+	group := roomname.Group(raceChatID)
+	connection := newRaceConnection(t, rooms, func(context.Context, string, string) (string, error) {
+		return group, nil
+	})
+	if err := connection.handle(protocol.Frame{Type: protocol.FrameSubscribe, Kind: protocol.ChatGroup, ChatID: raceChatID}); err != nil {
+		t.Fatal(err)
+	}
+	<-connection.out
+	grant := connection.subscriptions.groups[raceChatID]
+	removal := protocol.Event{Type: protocol.EventMemberRemoved, Room: group, ChatID: raceChatID, MemberID: raceChatID}
+	rooms.onLeave = func() {
+		personal := removal
+		personal.Room = roomname.User(raceChatID)
+		connection.Enqueue(personal)
+	}
+	grant.Enqueue(removal)
+	if n := len(connection.out); n != 2 {
+		t.Fatalf("queued %d frames, want the personal removal and recovery signal", n)
+	}
+	if first, second := (<-connection.out).frame.Event(), (<-connection.out).frame.Event(); first.Type != protocol.EventMemberRemoved || second.Type != protocol.EventSubscriptionExpired {
+		t.Fatalf("queued %s then %s, want member_removed then subscription_expired", first.Type, second.Type)
+	}
 }
 
 func TestDirectJoinAfterCloseLeavesRoom(t *testing.T) {

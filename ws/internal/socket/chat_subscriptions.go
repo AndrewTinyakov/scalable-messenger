@@ -103,10 +103,18 @@ func (subscriptions *chatSubscriptions) closeLocked() []*groupGrant {
 }
 
 func (subscriptions *chatSubscriptions) revoke(chatID string) {
-	subscriptions.revokeGrant(chatID, nil)
+	subscriptions.revokeGrant(chatID, nil, noRemovalNotice)
 }
 
-func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *groupGrant) bool {
+type removalNotice uint8
+
+const (
+	noRemovalNotice removalNotice = iota
+	groupRemovalNotice
+	personalRemovalNotice
+)
+
+func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *groupGrant, notice removalNotice) bool {
 	connection := subscriptions.connection
 	connection.mu.Lock()
 	if expected != nil && subscriptions.groups[chatID] != expected {
@@ -114,31 +122,24 @@ func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *gro
 		return false
 	}
 	room, grant := subscriptions.removeLocked(chatID)
-	closed := connection.state == lifecycleClosed
-	connection.mu.Unlock()
-	if room == "" {
-		return false
-	}
-	subscriptions.roomCoordinator.LeaveChat(subscriptions.recipient(grant), room, chatID)
-	return !closed
-}
-
-func (subscriptions *chatSubscriptions) holdRemovalNotice(chatID string) {
-	connection := subscriptions.connection
-	connection.mu.Lock()
-	defer connection.mu.Unlock()
+	var notify bool
 	if connection.state != lifecycleClosed {
-		subscriptions.removalFenced[chatID] = struct{}{}
+		switch notice {
+		case groupRemovalNotice:
+			if room != "" {
+				subscriptions.removalFenced[chatID] = struct{}{}
+			}
+		case personalRemovalNotice:
+			_, held := subscriptions.removalFenced[chatID]
+			delete(subscriptions.removalFenced, chatID)
+			notify = held || room != ""
+		}
 	}
-}
-
-func (subscriptions *chatSubscriptions) takeRemovalNotice(chatID string) bool {
-	connection := subscriptions.connection
-	connection.mu.Lock()
-	defer connection.mu.Unlock()
-	_, held := subscriptions.removalFenced[chatID]
-	delete(subscriptions.removalFenced, chatID)
-	return held
+	connection.mu.Unlock()
+	if room != "" {
+		subscriptions.roomCoordinator.LeaveChat(subscriptions.recipient(grant), room, chatID)
+	}
+	return notify
 }
 
 func (subscriptions *chatSubscriptions) beginGroupAuthorization(chatID string) *groupGrant {

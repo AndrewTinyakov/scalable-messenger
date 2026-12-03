@@ -99,6 +99,14 @@ func (f *Fleet) PresenceIdentity() (string, bool) {
 	return f.id, fresh && f.renewal == renewalNone
 }
 
+func (f *Fleet) PresenceFenced(gateway string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.id == gateway {
+		f.renewal = renewalRegistering
+	}
+}
+
 func (f *Fleet) requestRepair() {
 	f.mu.Lock()
 	f.repair.requested = true
@@ -223,7 +231,12 @@ func (f *Fleet) writeDirty(ctx context.Context) {
 	}
 	f.mu.Unlock()
 	for _, userID := range users {
-		f.writeUserCount(ctx, userID)
+		if err := f.writeUserCount(ctx, userID); err != nil {
+			f.mu.Lock()
+			f.dirty[userID] = true
+			f.repair.requested = true
+			f.mu.Unlock()
+		}
 	}
 }
 
@@ -242,10 +255,19 @@ func (f *Fleet) repairCounts(ctx context.Context) {
 	budget := min(len(f.repair.queue), f.repairBudget())
 	batch := f.repair.queue[:budget:budget]
 	f.repair.queue = f.repair.queue[budget:]
+	id = f.id
 	f.mu.Unlock()
+	var failed []string
 	for _, userID := range batch {
-		f.writeUserCount(ctx, userID)
+		if err := f.writeUserCount(ctx, userID); err != nil {
+			failed = append(failed, userID)
+		}
 	}
+	f.mu.Lock()
+	if f.id == id {
+		f.repair.queue = append(f.repair.queue, failed...)
+	}
+	f.mu.Unlock()
 }
 
 func (f *Fleet) repairBudget() int {
@@ -285,10 +307,10 @@ func (f *Fleet) queueRepair(ctx context.Context, id string) {
 	f.mu.Unlock()
 }
 
-func (f *Fleet) writeUserCount(ctx context.Context, userID string) {
+func (f *Fleet) writeUserCount(ctx context.Context, userID string) error {
 	unlock, err := f.lockUser(ctx, userID)
 	if err != nil {
-		return
+		return err
 	}
 	defer unlock()
 	f.mu.Lock()
@@ -299,12 +321,7 @@ func (f *Fleet) writeUserCount(ctx context.Context, userID string) {
 	if err == nil && count == 0 {
 		err = f.write(ctx, func(ctx context.Context) error { return f.store.UnindexConnections(ctx, userID, id) })
 	}
-	if err != nil {
-		f.mu.Lock()
-		f.dirty[userID] = true
-		f.repair.requested = true
-		f.mu.Unlock()
-	}
+	return err
 }
 
 func (f *Fleet) write(ctx context.Context, operation func(context.Context) error) error {
@@ -325,33 +342,37 @@ func (f *Fleet) heartbeat(ctx context.Context) {
 
 func (f *Fleet) renewRegistrationWithAdmissionBlocked(ctx context.Context) bool {
 	f.mu.Lock()
-	id := f.id
+	id, retiring := f.id, f.renewal == renewalRegistering
 	f.mu.Unlock()
-	registered, dead, err := f.beat(ctx, id)
-	if err != nil {
-		f.logger.Warn("gateway heartbeat", "error", err)
-		return false
-	}
-	if registered {
-		return false
-	}
-	if dead {
-		f.mu.Lock()
-		f.renewal = renewalRegistering
-		f.mu.Unlock()
-		next := newID()
-		if _, _, err := f.beat(ctx, next); err != nil {
-			f.logger.Warn("register new gateway identity", "error", err)
+	if !retiring {
+		registered, dead, err := f.beat(ctx, id)
+		if err != nil {
+			f.logger.Warn("gateway heartbeat", "error", err)
 			return false
 		}
-		f.logger.Warn("gateway was removed by the fleet; registered a new identity", "previous", id, "gateway", next)
 		f.mu.Lock()
-		f.id = next
-		f.retired = append(f.retired, id)
+		retiring = dead || f.renewal == renewalRegistering
+		if retiring {
+			f.renewal = renewalRegistering
+		} else if !registered {
+			f.repair.requested = true
+			f.repair.queue = nil
+		}
 		f.mu.Unlock()
+		if !retiring {
+			return !registered
+		}
 	}
+	next := newID()
+	if _, _, err := f.beat(ctx, next); err != nil {
+		f.logger.Warn("register new gateway identity", "error", err)
+		return false
+	}
+	f.logger.Warn("registered a new gateway identity", "previous", id, "gateway", next)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.id = next
+	f.retired = append(f.retired, id)
 	f.renewal = renewalNone
 	f.repair.requested = true
 	f.repair.queue = nil
@@ -430,8 +451,10 @@ func (f *Fleet) localUsers() []string {
 }
 
 func (f *Fleet) clean(ctx context.Context, gateway string, users []string) error {
+	countDone := make(chan error, 1)
+	go func() { countDone <- f.clearCounts(ctx, gateway, users) }()
 	presenceErr := f.state.RemoveGateway(ctx, gateway)
-	countErr := f.clearCounts(ctx, gateway, users)
+	countErr := <-countDone
 	if err := errors.Join(presenceErr, countErr); err != nil {
 		return err
 	}

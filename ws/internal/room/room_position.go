@@ -181,10 +181,10 @@ func (r *Rooms) applyPosition(ctx context.Context, candidate positionCandidate, 
 	}
 	entry.mu.Unlock()
 	if position.Err != nil {
-		r.failRoomEntry(entry, monitoring.RoomPositionReadFailed, position.Err)
+		r.failRoomEntry(entry, candidate.ready, monitoring.RoomPositionReadFailed, position.Err)
 		return
 	}
-	r.reconcileRoomPosition(ctx, entry, candidate.epoch, candidate.last, position.Epoch, position.StreamID)
+	r.reconcileRoomPosition(ctx, entry, candidate.ready, candidate.epoch, candidate.last, position.Epoch, position.StreamID)
 }
 
 func (r *Rooms) roomPosition(name string) (*localRoom, string, string) {
@@ -215,7 +215,7 @@ func (r *Rooms) handleLiveRoom(ctx context.Context, entry *localRoom, live redis
 	entry.positionMu.Lock()
 	defer entry.positionMu.Unlock()
 	entry.mu.Lock()
-	oldEpoch, oldLast, retired := entry.epoch, entry.lastID, entry.state == roomRetired
+	ready, oldEpoch, oldLast, retired := entry.ready, entry.epoch, entry.lastID, entry.state == roomRetired
 	entry.mu.Unlock()
 	if retired {
 		return
@@ -225,18 +225,18 @@ func (r *Rooms) handleLiveRoom(ctx context.Context, entry *localRoom, live redis
 			return
 		}
 		if oldLast != "" && (!live.HasPrevious || live.PreviousStreamID != oldLast) {
-			r.reconcileRoomPosition(ctx, entry, oldEpoch, oldLast, live.Epoch, live.StreamID)
+			r.reconcileRoomPosition(ctx, entry, ready, oldEpoch, oldLast, live.Epoch, live.StreamID)
 			return
 		}
 		if oldLast == "" && live.HasPrevious && live.PreviousStreamID != "" {
-			r.reconcileRoomPosition(ctx, entry, oldEpoch, oldLast, live.Epoch, live.StreamID)
+			r.reconcileRoomPosition(ctx, entry, ready, oldEpoch, oldLast, live.Epoch, live.StreamID)
 			return
 		}
 	}
-	r.dispatchRoom(entry, live.Event)
+	r.dispatchRoom(entry, ready, live.Event)
 }
 
-func (r *Rooms) reconcileRoomPosition(ctx context.Context, entry *localRoom, oldEpoch, oldLast, epoch, last string) {
+func (r *Rooms) reconcileRoomPosition(ctx context.Context, entry *localRoom, ready chan struct{}, oldEpoch, oldLast, epoch, last string) {
 	if oldEpoch == epoch && oldLast == last {
 		return
 	}
@@ -244,7 +244,7 @@ func (r *Rooms) reconcileRoomPosition(ctx context.Context, entry *localRoom, old
 	if oldEpoch == "" || oldEpoch == epoch {
 		reason = monitoring.RoomUnrepairedGap
 		if oldEpoch == epoch && oldLast != "" && last != "" {
-			if cause = r.replayRoomThrough(ctx, entry, oldEpoch, oldLast, last); cause == nil {
+			if cause = r.replayRoomThrough(ctx, entry, ready, oldEpoch, oldLast, last); cause == nil {
 				return
 			}
 			if !errors.Is(cause, redisroom.ErrGap) {
@@ -252,11 +252,11 @@ func (r *Rooms) reconcileRoomPosition(ctx context.Context, entry *localRoom, old
 			}
 		}
 	}
-	r.failRoomEntry(entry, reason, cause)
-	r.setRoomPosition(entry, epoch, last)
+	r.failRoomEntry(entry, ready, reason, cause)
+	r.setRoomPosition(entry, ready, epoch, last)
 }
 
-func (r *Rooms) replayRoomThrough(ctx context.Context, entry *localRoom, epoch, after, through string) error {
+func (r *Rooms) replayRoomThrough(ctx context.Context, entry *localRoom, ready chan struct{}, epoch, after, through string) error {
 	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	items, err := r.replay(checkCtx, entry.name, epoch, after, through, "continuity")
 	cancel()
@@ -264,7 +264,7 @@ func (r *Rooms) replayRoomThrough(ctx context.Context, entry *localRoom, epoch, 
 		return err
 	}
 	for _, item := range items {
-		if size := r.dispatchRoom(entry, item.Event); size > 0 {
+		if size := r.dispatchRoom(entry, ready, item.Event); size > 0 {
 			r.metrics.ContinuityReplayEvents.Inc()
 			r.metrics.ContinuityReplayBytes.Add(float64(size))
 		}
@@ -301,9 +301,9 @@ func (r *Rooms) replay(ctx context.Context, name, epoch, after, through, trigger
 	return nil, redisroom.ErrGap
 }
 
-func (r *Rooms) setRoomPosition(entry *localRoom, epoch, last string) {
+func (r *Rooms) setRoomPosition(entry *localRoom, ready chan struct{}, epoch, last string) {
 	entry.mu.Lock()
-	if entry.state != roomRetired {
+	if entry.state != roomRetired && entry.ready == ready {
 		entry.epoch, entry.lastID = epoch, last
 	}
 	entry.mu.Unlock()

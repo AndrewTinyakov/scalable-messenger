@@ -2,11 +2,13 @@ package presence
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math/rand/v2"
 	"sync"
 	"time"
 
+	"messenger/ws/internal/redisroom"
 	"messenger/ws/internal/roomname"
 )
 
@@ -20,6 +22,7 @@ type localUser struct {
 type Tracker struct {
 	store           Store
 	gateway         func() (string, bool)
+	onFenced        func(string)
 	sweepCursor     int
 	config          Config
 	logger          *slog.Logger
@@ -32,9 +35,9 @@ type Tracker struct {
 	recentlyCleared map[string]time.Time
 }
 
-func NewTracker(store Store, recorder LastSeenRecorder, gateway func() (string, bool), config Config, logger *slog.Logger) *Tracker {
+func NewTracker(store Store, recorder LastSeenRecorder, gateway func() (string, bool), onFenced func(string), config Config, logger *slog.Logger) *Tracker {
 	return &Tracker{
-		store: store, gateway: gateway, config: config, logger: logger, sweepCursor: rand.N(roomname.PresenceBuckets),
+		store: store, gateway: gateway, onFenced: onFenced, config: config, logger: logger, sweepCursor: rand.N(roomname.PresenceBuckets),
 		lastSeen:        newLastSeen(recorder, config, logger),
 		wake:            make(chan struct{}, 1),
 		users:           make(map[string]*localUser),
@@ -195,6 +198,14 @@ func (t *Tracker) writePending(ctx context.Context) {
 	writeCtx, cancel := context.WithTimeout(ctx, t.config.Timeout)
 	failed := t.store.SetPresence(writeCtx, gateway, batch)
 	cancel()
+	if t.onFenced != nil {
+		for _, err := range failed {
+			if errors.Is(err, redisroom.ErrPresenceFenced) {
+				t.onFenced(gateway)
+				break
+			}
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for userID, online := range batch {

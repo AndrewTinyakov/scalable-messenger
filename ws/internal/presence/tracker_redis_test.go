@@ -51,7 +51,7 @@ func TestRemoveGatewayClearsOnlyThatGatewayInRedis(t *testing.T) {
 	if failed := store.SetPresence(ctx, surviving, map[string]bool{shared: true}); len(failed) > 0 {
 		t.Fatal(failed)
 	}
-	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return stopping, true }, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tracker := NewTracker(store, recorderFunc(func(context.Context, []grpcauth.LastSeen) error { return nil }), func() (string, bool) { return stopping, true }, nil, testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := tracker.RemoveGateway(ctx, stopping); err != nil {
 		t.Fatal(err)
 	}

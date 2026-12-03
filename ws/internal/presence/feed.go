@@ -99,6 +99,7 @@ func (h *Hub) markBucketLive(b *bucket) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !b.liveLocked() {
+		b.generation++
 		close(b.ready)
 	}
 }
@@ -217,12 +218,18 @@ func (h *Hub) awaitBucketSubscriptions(ctx context.Context, ids []string) error 
 	}
 }
 
-func (h *Hub) loadSnapshotsAfterSubscribe(ctx context.Context, ids []string) error {
+func (h *Hub) loadSnapshotsAfterSubscribe(ctx context.Context, ids []string, background bool) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	if err := h.awaitBucketSubscriptions(ctx, ids); err != nil {
 		return monitoring.AtCommandStage(monitoring.PresenceFeed, err)
+	}
+	if background {
+		if err := h.acquireBackground(ctx); err != nil {
+			return err
+		}
+		defer h.releaseBackground()
 	}
 	return h.loadSnapshots(ctx, ids)
 }
@@ -239,7 +246,7 @@ func (h *Hub) markBucketsLocked(ids []string) map[int]bucketMark {
 		if s == nil {
 			continue
 		}
-		if b := h.buckets[s.bucket]; b != nil {
+		if b := h.buckets[s.bucket]; b != nil && b.liveLocked() {
 			marks[s.bucket] = bucketMark{b, b.generation}
 		}
 	}

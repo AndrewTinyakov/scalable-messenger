@@ -21,7 +21,11 @@ import {
 import type { ConnectionState } from '../shared/api/socketConnection'
 import { WatchPacer } from '../shared/api/watchPacer'
 import { isNetworkOnline } from '../shared/lib/network'
-import { MembershipChecks, type MembershipCheckRuntime } from './membershipChecks'
+import {
+  MembershipChecks,
+  type MembershipCheckRuntime,
+  type RemovalPosition,
+} from './membershipChecks'
 import { createMessengerSendRequests } from './messengerSendRequests'
 import { useChatDirectory } from './useChatDirectory'
 import { useChatHistory } from './useChatHistory'
@@ -304,7 +308,10 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
       setLatestRevision((value) => value + 1)
     },
   }
-  const suspectRemoval = useCallback((chatId: string) => membership.suspect(chatId), [membership])
+  const suspectRemoval = useCallback(
+    (chatId: string, position?: RemovalPosition) => membership.suspect(chatId, position),
+    [membership],
+  )
   const retryMembershipChecks = useCallback(() => membership.retryParked(), [membership])
   const hideConversation = useCallback(
     (chatId: string) => {
@@ -477,6 +484,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     retryMessage,
   } = useMessengerSends({
     pending,
+    pendingPersistence,
     requests,
     catchUp,
     refreshChats,

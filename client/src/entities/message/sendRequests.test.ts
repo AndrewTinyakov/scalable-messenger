@@ -214,7 +214,7 @@ describe('send requests', () => {
     const test = setup()
     const valid = pending(id(1000), 'retryable')
     test.values.set(
-      'relay.user.device.pending',
+      QUEUE_KEY,
       JSON.stringify([
         null,
         'invalid',
@@ -365,6 +365,25 @@ describe('send requests', () => {
     await Promise.resolve()
     expect(fixture.sent).toEqual([expect.objectContaining({ requestId: id(1) })])
     expect(fixture.statuses).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores an old status result after the queue is reopened', async () => {
+    const fixture = setup([pending(id(1))])
+    let resolveStatus!: (value: { requestId: string; result: SendResult }[]) => void
+    fixture.statuses.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve
+        }),
+    )
+    const inFlight = fixture.requests.reconcile()
+    fixture.requests.close()
+    fixture.requests.open()
+    const changes = fixture.changes.length
+    resolveStatus([{ requestId: id(1), result: { status: 'REJECTED' } }])
+    await inFlight
+    expect(fixture.changes).toHaveLength(changes)
+    expect(fixture.requests.list()[0].status).toBe('sending')
   })
 
   it('keeps reconnect retry intent through status backoff', async () => {

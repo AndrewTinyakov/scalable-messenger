@@ -13,6 +13,7 @@ import {
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
 import { reconnectDelay } from '../shared/lib/reconnect'
+import type { RemovalPosition } from './membershipChecks'
 import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 
 const GROUP_RENEWAL_COMMANDS: readonly FrameType[] = [FrameType.SUBSCRIBE, FrameType.SUBSCRIBE_MANY]
@@ -49,7 +50,7 @@ interface MessengerSocketOptions {
   fencePreviews(chatId: string, cutoff: PreviewFence): void
   catchUp(chatId: string, fromStart?: boolean, fresh?: boolean): Promise<void>
   selectResolvedDraft(saved: SavedSend): boolean
-  suspectRemoval(chatId: string): void
+  suspectRemoval(chatId: string, position?: RemovalPosition): void
   confirmMembership(chatId: string): void
   retryMembershipChecks(): void
 }
@@ -385,7 +386,10 @@ export function useMessengerSocket({
             void refreshChats(false, true)
             return
           }
-          suspectRemoval(frame.chatId)
+          suspectRemoval(frame.chatId, {
+            room: frame.room,
+            sequence: (frame.seq ?? frame.userSeq)!,
+          })
         }
       },
       onClose: () => {

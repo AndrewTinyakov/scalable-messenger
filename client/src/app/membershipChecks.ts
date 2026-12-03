@@ -5,6 +5,8 @@ import type { MembershipEvidence } from './useChatDirectory'
 
 export const MEMBERSHIP_CHECK_ATTEMPTS = 3
 
+export type RemovalPosition = { room: string; sequence: string }
+
 export interface MembershipCheckRuntime {
   refreshChats(): Promise<unknown>
   beginRowRequest(): number
@@ -22,6 +24,7 @@ type Check = {
   attempts: number
   present: number
   absent: number
+  positions: Map<string, bigint>
   phase: 'checking' | 'waiting' | 'parked'
   timer?: ReturnType<typeof setTimeout>
   wake?: () => void
@@ -39,18 +42,20 @@ export class MembershipChecks {
     this.closed = false
   }
 
-  suspect(chatId: string): void {
+  suspect(chatId: string, position?: RemovalPosition): void {
     if (this.closed) return
     const runtime = this.runtime()
     runtime.pause(chatId)
     const existing = this.checks.get(chatId)
-    if (existing && runtime.evidence(chatId).joined <= existing.removedAt) {
-      if (existing.phase === 'parked') {
-        existing.attempts = 0
-        void this.run(chatId, existing, false)
-      }
-      return
+    const positions = existing?.positions ?? new Map<string, bigint>()
+    let newerRemoval = false
+    if (position) {
+      const previous = positions.get(position.room)
+      const next = BigInt(position.sequence)
+      newerRemoval = previous !== undefined && next > previous
+      if (previous === undefined || newerRemoval) positions.set(position.room, next)
     }
+    if (existing && !newerRemoval && runtime.evidence(chatId).joined <= existing.removedAt) return
     const removedAt = runtime.beginRowRequest()
     if (existing) {
       existing.removedAt = removedAt
@@ -58,7 +63,14 @@ export class MembershipChecks {
       if (existing.phase === 'parked') void this.run(chatId, existing, false)
       return
     }
-    const check: Check = { removedAt, attempts: 0, present: 0, absent: 0, phase: 'checking' }
+    const check: Check = {
+      removedAt,
+      attempts: 0,
+      present: 0,
+      absent: 0,
+      positions,
+      phase: 'checking',
+    }
     this.checks.set(chatId, check)
     void this.run(chatId, check, true)
   }
@@ -130,8 +142,10 @@ export class MembershipChecks {
       try {
         const chat = await runtime.lookup(chatId)
         if (this.closed || this.checks.get(chatId) !== check) return
-        check.present = Math.max(check.present, generation)
-        runtime.install(chat, generation)
+        if (generation > check.removedAt) {
+          check.present = Math.max(check.present, generation)
+          runtime.install(chat, generation)
+        }
       } catch (cause) {
         if (this.closed || this.checks.get(chatId) !== check) return
         if (cause instanceof ApiError && cause.status === 404)

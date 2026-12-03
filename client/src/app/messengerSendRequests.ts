@@ -49,15 +49,18 @@ export function createMessengerSendRequests(
   setPending: (pending: PendingSend[]) => void,
   setPersistence: (persistence: SendPersistence) => void,
 ): SendRequests {
+  const locks = browserLocks()
   return new SendRequests(prefix, {
-    storage: {
-      getItem: (key) => localStorage.getItem(key),
-      setItem: (key, value) => localStorage.setItem(key, value),
-      removeItem: (key) => localStorage.removeItem(key),
-      keys: storageKeys,
-    },
+    storage: locks
+      ? {
+          getItem: (key) => localStorage.getItem(key),
+          setItem: (key, value) => localStorage.setItem(key, value),
+          removeItem: (key) => localStorage.removeItem(key),
+          keys: storageKeys,
+        }
+      : undefined,
     queueId: createUlid(),
-    locks: browserLocks(),
+    locks,
     subscribe: (listener) => {
       if (typeof window === 'undefined') return () => {}
       const onStorage = (event: StorageEvent) => {

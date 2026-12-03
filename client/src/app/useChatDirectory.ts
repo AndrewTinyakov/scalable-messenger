@@ -47,12 +47,16 @@ function withCurrentFields(row: Chat, current?: Chat): Chat {
   return current ? { ...row, ...previewFields(current), ...preferenceFields(current) } : row
 }
 
-function unreadBound(current: Chat, summary: RowSummary): number | undefined {
+function unreadBound(
+  current: Chat,
+  summary: RowSummary,
+  currentIsBound: boolean,
+): number | undefined {
   const gap = BigInt(current.lastSequence) - BigInt(summary.lastSequence)
   if (gap < 0n || summary.unreadCountCapped || current.unreadCountCapped) return undefined
   const bound =
     (summary.unreadCount ?? 0) + Number(gap > BigInt(UNREAD_WINDOW) ? UNREAD_WINDOW : gap)
-  return Math.min(bound, current.unreadCount ?? 0)
+  return Math.min(bound, currentIsBound ? (current.unreadCount ?? 0) : UNREAD_WINDOW)
 }
 
 type Fence = { through: bigint; cleared: bigint; messageIds: Set<string>; generation: number }
@@ -96,6 +100,7 @@ export function useChatDirectory({
   const refreshSuccessRef = useRef(0)
   const activeRef = useRef(true)
   const optimisticReads = useRef(new Map<string, { through: string; pending: boolean }>())
+  const failedReads = useRef(new Set<string>())
   const applyOptimisticRead = useCallback(
     (chat: Chat): Chat => {
       const read = optimisticReads.current.get(chat.id)
@@ -189,9 +194,10 @@ export function useChatDirectory({
           activityAt: summary.activityAt,
         }
         row = fresh
+        failedReads.current.delete(base.id)
         raiseGeneration(previewGenerationsRef.current, base.id, requestGeneration)
       } else {
-        const bound = unreadBound(row, summary)
+        const bound = unreadBound(row, summary, !failedReads.current.has(base.id))
         if (bound !== undefined && bound !== (row.unreadCount ?? 0))
           row = { ...row, unreadCount: bound, unreadEstimated: true }
       }
@@ -249,10 +255,11 @@ export function useChatDirectory({
             else list.push(opened)
             seen.add(current.id)
           } catch (cause) {
+            const evidence = membershipEvidenceRef.current.get(current.id)
             removedSelected =
               cause instanceof ApiError &&
               cause.status === 404 &&
-              (membershipEvidenceRef.current.get(current.id)?.joined ?? 0) <= requestGeneration
+              Math.max(evidence?.joined ?? 0, evidence?.present ?? 0) <= requestGeneration
             if (removedSelected) {
               if (index >= 0) list.splice(index, 1)
               seen.delete(current.id)
@@ -271,18 +278,20 @@ export function useChatDirectory({
         const currentById = new Map(chatsRef.current.map((chat) => [chat.id, chat]))
         const installedFromPage = new Set<string>()
         const fresh = list
-          .map((chat) => {
+          .flatMap((chat) => {
             const current = currentById.get(chat.id)
             const cached = fallback?.chatId === chat.id ? fallback.cached : null
-            if (cached === 'row') return chat
+            if (cached === 'row') return current ? [current] : []
             installedFromPage.add(chat.id)
             const rostered = withCurrentMembership(chat, requestGeneration, current)
-            return mergeFields(
-              withCurrentFields(rostered, current),
-              chat,
-              requestGeneration,
-              current !== undefined,
-            ).row
+            return [
+              mergeFields(
+                withCurrentFields(rostered, current),
+                chat,
+                requestGeneration,
+                current !== undefined,
+              ).row,
+            ]
           })
           .map(applyOptimisticRead)
           .filter(
@@ -525,17 +534,36 @@ export function useChatDirectory({
     [recordLatest, applyOptimisticRead, mergeFields],
   )
   const refreshChatSummary = useCallback(
-    async (chatId: string) => {
-      const generation = removalGenerationRef.current
-      const requestGeneration = ++requestGenerationRef.current
-      const chat = await sessionApi.chat(chatId)
-      if (
-        !activeRef.current ||
-        generation !== removalGenerationRef.current ||
-        requestGeneration < appliedDirectoryGenerationRef.current
-      )
-        return
-      installSummaries([{ ...chat, id: chatId }], requestGeneration)
+    async function refreshSummary(chatId: string) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const generation = removalGenerationRef.current
+        const requestGeneration = ++requestGenerationRef.current
+        const chat = await sessionApi.chat(chatId)
+        if (
+          !activeRef.current ||
+          generation !== removalGenerationRef.current ||
+          requestGeneration < appliedDirectoryGenerationRef.current
+        )
+          return
+        const [superseded] = installSummaries([{ ...chat, id: chatId }], requestGeneration)
+        const current = chatsRef.current.find((row) => row.id === chatId)
+        if (
+          !superseded ||
+          !current ||
+          (!failedReads.current.has(chatId) &&
+            BigInt(superseded.lastSequence) <= BigInt(current.lastSequence))
+        )
+          return
+      }
+      if (!estimateTimers.current.has(chatId)) {
+        estimateTimers.current.set(
+          chatId,
+          setTimeout(() => {
+            estimateTimers.current.delete(chatId)
+            if (activeRef.current) void refreshSummary(chatId).catch(() => {})
+          }, ESTIMATE_QUIET_MS),
+        )
+      }
     },
     [sessionApi, installSummaries],
   )
@@ -577,7 +605,15 @@ export function useChatDirectory({
       const read = optimisticReads.current.get(chatId)
       if (read && through !== undefined && BigInt(through) >= BigInt(read.through))
         optimisticReads.current.set(chatId, { through, pending: false })
-      else if (through === undefined) optimisticReads.current.delete(chatId)
+      else if (through === undefined && optimisticReads.current.delete(chatId)) {
+        failedReads.current.add(chatId)
+        previewGenerationsRef.current.set(chatId, ++requestGenerationRef.current)
+        const next = chatsRef.current.map((chat) =>
+          chat.id === chatId ? { ...chat, unreadEstimated: true } : chat,
+        )
+        chatsRef.current = next
+        setChats(next)
+      }
       void refreshChatSummary(chatId).catch(() => {})
     },
     [refreshChatSummary],
@@ -742,6 +778,9 @@ export function useChatDirectory({
   const successfulRefreshes = useCallback(() => refreshSuccessRef.current, [])
   const removeChat = useCallback((chatId: string) => {
     removedChatRef.current.add(chatId)
+    failedReads.current.delete(chatId)
+    clearTimeout(estimateTimers.current.get(chatId))
+    estimateTimers.current.delete(chatId)
     removalGenerationRef.current += 1
     const remaining = chatsRef.current.filter((chat) => chat.id !== chatId)
     chatsRef.current = remaining

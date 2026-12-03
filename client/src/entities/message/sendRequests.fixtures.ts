@@ -7,7 +7,7 @@ import {
   type SendRequestAdapters,
   type SendResult,
 } from './sendRequests'
-import type { SendStorage } from './sendStorage'
+import { SEND_SNAPSHOT_VERSION, type SendStorage } from './sendStorage'
 
 export function id(index: number): string {
   return String(index).padStart(26, '0')
@@ -80,7 +80,9 @@ export class TabLocks implements SendQueueLocks {
 }
 
 export function setup(initial: PendingSend[] = [], options: { batching?: boolean } = {}) {
-  const values = new Map<string, string>([['relay.user.device.pending', JSON.stringify(initial)]])
+  const values = new Map<string, string>([
+    [QUEUE_KEY, JSON.stringify({ version: SEND_SNAPSHOT_VERSION, sends: initial })],
+  ])
   const sent: PendingSend[] = []
   const frames: string[][] = []
   const changes: PendingSend[][] = []

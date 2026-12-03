@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Chat, ChatSummary } from '../entities/chat/model'
-import type { api } from '../shared/api/http'
+import { ApiError, type api } from '../shared/api/http'
 import { useChatDirectory } from './useChatDirectory'
 
 function deferred<T>() {
@@ -52,7 +52,7 @@ const options = {
   sessionApi: { chats, chat, chatSummaries } as unknown as ReturnType<typeof api.forSession>,
   userId: '01ARZ3NDEKTSV4RRFFQ69G5FZZ',
   selectedId: null,
-  selectedIdRef: { current: null },
+  selectedIdRef: { current: null as string | null },
   recordLatest: vi.fn(),
   onRefreshed: vi.fn(),
   setError: vi.fn(),
@@ -66,6 +66,7 @@ beforeEach(async () => {
   vi.stubGlobal('window', dom.window)
   vi.stubGlobal('document', dom.window.document)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  options.selectedIdRef.current = null
   chats.mockReset().mockResolvedValue({ chats: [older], nextCursor: null })
   chat.mockReset()
   chatSummaries.mockReset()
@@ -79,6 +80,75 @@ afterEach(async () => {
   dom.window.close()
   vi.unstubAllGlobals()
 })
+it('retains current preferences and a cleared preview after a selected-chat lookup fails', async () => {
+  const lookup = deferred<Chat>()
+  options.selectedIdRef.current = older.id
+  chats.mockResolvedValueOnce({ chats: [], nextCursor: null })
+  chat.mockReturnValueOnce(lookup.promise).mockResolvedValue(older)
+  let refresh!: Promise<Chat[]>
+  await act(async () => {
+    refresh = directory.refreshChats(true)
+  })
+  await act(async () => {
+    directory.confirmMembership(older.id)
+    directory.fencePreviews(older.id, { cleared: '2' })
+    directory.applyPreferences(older.id, { mutedForever: true })
+  })
+  await act(async () => {
+    lookup.reject(new ApiError(404, 'Chat not found'))
+    await refresh
+  })
+  expect(directory.chats[0]).toMatchObject({ id: older.id, lastMessage: null, mutedForever: true })
+})
+
+it('retries a direct repair when a live preview overtakes it but misses a newer message', async () => {
+  const first = deferred<Chat>()
+  const latest: Chat = {
+    ...newer,
+    lastSequence: '4',
+    lastMessage: { ...newer.lastMessage!, id: 'newest', sequence: '4', bodyPreview: 'repaired' },
+  }
+  chat.mockReturnValueOnce(first.promise).mockResolvedValueOnce(latest)
+  let repair!: Promise<void>
+  await act(async () => {
+    repair = directory.refreshChatSummary(older.id)
+    directory.applyActivity(older.id, '3', {
+      messageId: 'live',
+      senderId: 'peer',
+      senderUsername: 'peer',
+      createdAt: '2026-01-02T00:00:00Z',
+      preview: 'live',
+    })
+  })
+  await act(async () => {
+    first.resolve(latest)
+    await repair
+  })
+  expect(chat).toHaveBeenCalledTimes(2)
+  expect(directory.chats[0].lastMessage?.bodyPreview).toBe('repaired')
+})
+
+it('repairs a failed read across a new message without leaving an exact optimistic count', async () => {
+  const first = deferred<Chat>()
+  const second = deferred<Chat>()
+  chat.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  await act(async () => {
+    directory.markRead(older.id, '2')
+    directory.settleRead(older.id)
+    directory.applyActivity(older.id, '3', {
+      messageId: 'live',
+      senderId: 'peer',
+      senderUsername: 'peer',
+      createdAt: '2026-01-02T00:00:00Z',
+      preview: 'live',
+    })
+  })
+  await act(async () => first.resolve(older))
+  expect(directory.chats[0]).toMatchObject({ unreadCount: 3, unreadEstimated: true })
+  await act(async () => second.resolve({ ...newer, unreadCount: 3 }))
+  expect(directory.chats[0]).toMatchObject({ unreadCount: 3, unreadEstimated: undefined })
+})
+
 it('discards a superseded summary completed after the newer summary', async () => {
   const first = deferred<Chat>()
   const second = deferred<Chat>()

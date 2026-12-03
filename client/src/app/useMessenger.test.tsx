@@ -3130,6 +3130,44 @@ describe('ambiguous member removal', () => {
     expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(true)
   })
 
+  it('keeps sends paused when a newer removal overtakes a positive lookup', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    holdChatRequests = true
+    holdLookups = true
+    await act(async () => {
+      sockets[0].event(removal(`user:${userId}`, '01BX5ZZKBKACTAV9WEVGEMMVT6'))
+      messenger.sendMessage(chatId, 'Keep paused')
+      await vi.advanceTimersByTimeAsync(10)
+      chatRequests.shift()!(Response.json({ chats: [], nextCursor: null }))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(lookupRequests).toHaveLength(1)
+    const calls = lookupCalls
+    memberRemoved = true
+    await act(async () => {
+      sockets[0].event(removal(`user:${userId}`, '01BX5ZZKBKACTAV9WEVGEMMVT7'))
+      lookupRequests.shift()!()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(lookupCalls).toBe(calls + 1)
+    expect(lookupRequests).toHaveLength(1)
+    expect(frames('send')).toEqual([])
+    expect(messenger.pending.map((send) => send.body)).toEqual(['Keep paused'])
+    await act(async () => {
+      lookupRequests.shift()!()
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(frames('send')).toEqual([])
+    expect(messenger.pending).toEqual([])
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(false)
+  })
+
   it('keeps unsent intents through a bounded run of failed checks and retries after reconnecting', async () => {
     vi.useFakeTimers()
     await renderMessenger()

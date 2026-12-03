@@ -80,6 +80,7 @@ export type SendStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & 
 export interface SendSnapshot {
   sends: PendingSend[]
   retired: string[]
+  legacyImports: string[]
 }
 
 function storedSends(parsed: unknown): PendingSend[] {
@@ -102,13 +103,17 @@ export function readSendSnapshot(
     const value = storage.getItem(key)
     if (!value) return null
     const parsed: unknown = JSON.parse(value)
-    if (Array.isArray(parsed)) return { sends: storedSends(parsed), retired: [] }
+    if (Array.isArray(parsed)) {
+      const sends = storedSends(parsed)
+      return { sends, retired: [], legacyImports: sends.map((send) => send.requestId) }
+    }
     if (!isRecord(parsed) || parsed.version !== SEND_SNAPSHOT_VERSION) return null
     return {
       sends: storedSends(parsed.sends),
       retired: Array.isArray(parsed.retired)
         ? parsed.retired.filter(isId).slice(-MAX_RETIRED_SENDS)
         : [],
+      legacyImports: Array.isArray(parsed.legacyImports) ? parsed.legacyImports.filter(isId) : [],
     }
   } catch {
     return null
@@ -122,12 +127,10 @@ export function writeSendSnapshot(
 ): boolean {
   try {
     const sends = snapshot.sends.filter((send) => send.status !== 'saved')
-    if (!sends.length && !snapshot.retired.length) storage.removeItem(key)
+    if (!sends.length && !snapshot.retired.length && !snapshot.legacyImports.length)
+      storage.removeItem(key)
     else
-      storage.setItem(
-        key,
-        JSON.stringify({ version: SEND_SNAPSHOT_VERSION, sends, retired: snapshot.retired }),
-      )
+      storage.setItem(key, JSON.stringify({ ...snapshot, version: SEND_SNAPSHOT_VERSION, sends }))
     return true
   } catch {
     return false

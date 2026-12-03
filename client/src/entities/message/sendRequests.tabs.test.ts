@@ -153,6 +153,11 @@ describe('send queues across tabs', () => {
     expect(values.has(`${PREFIX}.pending`)).toBe(false)
 
     first.requests.forget(chatId)
+    const churnChatId = id(10010)
+    for (let index = 0; index < 513; index++) {
+      first.requests.start(churnChatId, 'settled later')
+      first.requests.forget(churnChatId)
+    }
     values.set(`${PREFIX}.pending`, JSON.stringify([barrier, laneSend, discarded]))
     const second = tab('b')
     await settle()
@@ -214,15 +219,62 @@ describe('send queues across tabs', () => {
   })
 
   it('reopens after a close and an immediate open keeps its own queue', async () => {
-    const { locks, tab } = device()
+    const { locks, tab, values } = device()
     const instance = tab('a')
-    await settle()
     instance.requests.close()
     instance.requests.open()
-    await settle()
     instance.requests.start(chatId, 'after reopen')
-    expect(instance.sent.map((send) => send.body)).toEqual(['after reopen'])
+    await settle()
     expect(locks.isHeld(key('a'))).toBe(true)
+    expect(instance.sent.map((send) => send.body)).toEqual(['after reopen'])
+    const second = tab('b')
+    await settle()
+    expect(second.sent).toEqual([])
+    expect(storedSends(values, key('a')).map((send) => send.body)).toEqual(['after reopen'])
+  })
+
+  it('leaves other queues alone when an exclusive claim is unavailable', async () => {
+    const { tab, values } = device()
+    const first = tab('a')
+    await settle()
+    first.requests.start(chatId, 'owned by a live tab')
+    values.set(`${PREFIX}.pending`, JSON.stringify([legacy(id(901))]))
+    const second = tab('b', { locks: undefined, storage: undefined })
+    second.requests.start(chatId, 'sent only from b')
+    await second.requests.reconcile()
+    expect(second.sent.map((send) => send.body)).toEqual(['sent only from b'])
+    expect(second.persistence).toEqual(['memory'])
+    expect(storedSends(values, key('a')).map((send) => send.body)).toEqual(['owned by a live tab'])
+    expect(values.has(key('b'))).toBe(false)
+    expect(values.has(`${PREFIX}.pending`)).toBe(true)
+  })
+
+  it('warns when a discard cannot be recorded and removes the obsolete snapshot when it can', async () => {
+    const { tab, values } = device()
+    const storage = memoryStorage(values)
+    let full = false
+    const first = tab('a', {
+      storage: {
+        ...storage,
+        setItem: (key, value) => {
+          if (full) throw new DOMException('full', 'QuotaExceededError')
+          storage.setItem(key, value)
+        },
+      },
+      isConnected: () => false,
+    })
+    await settle()
+    first.requests.start(chatId, 'discarded while storage was full')
+    full = true
+    first.requests.forget(chatId)
+    expect(first.requests.list()).toEqual([])
+    expect(first.persistence).toEqual(['memory'])
+    expect(values.has(key('a'))).toBe(false)
+    first.requests.close()
+    const reopened = tab('b')
+    await settle()
+    expect(reopened.requests.list()).toEqual([])
+    expect(reopened.sent).toEqual([])
   })
 
   it('keeps a queue it could not durably take over locked until it stores the requests', async () => {

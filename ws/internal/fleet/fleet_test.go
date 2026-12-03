@@ -353,29 +353,109 @@ func TestFleetAdmissionGivesUpWaitingWhenItsContextEnds(t *testing.T) {
 	}
 }
 
-func TestFleetBlocksAdmissionUntilRenewedCountsAreRestored(t *testing.T) {
+func TestFleetRestoresCountsAfterIdentityRecoveryAtAPacedBudget(t *testing.T) {
 	store := newFakeStore()
-	f := testFleet(store)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if _, err := f.Admit(ctx, "alice"); err != nil {
-		t.Fatal(err)
+	f := New(store, newFakeState(), Config{ConnectionLimit: 2, Heartbeat: time.Hour, TTL: 3 * time.Hour, Timeout: time.Second, RepairBudget: 1}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+	for _, userID := range []string{"alice", "bob"} {
+		if _, err := f.Admit(ctx, userID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	old := f.ID()
 	store.mu.Lock()
 	store.dead[old] = true
-	delete(store.counts, "alice")
+	clear(store.counts)
 	store.mu.Unlock()
 	f.heartbeat(ctx)
 	if f.ID() == old {
 		t.Fatal("identity was not renewed")
 	}
-	if _, err := f.Admit(ctx, "alice"); !errors.Is(err, ErrRenewing) {
-		t.Fatalf("admit during restore = %v", err)
+	if admitted, err := f.Admit(ctx, "carol"); err != nil || !admitted {
+		t.Fatalf("admit during paced restore = %v, %v", admitted, err)
 	}
-	go f.Run(ctx)
-	eventually(t, func() bool { return store.total("alice") == 1 })
-	eventually(t, func() bool { admitted, err := f.Admit(ctx, "alice"); return err == nil && admitted })
+	f.repairCounts(ctx)
+	if restored := store.total("alice") + store.total("bob"); restored > 1 {
+		t.Fatalf("counts restored in one pass = %d, want at most the budget of 1", restored)
+	}
+	f.repairCounts(ctx)
+	f.repairCounts(ctx)
+	if store.total("alice") != 1 || store.total("bob") != 1 {
+		t.Fatalf("counts alice=%d bob=%d, want both restored", store.total("alice"), store.total("bob"))
+	}
+}
+
+func TestFleetRepairsRolledBackCountsAfterAnAdmissionFault(t *testing.T) {
+	store := newFakeStore()
+	f := testFleet(store)
+	ctx := context.Background()
+	if _, err := f.Admit(ctx, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	f.repairCounts(ctx)
+	store.mu.Lock()
+	delete(store.counts, "alice")
+	store.admitErr = errors.New("redis failover")
+	store.mu.Unlock()
+	f.repairCounts(ctx)
+	if store.total("alice") != 0 {
+		t.Fatal("a healthy gateway rewrote counts without a detected fault")
+	}
+	if _, err := f.Admit(ctx, "bob"); err == nil {
+		t.Fatal("admission fault was hidden")
+	}
+	store.mu.Lock()
+	store.admitErr = nil
+	store.mu.Unlock()
+	f.repairCounts(ctx)
+	if store.total("alice") != 1 {
+		t.Fatalf("alice count = %d, want the rolled-back count repaired", store.total("alice"))
+	}
+}
+
+type failingPresenceState struct{ *fakeState }
+
+func (failingPresenceState) RemoveGateway(context.Context, string) error {
+	return errors.New("presence Redis down")
+}
+
+func TestFleetClearsDeadGatewayCountsWhenPresenceCleanupFails(t *testing.T) {
+	store := newFakeStore()
+	crashed := testFleet(store)
+	ctx := context.Background()
+	if _, err := crashed.Admit(ctx, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	survivor := testFleetWith(store, failingPresenceState{newFakeState()})
+	if err := survivor.clean(ctx, crashed.ID(), nil); err == nil {
+		t.Fatal("presence failure was hidden")
+	}
+	if store.total("bob") != 0 {
+		t.Fatalf("bob count = %d, want cleared despite the presence failure", store.total("bob"))
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.dead[crashed.ID()] {
+		t.Fatal("gateway was forgotten before its presence was cleaned")
+	}
+}
+
+func TestFleetWithholdsPresenceIdentityWithoutARecentAcceptedHeartbeat(t *testing.T) {
+	store := newFakeStore()
+	f := testFleet(store)
+	if _, current := f.PresenceIdentity(); current {
+		t.Fatal("presence identity is current before any heartbeat")
+	}
+	f.heartbeat(context.Background())
+	if id, current := f.PresenceIdentity(); !current || id != f.ID() {
+		t.Fatalf("identity = %q current=%v after a heartbeat", id, current)
+	}
+	f.mu.Lock()
+	f.acceptedBeat = time.Now().Add(-f.config.TTL)
+	f.mu.Unlock()
+	if _, current := f.PresenceIdentity(); current {
+		t.Fatal("presence identity stayed current after the registration could expire")
+	}
 }
 
 type failingHeartbeatStore struct {

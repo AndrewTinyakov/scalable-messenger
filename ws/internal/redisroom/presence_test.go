@@ -3,9 +3,12 @@ package redisroom
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"messenger/ws/internal/roomname"
 )
@@ -69,5 +72,111 @@ func TestPresencePublishesOnlyAccountTransitions(t *testing.T) {
 	}
 	if ttl := first.redis.PTTL(ctx, presenceStateKey(bucket, user)).Val(); ttl <= 0 {
 		t.Fatalf("offline state ttl = %v, want expiry", ttl)
+	}
+}
+
+func presenceTestUsers(t *testing.T, client *Client, count int) ([]string, int) {
+	t.Helper()
+	prefix := fmt.Sprintf("fence-%d-", time.Now().UnixNano())
+	bucket := roomname.PresenceBucketOf(prefix + "0")
+	users := []string{prefix + "0"}
+	for i := 1; len(users) < count; i++ {
+		if candidate := fmt.Sprintf("%s%d", prefix, i); roomname.PresenceBucketOf(candidate) == bucket {
+			users = append(users, candidate)
+		}
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		for _, user := range users {
+			client.redis.Del(ctx, presenceStateKey(bucket, user))
+		}
+	})
+	return users, bucket
+}
+
+func presenceTestGateway(t *testing.T, client *Client, bucket int) string {
+	t.Helper()
+	gateway := fmt.Sprintf("gw-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		ctx := context.Background()
+		prefix := presenceBucketPrefix(bucket)
+		client.redis.ZRem(ctx, prefix+"retired", gateway)
+		members, _ := client.redis.ZRange(ctx, prefix+"leases", 0, -1).Result()
+		for _, member := range members {
+			if len(member) > len(gateway) && member[:len(gateway)+1] == gateway+"|" {
+				client.redis.ZRem(ctx, prefix+"leases", member)
+			}
+		}
+		client.redis.Del(ctx, presenceGatewayKey(gateway))
+	})
+	return gateway
+}
+
+func onlineState(t *testing.T, client *Client, user string) bool {
+	t.Helper()
+	states, _, err := client.PresenceSnapshot(context.Background(), []string{user})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return states[user].Online
+}
+
+func TestRetiredGatewayCannotRecreatePresenceAndOtherGatewaysKeepTheirs(t *testing.T) {
+	client, _ := connectionTestClients(t)
+	ctx := context.Background()
+	users, bucket := presenceTestUsers(t, client, 2)
+	alice, bob := users[0], users[1]
+	retired, survivor := presenceTestGateway(t, client, bucket), presenceTestGateway(t, client, bucket)
+	if failed := client.SetPresence(ctx, retired, map[string]bool{alice: true, bob: true}); len(failed) > 0 {
+		t.Fatal(failed)
+	}
+	if failed := client.SetPresence(ctx, survivor, map[string]bool{bob: true}); len(failed) > 0 {
+		t.Fatal(failed)
+	}
+	if err := client.RetirePresenceGateway(ctx, retired, []string{alice, bob}); err != nil {
+		t.Fatal(err)
+	}
+	if onlineState(t, client, alice) || !onlineState(t, client, bob) {
+		t.Fatal("retirement must clear only the retired gateway's contributions")
+	}
+	failed := client.SetPresence(ctx, retired, map[string]bool{alice: true})
+	if !errors.Is(failed[alice], ErrPresenceFenced) {
+		t.Fatalf("delayed write after retirement = %v, want the fence", failed)
+	}
+	if onlineState(t, client, alice) {
+		t.Fatal("a delayed write from a retired gateway brought the user back online")
+	}
+}
+
+func TestExpiredContributionClearsPresenceWithoutTheGatewayIndex(t *testing.T) {
+	client, _ := connectionTestClients(t)
+	ctx := context.Background()
+	users, bucket := presenceTestUsers(t, client, 2)
+	orphan, active := users[0], users[1]
+	gone, live := presenceTestGateway(t, client, bucket), presenceTestGateway(t, client, bucket)
+	if failed := client.SetPresence(ctx, gone, map[string]bool{orphan: true}); len(failed) > 0 {
+		t.Fatal(failed)
+	}
+	if err := client.ForgetPresenceGateway(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	leases := presenceBucketPrefix(bucket) + "leases"
+	client.redis.ZAdd(ctx, leases, redis.Z{Score: 1, Member: gone + "|" + orphan})
+	if failed := client.SetPresence(ctx, live, map[string]bool{active: true}); len(failed) > 0 {
+		t.Fatal(failed)
+	}
+	if onlineState(t, client, orphan) {
+		t.Fatal("a normal write in the bucket left an expired contribution online")
+	}
+	if !onlineState(t, client, active) {
+		t.Fatal("the live gateway's write was lost")
+	}
+	client.redis.ZAdd(ctx, leases, redis.Z{Score: 1, Member: live + "|" + active})
+	expired, err := client.ExpirePresenceLeases(ctx, []int{bucket})
+	if err != nil || expired != 1 {
+		t.Fatalf("expired = %d, %v, want the one due contribution", expired, err)
+	}
+	if onlineState(t, client, active) {
+		t.Fatal("the lease sweep left an expired contribution online")
 	}
 }

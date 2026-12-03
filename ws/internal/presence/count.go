@@ -55,35 +55,57 @@ func (h *Hub) startCountRefreshLocked(wt *watch, chatID string) func() {
 		return func() {}
 	}
 	wt.countGeneration++
-	generation, sent := wt.countGeneration, unsentCount
 	if wt.count != nil {
 		wt.count.expires = time.Now()
-		sent = wt.count.sent
 	}
+	wt.countQueued = true
+	if wt.countRunning {
+		return func() {}
+	}
+	wt.countRunning = true
 	return func() {
 		h.wg.Add(1)
 		go func() {
 			defer h.wg.Done()
-			ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
-			defer cancel()
-			h.mu.Lock()
-			if h.watches[wt.watcher] != wt || wt.countChat != chatID || wt.countGeneration != generation {
-				h.mu.Unlock()
-				return
-			}
-			wt.resolving = generation
-			h.mu.Unlock()
-			err := h.resolveCount(ctx, wt, chatID, sent, generation)
-			if errors.Is(err, grpcauth.ErrUnauthorized) {
-				h.mu.Lock()
-				if wt.countGeneration == generation {
-					h.clearCountLocked(wt)
-					wt.countChat = ""
-				}
-				h.mu.Unlock()
+			for h.refreshQueuedCount(wt) {
 			}
 		}()
 	}
+}
+
+func (h *Hub) refreshQueuedCount(wt *watch) bool {
+	h.mu.Lock()
+	if !wt.countQueued || h.watches[wt.watcher] != wt || wt.countChat == "" {
+		wt.countQueued, wt.countRunning = false, false
+		h.mu.Unlock()
+		return false
+	}
+	wt.countQueued = false
+	chatID, generation, sent := wt.countChat, wt.countGeneration, unsentCount
+	if wt.count != nil {
+		sent = wt.count.sent
+	}
+	wt.resolving = generation
+	h.mu.Unlock()
+	if err := h.acquireBackground(h.ctx); err != nil {
+		h.mu.Lock()
+		wt.countRunning = false
+		h.mu.Unlock()
+		return false
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
+	err := h.resolveCount(ctx, wt, chatID, sent, generation)
+	cancel()
+	h.releaseBackground()
+	if errors.Is(err, grpcauth.ErrUnauthorized) {
+		h.mu.Lock()
+		if wt.countGeneration == generation {
+			h.clearCountLocked(wt)
+			wt.countChat = ""
+		}
+		h.mu.Unlock()
+	}
+	return true
 }
 
 func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent countValue, generation uint64) error {

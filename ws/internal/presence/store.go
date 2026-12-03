@@ -15,6 +15,8 @@ type Store interface {
 	SubscribePresence(context.Context, int) (Feed, error)
 	PresenceGatewayUsers(context.Context, string, uint64) ([]string, uint64, error)
 	ForgetPresenceGateway(context.Context, string) error
+	RetirePresenceGateway(context.Context, string, []string) error
+	ExpirePresenceLeases(context.Context, []int) (int64, error)
 }
 
 type Feed interface {
@@ -48,17 +50,21 @@ type Config struct {
 	HotInterval    time.Duration
 	MaxWatched     int
 	MaxCountGroup  int
+	Background     int
 	LastSeenFlush  time.Duration
 	LastSeenMinGap time.Duration
 	LastSeenActive time.Duration
+	LeaseSweep     time.Duration
+	LeaseBuckets   int
 }
 
 func DefaultConfig() Config {
 	return Config{
 		Grace: 2 * time.Second, Timeout: 3 * time.Second, GrantTTL: 15 * time.Minute, Linger: 30 * time.Second,
 		FlushInterval: 200 * time.Millisecond, HotWatchers: 500, HotInterval: 3 * time.Second,
-		MaxWatched: 500, MaxCountGroup: 200,
+		MaxWatched: 500, MaxCountGroup: 200, Background: 16,
 		LastSeenFlush: 5 * time.Second, LastSeenMinGap: time.Minute, LastSeenActive: 10 * time.Minute,
+		LeaseSweep: 5 * time.Second, LeaseBuckets: 16,
 	}
 }
 

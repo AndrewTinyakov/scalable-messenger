@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"messenger/ws/internal/monitoring"
@@ -14,12 +13,22 @@ import (
 )
 
 type bucket struct {
-	id       int
-	subjects map[string]*subject
-	seq      int64
-	cancel   context.CancelFunc
-	ready    chan struct{}
-	once     sync.Once
+	id         int
+	subjects   map[string]*subject
+	seq        int64
+	cancel     context.CancelFunc
+	ready      chan struct{}
+	generation uint64
+	loading    bool
+}
+
+func (b *bucket) liveLocked() bool {
+	select {
+	case <-b.ready:
+		return true
+	default:
+		return false
+	}
 }
 
 type transition struct {
@@ -34,7 +43,7 @@ func (h *Hub) bucketLocked(id int) *bucket {
 	b := h.buckets[id]
 	if b == nil {
 		ctx, cancel := context.WithCancel(h.ctx)
-		b = &bucket{id: id, subjects: make(map[string]*subject), cancel: cancel, ready: make(chan struct{})}
+		b = &bucket{id: id, subjects: make(map[string]*subject), cancel: cancel, ready: make(chan struct{}), generation: 1}
 		h.buckets[id] = b
 		h.wg.Add(1)
 		go func() { defer h.wg.Done(); h.listen(ctx, b) }()
@@ -68,11 +77,11 @@ func (h *Hub) listen(ctx context.Context, b *bucket) {
 			continue
 		}
 		backoff = 100 * time.Millisecond
+		h.markBucketLive(b)
 		if subscribed {
 			h.reloadBucketSnapshot(ctx, b)
 		}
 		subscribed = true
-		b.once.Do(func() { close(b.ready) })
 		for {
 			live, err := feed.Receive(ctx)
 			if err != nil {
@@ -81,7 +90,30 @@ func (h *Hub) listen(ctx context.Context, b *bucket) {
 			h.apply(ctx, b, live)
 		}
 		_ = feed.Close()
+		h.loseBucket(b)
 		h.metrics.PresenceResyncs.WithLabelValues("feed_lost").Inc()
+	}
+}
+
+func (h *Hub) markBucketLive(b *bucket) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !b.liveLocked() {
+		close(b.ready)
+	}
+}
+
+func (h *Hub) loseBucket(b *bucket) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b.generation++
+	b.seq = 0
+	if b.liveLocked() {
+		b.ready = make(chan struct{})
+	}
+	for _, s := range b.subjects {
+		s.known = false
+		s.state.Version = 0
 	}
 }
 
@@ -140,6 +172,7 @@ func (h *Hub) apply(ctx context.Context, b *bucket, live redisroom.Live) {
 
 func (h *Hub) reloadBucketSnapshot(ctx context.Context, b *bucket) {
 	h.mu.Lock()
+	b.generation++
 	ids := make([]string, 0, len(b.subjects))
 	for id, s := range b.subjects {
 		s.known = false
@@ -147,33 +180,41 @@ func (h *Hub) reloadBucketSnapshot(ctx context.Context, b *bucket) {
 		ids = append(ids, id)
 	}
 	h.mu.Unlock()
+	if err := h.acquireBackground(ctx); err != nil {
+		return
+	}
+	defer h.releaseBackground()
 	loadCtx, cancel := context.WithTimeout(ctx, h.config.Timeout)
 	defer cancel()
-	if err := h.loadSnapshotsAfterSubscribe(loadCtx, ids); err != nil {
+	if err := h.loadSnapshots(loadCtx, ids); err != nil {
 		h.logger.Warn("resync presence bucket", "bucket", b.id, "error", err)
 	}
 }
 
 func (h *Hub) awaitBucketSubscriptions(ctx context.Context, ids []string) error {
-	h.mu.Lock()
-	waits := make(map[int]*bucket)
-	for _, id := range ids {
-		if s := h.subjects[id]; s != nil {
-			waits[s.bucket] = h.buckets[s.bucket]
+	for {
+		h.mu.Lock()
+		var waiting chan struct{}
+		for _, id := range ids {
+			s := h.subjects[id]
+			if s == nil {
+				continue
+			}
+			if b := h.buckets[s.bucket]; b != nil && !b.liveLocked() {
+				waiting = b.ready
+				break
+			}
 		}
-	}
-	h.mu.Unlock()
-	for _, b := range waits {
-		if b == nil {
-			continue
+		h.mu.Unlock()
+		if waiting == nil {
+			return nil
 		}
 		select {
-		case <-b.ready:
+		case <-waiting:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
-	return nil
 }
 
 func (h *Hub) loadSnapshotsAfterSubscribe(ctx context.Context, ids []string) error {
@@ -183,8 +224,42 @@ func (h *Hub) loadSnapshotsAfterSubscribe(ctx context.Context, ids []string) err
 	if err := h.awaitBucketSubscriptions(ctx, ids); err != nil {
 		return monitoring.AtCommandStage(monitoring.PresenceFeed, err)
 	}
+	return h.loadSnapshots(ctx, ids)
+}
+
+type bucketMark struct {
+	bucket     *bucket
+	generation uint64
+}
+
+func (h *Hub) markBucketsLocked(ids []string) map[int]bucketMark {
+	marks := make(map[int]bucketMark)
+	for _, id := range ids {
+		s := h.subjects[id]
+		if s == nil {
+			continue
+		}
+		if b := h.buckets[s.bucket]; b != nil {
+			marks[s.bucket] = bucketMark{b, b.generation}
+		}
+	}
+	return marks
+}
+
+func (h *Hub) currentLocked(bucketID int, marks map[int]bucketMark) *bucket {
+	mark, ok := marks[bucketID]
+	if !ok || h.buckets[bucketID] != mark.bucket || mark.bucket.generation != mark.generation || !mark.bucket.liveLocked() {
+		return nil
+	}
+	return mark.bucket
+}
+
+func (h *Hub) loadSnapshots(ctx context.Context, ids []string) error {
 	for start := 0; start < len(ids); start += h.config.MaxWatched {
 		chunk := ids[start:min(start+h.config.MaxWatched, len(ids))]
+		h.mu.Lock()
+		marks := h.markBucketsLocked(chunk)
+		h.mu.Unlock()
 		states, sequences, err := h.store.PresenceSnapshot(ctx, chunk)
 		if err != nil {
 			return monitoring.AtCommandStage(monitoring.PresenceSnapshot, err)
@@ -193,14 +268,14 @@ func (h *Hub) loadSnapshotsAfterSubscribe(ctx context.Context, ids []string) err
 		h.mu.Lock()
 		for id, state := range states {
 			s := h.subjects[id]
-			if s == nil || (s.known && state.Version <= s.state.Version) {
+			if s == nil || h.currentLocked(s.bucket, marks) == nil || (s.known && state.Version <= s.state.Version) {
 				continue
 			}
 			s.state, s.known = state, true
 			h.markLocked(s, now)
 		}
 		for id, seq := range sequences {
-			if b := h.buckets[id]; b != nil && b.seq == 0 {
+			if b := h.currentLocked(id, marks); b != nil && b.seq == 0 {
 				b.seq = seq
 			}
 		}

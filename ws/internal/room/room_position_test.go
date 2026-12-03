@@ -207,7 +207,8 @@ func TestRestoredGroupFeedReplaysMessagesPublishedDuringOutage(t *testing.T) {
 	rooms := newPositionRooms(store)
 	sink := &positionSink{}
 	addPositionRoom(rooms, "group:chat", sink)
-	rooms.reconcileAfterResubscribe(context.Background(), rooms.rooms["group:chat"], "epoch", "3-0")
+	entry := rooms.rooms["group:chat"]
+	rooms.reconcileAfterResubscribe(context.Background(), entry, rooms.markPosition(entry), "epoch", "3-0")
 	if len(sink.events) != 2 || sink.events[0].EventID != "2-0" || sink.events[1].EventID != "3-0" {
 		t.Fatalf("events after feed restoration = %+v, want the complete gap", sink.events)
 	}
@@ -223,7 +224,8 @@ func TestRestoredGroupFeedRequestsFreshSQLRecoveryWhenReplayFails(t *testing.T) 
 	rooms := newPositionRooms(store)
 	sink := &positionSink{}
 	addPositionRoom(rooms, "group:chat", sink)
-	rooms.reconcileAfterResubscribe(context.Background(), rooms.rooms["group:chat"], "epoch", "3-0")
+	entry := rooms.rooms["group:chat"]
+	rooms.reconcileAfterResubscribe(context.Background(), entry, rooms.markPosition(entry), "epoch", "3-0")
 	if len(sink.events) != 1 || sink.events[0].Type != "recovery_failed" {
 		t.Fatalf("events after feed restoration = %+v, want a new SQL recovery signal", sink.events)
 	}
@@ -255,7 +257,8 @@ func TestEpochChangeRequestsSQLRecovery(t *testing.T) {
 		{
 			name: "restored feed",
 			advance: func(rooms *Rooms) {
-				rooms.reconcileAfterResubscribe(context.Background(), rooms.rooms["group:chat"], "new-epoch", "1-0")
+				entry := rooms.rooms["group:chat"]
+				rooms.reconcileAfterResubscribe(context.Background(), entry, rooms.markPosition(entry), "new-epoch", "1-0")
 			},
 		},
 	} {
@@ -428,4 +431,56 @@ func replayCounterValue(t *testing.T, counter prometheus.Counter) float64 {
 		t.Fatal(err)
 	}
 	return metric.GetCounter().GetValue()
+}
+
+func TestResubscribeTailSampledBeforeANewerPositionCannotRewindIt(t *testing.T) {
+	store := &positionStore{replay: func(context.Context, string, string, string, int64) ([]redisroom.Live, error) {
+		t.Fatal("an obsolete tail sample must not trigger replay")
+		return nil, nil
+	}}
+	rooms := newPositionRooms(store)
+	sink := &positionSink{}
+	addPositionRoom(rooms, "group:chat", sink)
+	entry := rooms.rooms["group:chat"]
+	sampledAfter := rooms.markPosition(entry)
+	rooms.handleLive(context.Background(), "group:chat", positionLive("2-0", "1-0"))
+	rooms.reconcileAfterResubscribe(context.Background(), entry, sampledAfter, "epoch", "1-0")
+	if len(sink.events) != 1 || sink.events[0].EventID != "2-0" {
+		t.Fatalf("events = %+v, want only the live event", sink.events)
+	}
+	if _, _, last := rooms.roomPosition("group:chat"); last != "2-0" {
+		t.Fatalf("room position = %q, want 2-0", last)
+	}
+}
+
+func TestResubscribeTailBehindAnUnchangedPositionRequestsSQLRecovery(t *testing.T) {
+	store := &positionStore{replay: func(context.Context, string, string, string, int64) ([]redisroom.Live, error) {
+		return nil, nil
+	}}
+	rooms := newPositionRooms(store)
+	sink := &positionSink{}
+	addPositionRoom(rooms, "group:chat", sink)
+	entry := rooms.rooms["group:chat"]
+	rooms.reconcileAfterResubscribe(context.Background(), entry, rooms.markPosition(entry), "epoch", "0-5")
+	if len(sink.events) != 1 || sink.events[0].Type != protocol.EventRecoveryFailed {
+		t.Fatalf("events = %+v, want SQL recovery after a Redis rollback", sink.events)
+	}
+	if _, _, last := rooms.roomPosition("group:chat"); last != "0-5" {
+		t.Fatalf("room position = %q, want 0-5", last)
+	}
+}
+
+func TestQuietPositionCheckSkipsARecoveringRoom(t *testing.T) {
+	store := &positionStore{tail: func(context.Context, string) (string, string, error) {
+		t.Fatal("a recovering room's feed owns its position")
+		return "", "", nil
+	}}
+	rooms := newPositionRooms(store)
+	sink := &positionSink{}
+	addPositionRoom(rooms, "group:chat", sink)
+	rooms.rooms["group:chat"].ready = make(chan struct{})
+	rooms.checkAll(context.Background())
+	if len(sink.events) != 0 {
+		t.Fatalf("events = %+v, want none", sink.events)
+	}
 }

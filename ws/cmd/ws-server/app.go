@@ -74,7 +74,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	presenceConfig.Grace = cfg.PresenceGrace
 	presenceConfig.Timeout = cfg.APITimeout
 	var gateways *fleet.Fleet
-	tracker := presence.NewTracker(presenceStore, groupAuth, func() string { return gateways.ID() }, presenceConfig, logger)
+	tracker := presence.NewTracker(presenceStore, groupAuth, func() (string, bool) { return gateways.PresenceIdentity() }, presenceConfig, logger)
 	gateways = fleet.New(redis, tracker, fleet.Config{ConnectionLimit: 10, Heartbeat: cfg.GatewayHeartbeat, TTL: cfg.GatewayTTL, Timeout: cfg.APITimeout, OnHeartbeat: metrics.RecordHeartbeat}, logger)
 	background, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
 	watchers := presence.NewHub(background, presenceStore, groupAuth, presenceConfig, logger, metrics.PresenceMetrics)

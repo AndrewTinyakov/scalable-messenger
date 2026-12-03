@@ -123,22 +123,8 @@ func (r *Rooms) Join(ctx context.Context, connection Recipient, name, chatID, ep
 		return err
 	}
 	defer member.joinMu.Unlock()
-	select {
-	case <-entry.ready:
-	case <-ctx.Done():
-		r.leaveMemberChat(connection, entry, member, chatID)
-		return ctx.Err()
-	}
-	entry.mu.Lock()
-	feedErr := entry.err
-	left := entry.state == roomRetired || entry.members[connection] != member || member.hasLeft()
-	entry.mu.Unlock()
-	if left {
-		return errMembershipLeft
-	}
-	if feedErr != nil {
-		r.leaveMemberChat(connection, entry, member, chatID)
-		return feedErr
+	if err := r.awaitCurrentFeed(ctx, connection, entry, member, chatID); err != nil {
+		return err
 	}
 	var replayEvents []protocol.Event
 	if epoch != "" && streamID != "" {
@@ -178,6 +164,35 @@ func (r *Rooms) Join(ctx context.Context, connection Recipient, name, chatID, ep
 		return errMembershipLeft
 	}
 	return nil
+}
+
+func (r *Rooms) awaitCurrentFeed(ctx context.Context, connection Recipient, entry *localRoom, member *roomMember, chatID string) error {
+	for {
+		entry.mu.Lock()
+		ready := entry.ready
+		entry.mu.Unlock()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			r.leaveMemberChat(connection, entry, member, chatID)
+			return ctx.Err()
+		}
+		entry.mu.Lock()
+		current := entry.ready == ready
+		feedErr := entry.err
+		left := entry.state == roomRetired || entry.members[connection] != member || member.hasLeft()
+		entry.mu.Unlock()
+		if left {
+			return errMembershipLeft
+		}
+		if feedErr != nil {
+			r.leaveMemberChat(connection, entry, member, chatID)
+			return feedErr
+		}
+		if current {
+			return nil
+		}
+	}
 }
 
 func (r *Rooms) beginJoin(connection Recipient, name, chatID string) (*localRoom, *roomMember, error) {

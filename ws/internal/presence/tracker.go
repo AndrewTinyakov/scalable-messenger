@@ -3,8 +3,11 @@ package presence
 import (
 	"context"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"time"
+
+	"messenger/ws/internal/roomname"
 )
 
 type localUser struct {
@@ -16,7 +19,8 @@ type localUser struct {
 
 type Tracker struct {
 	store           Store
-	gateway         func() string
+	gateway         func() (string, bool)
+	sweepCursor     int
 	config          Config
 	logger          *slog.Logger
 	lastSeen        *lastSeen
@@ -28,9 +32,9 @@ type Tracker struct {
 	recentlyCleared map[string]time.Time
 }
 
-func NewTracker(store Store, recorder LastSeenRecorder, gateway func() string, config Config, logger *slog.Logger) *Tracker {
+func NewTracker(store Store, recorder LastSeenRecorder, gateway func() (string, bool), config Config, logger *slog.Logger) *Tracker {
 	return &Tracker{
-		store: store, gateway: gateway, config: config, logger: logger,
+		store: store, gateway: gateway, config: config, logger: logger, sweepCursor: rand.N(roomname.PresenceBuckets),
 		lastSeen:        newLastSeen(recorder, config, logger),
 		wake:            make(chan struct{}, 1),
 		users:           make(map[string]*localUser),
@@ -114,11 +118,7 @@ func (t *Tracker) RemoveGateway(ctx context.Context, gateway string) error {
 		if err != nil {
 			return err
 		}
-		offline := make(map[string]bool, len(users))
-		for _, userID := range users {
-			offline[userID] = false
-		}
-		for _, err := range t.store.SetPresence(ctx, gateway, offline) {
+		if err := t.store.RetirePresenceGateway(ctx, gateway, users); err != nil {
 			return err
 		}
 		if cursor = next; cursor == 0 {
@@ -135,6 +135,8 @@ func (t *Tracker) Run(ctx context.Context) {
 	defer retry.Stop()
 	active := time.NewTicker(t.config.LastSeenActive)
 	defer active.Stop()
+	leases := time.NewTicker(t.config.LeaseSweep)
+	defer leases.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -146,7 +148,22 @@ func (t *Tracker) Run(ctx context.Context) {
 			t.writePending(ctx)
 		case now := <-active.C:
 			t.refresh(now)
+		case <-leases.C:
+			t.expireLeases(ctx)
 		}
+	}
+}
+
+func (t *Tracker) expireLeases(ctx context.Context) {
+	buckets := make([]int, t.config.LeaseBuckets)
+	for i := range buckets {
+		buckets[i] = (t.sweepCursor + i) % roomname.PresenceBuckets
+	}
+	t.sweepCursor = (t.sweepCursor + len(buckets)) % roomname.PresenceBuckets
+	sweepCtx, cancel := context.WithTimeout(ctx, t.config.Timeout)
+	defer cancel()
+	if _, err := t.store.ExpirePresenceLeases(sweepCtx, buckets); err != nil {
+		t.logger.Warn("expire presence leases", "error", err)
 	}
 }
 
@@ -161,8 +178,19 @@ func (t *Tracker) writePending(ctx context.Context) {
 	batch := t.pending
 	t.pending = make(map[string]bool)
 	t.mu.Unlock()
+	gateway, current := t.gateway()
+	if !current {
+		t.mu.Lock()
+		for userID, online := range batch {
+			if _, newer := t.pending[userID]; !newer {
+				t.pending[userID] = online
+			}
+		}
+		t.mu.Unlock()
+		return
+	}
 	writeCtx, cancel := context.WithTimeout(ctx, t.config.Timeout)
-	failed := t.store.SetPresence(writeCtx, t.gateway(), batch)
+	failed := t.store.SetPresence(writeCtx, gateway, batch)
 	cancel()
 	t.mu.Lock()
 	defer t.mu.Unlock()

@@ -20,6 +20,7 @@ type batchPositionReader interface {
 
 type positionCandidate struct {
 	entry      *localRoom
+	ready      chan struct{}
 	epoch      string
 	last       string
 	lastLiveAt time.Time
@@ -120,17 +121,17 @@ func (r *Rooms) checkAll(ctx context.Context) {
 }
 
 func (r *Rooms) quietPosition(entry *localRoom) (positionCandidate, bool) {
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
 	select {
 	case <-entry.ready:
 	default:
 		return positionCandidate{}, false
 	}
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
 	if entry.state == roomRetired || entry.err != nil || (r.checkInterval > 0 && time.Since(entry.lastLiveAt) < r.checkInterval) {
 		return positionCandidate{}, false
 	}
-	return positionCandidate{entry: entry, epoch: entry.epoch, last: entry.lastID, lastLiveAt: entry.lastLiveAt}, true
+	return positionCandidate{entry: entry, ready: entry.ready, epoch: entry.epoch, last: entry.lastID, lastLiveAt: entry.lastLiveAt}, true
 }
 
 func (r *Rooms) checkPositions(ctx context.Context, candidates []positionCandidate) {
@@ -171,7 +172,7 @@ func (r *Rooms) applyPosition(ctx context.Context, candidate positionCandidate, 
 	entry.positionMu.Lock()
 	defer entry.positionMu.Unlock()
 	entry.mu.Lock()
-	if entry.state == roomRetired || entry.epoch != candidate.epoch || entry.lastID != candidate.last || !entry.lastLiveAt.Equal(candidate.lastLiveAt) {
+	if entry.state == roomRetired || entry.ready != candidate.ready || entry.epoch != candidate.epoch || entry.lastID != candidate.last || !entry.lastLiveAt.Equal(candidate.lastLiveAt) {
 		entry.mu.Unlock()
 		return
 	}

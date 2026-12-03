@@ -203,8 +203,14 @@ func TestGroupRemovalRevokesRemovedMemberAndNotifiesRemainingMembers(t *testing.
 	event := protocol.Event{Type: protocol.EventMemberRemoved, Room: roomname.Group(raceChatID), ChatID: raceChatID, MemberID: raceChatID}
 	removed.Enqueue(event)
 	other.Enqueue(event)
-	if removed.subscriptions.room(raceChatID) != "" || other.subscriptions.room(raceChatID) == "" || len(removed.out) != removedBefore || len(other.out) != otherBefore+1 {
+	if removed.subscriptions.room(raceChatID) != "" || other.subscriptions.room(raceChatID) == "" || len(removed.out) != removedBefore+1 || len(other.out) != otherBefore+1 {
 		t.Fatal("group removal did not revoke only the removed member and notify the remaining member")
+	}
+	for range removedBefore {
+		<-removed.out
+	}
+	if expired := (<-removed.out).frame.Event(); expired.Type != protocol.EventSubscriptionExpired || expired.ChatID != raceChatID {
+		t.Fatalf("removed member signal = %+v, want subscription_expired so a still-authorized stream can resubscribe", expired)
 	}
 	<-other.out
 	got := <-other.out
@@ -355,5 +361,37 @@ func TestDeniedGroupRenewalLeavesJoinedRoom(t *testing.T) {
 			}
 			connection.Close()
 		})
+	}
+}
+
+func TestDelayedPersonalRemovalFencesTheGrantThenLetsAnAuthorizedStreamResubscribe(t *testing.T) {
+	rooms := &raceRooms{}
+	authorizations := 0
+	connection := newRaceConnection(t, rooms, groupAuthorizerFunc(func(context.Context, string, string) (string, error) {
+		authorizations++
+		return roomname.Group(raceChatID), nil
+	}))
+	subscribe := protocol.Frame{Type: protocol.FrameSubscribe, Kind: protocol.ChatGroup, ChatID: raceChatID}
+	if err := connection.handle(subscribe); err != nil {
+		t.Fatal(err)
+	}
+	for len(connection.out) > 0 {
+		<-connection.out
+	}
+	connection.Enqueue(protocol.Event{Type: protocol.EventMemberRemoved, Room: roomname.User(raceChatID), ChatID: raceChatID, MemberID: raceChatID})
+	connection.Enqueue(protocol.Event{Type: protocol.EventMessageSaved, Room: roomname.Group(raceChatID), ChatID: raceChatID})
+	var types []protocol.EventType
+	for len(connection.out) > 0 {
+		types = append(types, (<-connection.out).frame.Event().Type)
+	}
+	if len(types) != 2 || types[0] != protocol.EventMemberRemoved || types[1] != protocol.EventSubscriptionExpired {
+		t.Fatalf("frames after removal = %v, want member_removed then subscription_expired and no old-grant delivery", types)
+	}
+	before := authorizations
+	if err := connection.handle(subscribe); err != nil {
+		t.Fatal(err)
+	}
+	if authorizations == before || connection.subscriptions.room(raceChatID) == "" {
+		t.Fatalf("resubscribe authorizations = %d, room = %q, want the normal subscription authorization to restore the stream", authorizations-before, connection.subscriptions.room(raceChatID))
 	}
 }

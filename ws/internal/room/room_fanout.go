@@ -130,15 +130,19 @@ func (r *Rooms) failRoomEntry(entry *localRoom, reason monitoring.RoomFailureRea
 	}
 	targets := entry.targetsLocked(true)
 	entry.mu.Unlock()
+	r.failTargets(entry.name, targets, reason, cause)
+}
+
+func (r *Rooms) failTargets(name string, targets []roomTarget, reason monitoring.RoomFailureReason, cause error) {
 	staleRecorded := false
 	for _, target := range targets {
 		if target.member.hasLeft() {
 			continue
 		}
 		if !staleRecorded {
-			r.recordStaleRoom(entry.name, reason, len(targets), cause)
+			r.recordStaleRoom(name, reason, len(targets), cause)
 			staleRecorded = true
 		}
-		r.failRecipient(target.connection, entry.name, target.ids)
+		r.failRecipient(target.connection, name, target.ids)
 	}
 }

@@ -1,0 +1,166 @@
+package presence
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"messenger/ws/internal/redisroom"
+	"messenger/ws/internal/roomname"
+)
+
+type heldSnapshotStore struct {
+	*fakeStore
+	held    chan struct{}
+	entered chan struct{}
+}
+
+func (s *heldSnapshotStore) PresenceSnapshot(ctx context.Context, ids []string) (map[string]redisroom.PresenceState, map[int]int64, error) {
+	states, sequences, err := s.fakeStore.PresenceSnapshot(ctx, ids)
+	s.fakeStore.mu.Lock()
+	held := s.held
+	s.held = nil
+	s.fakeStore.mu.Unlock()
+	if held != nil {
+		close(s.entered)
+		<-held
+	}
+	return states, sequences, err
+}
+
+func watchedBucket(t *testing.T, hub *Hub, userID string) *bucket {
+	t.Helper()
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	b := hub.buckets[roomname.PresenceBucketOf(userID)]
+	if b == nil {
+		t.Fatal("bucket is not subscribed")
+	}
+	return b
+}
+
+func subjectState(hub *Hub, userID string) (redisroom.PresenceState, bool) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	s := hub.subjects[userID]
+	return s.state, s.known
+}
+
+func TestSnapshotFromALostFeedGenerationCannotOverwriteTheRecoveredState(t *testing.T) {
+	base := newFakeStore()
+	alice := user(1)
+	base.states[alice] = redisroom.PresenceState{Online: true, Version: 9}
+	store := &heldSnapshotStore{fakeStore: base}
+	hub := startHub(t, store, &fakeAuth{}, testConfig())
+	bob := newFakeWatcher()
+	if err := hub.Watch(context.Background(), bob, []string{alice}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	bob.next(t)
+	b := watchedBucket(t, hub, alice)
+	base.mu.Lock()
+	store.held, store.entered = make(chan struct{}), make(chan struct{})
+	held := store.held
+	base.mu.Unlock()
+	obsolete := make(chan error, 1)
+	go func() { obsolete <- hub.loadSnapshots(context.Background(), []string{alice}) }()
+	<-store.entered
+	hub.loseBucket(b)
+	if _, known := subjectState(hub, alice); known {
+		t.Fatal("a lost feed kept the subject's observation current")
+	}
+	base.mu.Lock()
+	base.states[alice] = redisroom.PresenceState{Online: false, Version: 2, LastSeen: 1}
+	base.mu.Unlock()
+	hub.markBucketLive(b)
+	hub.reloadBucketSnapshot(context.Background(), b)
+	close(held)
+	if err := <-obsolete; err != nil {
+		t.Fatal(err)
+	}
+	state, known := subjectState(hub, alice)
+	if !known || state.Online || state.Version != 2 {
+		t.Fatalf("state = %+v known=%v, want the rolled-back offline state from the current generation", state, known)
+	}
+}
+
+func TestWatchWaitsForTheCurrentFeedGenerationAfterLoss(t *testing.T) {
+	store := newFakeStore()
+	alice := user(1)
+	carol := ""
+	for i := 2; carol == ""; i++ {
+		if roomname.PresenceBucketOf(user(i)) == roomname.PresenceBucketOf(alice) {
+			carol = user(i)
+		}
+	}
+	hub := startHub(t, store, &fakeAuth{}, testConfig())
+	bob := newFakeWatcher()
+	if err := hub.Watch(context.Background(), bob, []string{alice}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	bob.next(t)
+	hub.loseBucket(watchedBucket(t, hub, alice))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := hub.Watch(ctx, bob, []string{carol}, nil, false); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("watch on a lost feed = %v, want a wait for the recovered feed", err)
+	}
+}
+
+func TestSweepSkipsARecoveringBucketWithoutBlockingDelivery(t *testing.T) {
+	store := newFakeStore()
+	alice := user(1)
+	hub := startHub(t, store, &fakeAuth{}, testConfig())
+	bob := newFakeWatcher()
+	if err := hub.Watch(context.Background(), bob, []string{alice}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	bob.next(t)
+	hub.loseBucket(watchedBucket(t, hub, alice))
+	store.mu.Lock()
+	snapshots := store.snapshots
+	store.mu.Unlock()
+	started := time.Now()
+	hub.sweep(time.Now())
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("sweep waited %v on a recovering bucket", elapsed)
+	}
+	time.Sleep(50 * time.Millisecond)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.snapshots != snapshots {
+		t.Fatalf("snapshots = %d, want no load while the bucket recovers", store.snapshots-snapshots)
+	}
+}
+
+func TestBackgroundRenewalsShareTheGatewayLimit(t *testing.T) {
+	store := newFakeStore()
+	auth := &fakeAuth{}
+	config := testConfig()
+	config.Background = 1
+	hub := startHub(t, store, auth, config)
+	bob, carol := newFakeWatcher(), newFakeWatcher()
+	for _, w := range []*fakeWatcher{bob, carol} {
+		if err := hub.Watch(context.Background(), w, []string{user(1)}, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		w.next(t)
+	}
+	auth.mu.Lock()
+	release := make(chan struct{})
+	auth.visibilityReplyHold = release
+	before := len(auth.calls)
+	auth.mu.Unlock()
+	hub.Revalidate(bob)
+	hub.Revalidate(carol)
+	time.Sleep(100 * time.Millisecond)
+	auth.mu.Lock()
+	inFlight := len(auth.calls) - before
+	auth.mu.Unlock()
+	if inFlight != 1 {
+		t.Fatalf("background authorizations started = %d, want 1 within the limit", inFlight)
+	}
+	close(release)
+	waitHeld(auth, func() bool { return len(auth.calls)-before < 2 })
+}

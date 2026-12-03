@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var ErrRenewing = errors.New("gateway is restoring its connection counts")
+var ErrRenewing = errors.New("gateway is registering a new identity")
 
 type Store interface {
 	AdmitConnection(context.Context, string, string, int) (bool, error)
@@ -33,6 +33,7 @@ type Config struct {
 	Heartbeat       time.Duration
 	TTL             time.Duration
 	Timeout         time.Duration
+	RepairBudget    int
 	OnHeartbeat     func(time.Time)
 }
 
@@ -50,6 +51,13 @@ type Fleet struct {
 	dirty         map[string]bool
 	locks         map[string]*cancellableUserLock
 	retired       []string
+	acceptedBeat  time.Time
+	repair        countRepair
+}
+
+type countRepair struct {
+	requested bool
+	queue     []string
 }
 
 type renewalPhase uint8
@@ -57,7 +65,6 @@ type renewalPhase uint8
 const (
 	renewalNone renewalPhase = iota
 	renewalRegistering
-	renewalRestoring
 )
 
 type cancellableUserLock struct {
@@ -82,6 +89,20 @@ func (f *Fleet) ID() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.id
+}
+
+func (f *Fleet) PresenceIdentity() (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	freshFor := f.config.TTL - min(f.config.Timeout, f.config.TTL/2)
+	fresh := !f.acceptedBeat.IsZero() && time.Since(f.acceptedBeat) < freshFor
+	return f.id, fresh && f.renewal == renewalNone
+}
+
+func (f *Fleet) requestRepair() {
+	f.mu.Lock()
+	f.repair.requested = true
+	f.mu.Unlock()
 }
 
 func (f *Fleet) lockUser(ctx context.Context, userID string) (func(), error) {
@@ -129,6 +150,9 @@ func (f *Fleet) Admit(ctx context.Context, userID string) (bool, error) {
 	id := f.id
 	f.mu.Unlock()
 	admitted, err := f.store.AdmitConnection(ctx, userID, id, f.config.ConnectionLimit)
+	if err != nil {
+		f.requestRepair()
+	}
 	if err != nil || !admitted {
 		f.Release(userID)
 	}
@@ -183,23 +207,82 @@ func (f *Fleet) writeCounts(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-f.wake:
+			f.writeDirty(ctx)
 		case <-retry.C:
+			f.writeDirty(ctx)
+			f.repairCounts(ctx)
 		}
-		f.mu.Lock()
-		users := make([]string, 0, len(f.dirty))
-		for userID := range f.dirty {
-			users = append(users, userID)
-		}
-		f.mu.Unlock()
-		for _, userID := range users {
-			f.writeUserCount(ctx, userID)
-		}
-		f.mu.Lock()
-		if f.renewal == renewalRestoring && len(f.dirty) == 0 {
-			f.renewal = renewalNone
-		}
-		f.mu.Unlock()
 	}
+}
+
+func (f *Fleet) writeDirty(ctx context.Context) {
+	f.mu.Lock()
+	users := make([]string, 0, len(f.dirty))
+	for userID := range f.dirty {
+		users = append(users, userID)
+	}
+	f.mu.Unlock()
+	for _, userID := range users {
+		f.writeUserCount(ctx, userID)
+	}
+}
+
+func (f *Fleet) repairCounts(ctx context.Context) {
+	f.mu.Lock()
+	start := f.repair.requested && len(f.repair.queue) == 0
+	if start {
+		f.repair.requested = false
+	}
+	id := f.id
+	f.mu.Unlock()
+	if start {
+		f.queueRepair(ctx, id)
+	}
+	f.mu.Lock()
+	budget := min(len(f.repair.queue), f.repairBudget())
+	batch := f.repair.queue[:budget:budget]
+	f.repair.queue = f.repair.queue[budget:]
+	f.mu.Unlock()
+	for _, userID := range batch {
+		f.writeUserCount(ctx, userID)
+	}
+}
+
+func (f *Fleet) repairBudget() int {
+	if f.config.RepairBudget > 0 {
+		return f.config.RepairBudget
+	}
+	return 256
+}
+
+func (f *Fleet) queueRepair(ctx context.Context, id string) {
+	users := make(map[string]bool)
+	for _, userID := range f.localUsers() {
+		users[userID] = true
+	}
+	var cursor uint64
+	for {
+		pageCtx, cancel := context.WithTimeout(ctx, f.config.Timeout)
+		page, next, err := f.store.GatewayUsers(pageCtx, id, cursor)
+		cancel()
+		if err != nil {
+			f.requestRepair()
+			break
+		}
+		for _, userID := range page {
+			users[userID] = true
+		}
+		if cursor = next; cursor == 0 {
+			break
+		}
+	}
+	queue := make([]string, 0, len(users))
+	for userID := range users {
+		queue = append(queue, userID)
+	}
+	f.mu.Lock()
+	f.repair.queue = append(f.repair.queue, queue...)
+	f.mu.Unlock()
 }
 
 func (f *Fleet) writeUserCount(ctx context.Context, userID string) {
@@ -219,6 +302,7 @@ func (f *Fleet) writeUserCount(ctx context.Context, userID string) {
 	if err != nil {
 		f.mu.Lock()
 		f.dirty[userID] = true
+		f.repair.requested = true
 		f.mu.Unlock()
 	}
 }
@@ -268,19 +352,24 @@ func (f *Fleet) renewRegistrationWithAdmissionBlocked(ctx context.Context) bool 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.renewal = renewalRestoring
-	for userID := range f.counts {
-		f.dirty[userID] = true
-	}
+	f.renewal = renewalNone
+	f.repair.requested = true
+	f.repair.queue = nil
 	return true
 }
 
 func (f *Fleet) beat(ctx context.Context, id string) (bool, bool, error) {
 	beatCtx, cancel := context.WithTimeout(ctx, f.config.Timeout)
 	defer cancel()
+	sent := time.Now()
 	registered, dead, err := f.store.Heartbeat(beatCtx, id, f.config.TTL)
-	if err == nil && !dead && f.config.OnHeartbeat != nil {
-		f.config.OnHeartbeat(time.Now())
+	if err == nil && !dead {
+		f.mu.Lock()
+		f.acceptedBeat = sent
+		f.mu.Unlock()
+		if f.config.OnHeartbeat != nil {
+			f.config.OnHeartbeat(time.Now())
+		}
 	}
 	return registered, dead, err
 }
@@ -341,9 +430,15 @@ func (f *Fleet) localUsers() []string {
 }
 
 func (f *Fleet) clean(ctx context.Context, gateway string, users []string) error {
-	if err := f.state.RemoveGateway(ctx, gateway); err != nil {
+	presenceErr := f.state.RemoveGateway(ctx, gateway)
+	countErr := f.clearCounts(ctx, gateway, users)
+	if err := errors.Join(presenceErr, countErr); err != nil {
 		return err
 	}
+	return f.write(ctx, func(ctx context.Context) error { return f.store.ForgetGateway(ctx, gateway) })
+}
+
+func (f *Fleet) clearCounts(ctx context.Context, gateway string, users []string) error {
 	clearCountsUnderUserLocks := func(users []string) error {
 		for _, userID := range users {
 			unlock, err := f.lockUser(ctx, userID)
@@ -373,8 +468,7 @@ func (f *Fleet) clean(ctx context.Context, gateway string, users []string) error
 			return err
 		}
 		if cursor = next; cursor == 0 {
-			break
+			return nil
 		}
 	}
-	return f.write(ctx, func(ctx context.Context) error { return f.store.ForgetGateway(ctx, gateway) })
 }

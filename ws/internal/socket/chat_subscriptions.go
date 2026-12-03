@@ -103,18 +103,21 @@ func (subscriptions *chatSubscriptions) revoke(chatID string) {
 	subscriptions.revokeGrant(chatID, nil)
 }
 
-func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *groupGrant) {
+func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *groupGrant) bool {
 	connection := subscriptions.connection
 	connection.mu.Lock()
 	if expected != nil && subscriptions.groups[chatID] != expected {
 		connection.mu.Unlock()
-		return
+		return false
 	}
 	room, grant := subscriptions.removeLocked(chatID)
+	closed := connection.state == lifecycleClosed
 	connection.mu.Unlock()
-	if room != "" {
-		subscriptions.roomCoordinator.LeaveChat(subscriptions.recipient(grant), room, chatID)
+	if room == "" {
+		return false
 	}
+	subscriptions.roomCoordinator.LeaveChat(subscriptions.recipient(grant), room, chatID)
+	return !closed
 }
 
 func (subscriptions *chatSubscriptions) beginGroupAuthorization(chatID string) *groupGrant {

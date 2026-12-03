@@ -46,6 +46,8 @@ type watch struct {
 	countChat       string
 	countGeneration uint64
 	resolving       uint64
+	countQueued     bool
+	countRunning    bool
 }
 
 type Hub struct {
@@ -62,15 +64,27 @@ type Hub struct {
 	watches  map[Watcher]*watch
 	pending  map[*watch]struct{}
 	hot      map[*subject]struct{}
+	slots    chan struct{}
 }
 
 func NewHub(ctx context.Context, store Store, auth Authorizer, config Config, logger *slog.Logger, metrics *monitoring.PresenceMetrics) *Hub {
 	return &Hub{
 		store: store, auth: auth, config: config, logger: logger, metrics: metrics, ctx: ctx,
 		subjects: make(map[string]*subject), buckets: make(map[int]*bucket), watches: make(map[Watcher]*watch),
-		pending: make(map[*watch]struct{}), hot: make(map[*subject]struct{}),
+		pending: make(map[*watch]struct{}), hot: make(map[*subject]struct{}), slots: make(chan struct{}, max(1, config.Background)),
 	}
 }
+
+func (h *Hub) acquireBackground(ctx context.Context) error {
+	select {
+	case h.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *Hub) releaseBackground() { <-h.slots }
 
 func (h *Hub) Run() {
 	ctx := h.ctx
@@ -345,9 +359,7 @@ func (h *Hub) renew(r renewal) {
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
-		ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
-		defer cancel()
-		visibility, err := h.auth.PresenceVisibility(ctx, wt.watcher.PresenceSession(), ids)
+		visibility, err := h.authorizeInBackground(wt, ids)
 		if err != nil {
 			h.logger.Warn("renew presence grants", "error", err)
 		} else {
@@ -370,30 +382,36 @@ func (h *Hub) renew(r renewal) {
 	}()
 }
 
+func (h *Hub) authorizeInBackground(wt *watch, ids []string) (map[string]grpcauth.Visibility, error) {
+	if err := h.acquireBackground(h.ctx); err != nil {
+		return nil, err
+	}
+	defer h.releaseBackground()
+	ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
+	defer cancel()
+	return h.auth.PresenceVisibility(ctx, wt.watcher.PresenceSession(), ids)
+}
+
 func (h *Hub) sweep(now time.Time) {
 	h.mu.Lock()
-	var unknown []string
+	unknown := make(map[*bucket][]string)
 	for id, s := range h.subjects {
 		if !s.idleSince.IsZero() && now.Sub(s.idleSince) >= h.config.Linger {
 			delete(h.subjects, id)
 			h.forgetLocked(s)
 			continue
 		}
-		if !s.known && s.idleSince.IsZero() {
-			unknown = append(unknown, id)
+		if b := h.buckets[s.bucket]; !s.known && s.idleSince.IsZero() && b != nil && b.liveLocked() && !b.loading {
+			unknown[b] = append(unknown[b], id)
 		}
 	}
 	h.metrics.PresenceSubjects.Set(float64(len(h.subjects)))
-	type countRefresh struct {
-		wt     *watch
-		chatID string
-	}
 	var renewals []renewal
-	var counts []countRefresh
+	var counts []func()
 	for _, wt := range h.watches {
 		stale := wt.count == nil || !now.Before(wt.count.expires)
-		if wt.countChat != "" && stale && wt.resolving != wt.countGeneration {
-			counts = append(counts, countRefresh{wt, wt.countChat})
+		if wt.countChat != "" && stale && !wt.countRunning && wt.resolving != wt.countGeneration {
+			counts = append(counts, h.startCountRefreshLocked(wt, wt.countChat))
 		}
 		expired := false
 		for _, g := range wt.grants {
@@ -405,18 +423,38 @@ func (h *Hub) sweep(now time.Time) {
 			}
 		}
 	}
+	for b := range unknown {
+		b.loading = true
+	}
 	h.mu.Unlock()
 	for _, r := range renewals {
 		h.renew(r)
 	}
-	for _, c := range counts {
-		h.refreshCount(c.wt, c.chatID)
+	for _, refresh := range counts {
+		refresh()
 	}
-	if len(unknown) > 0 {
-		ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
-		if err := h.loadSnapshotsAfterSubscribe(ctx, unknown); err != nil {
-			h.logger.Warn("load presence", "error", err)
+	for b, ids := range unknown {
+		h.loadBucketInBackground(b, ids)
+	}
+}
+
+func (h *Hub) loadBucketInBackground(b *bucket, ids []string) {
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		defer func() {
+			h.mu.Lock()
+			b.loading = false
+			h.mu.Unlock()
+		}()
+		if err := h.acquireBackground(h.ctx); err != nil {
+			return
 		}
-		cancel()
-	}
+		defer h.releaseBackground()
+		ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
+		defer cancel()
+		if err := h.loadSnapshots(ctx, ids); err != nil {
+			h.logger.Warn("load presence", "bucket", b.id, "error", err)
+		}
+	}()
 }

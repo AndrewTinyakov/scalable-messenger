@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rotateCredentials } from '../entities/session/credentialRotation'
 import { App } from './App'
 
-const rotationKey = 'messenger.credentialRotation.v2'
+const attemptPrefix = 'messenger.credentialRotation.v3.'
 const restored = { userId: '01ARZ3NDEKTSV4RRFFQ69G5FAV', username: 'alice', deviceId: 'device' }
 
 let dom: JSDOM
@@ -13,7 +13,6 @@ let root: Root
 let container: HTMLDivElement
 let sessionRequests: ((value: Response) => void)[]
 let ticketRequests: ((value: Response) => void)[]
-let otherTabRevision = 0
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -49,12 +48,15 @@ async function recheckSession() {
   })
 }
 
-function otherTabWrites(attempts: Record<string, number>) {
-  const value = JSON.stringify({ revision: `other-${++otherTabRevision}`, attempts })
-  localStorage.setItem(rotationKey, value)
-  window.dispatchEvent(
-    new dom.window.StorageEvent('storage', { key: rotationKey, newValue: value }),
+function otherTabRecords(id: string, attempt: { pendingFor: number } | 'settled') {
+  const key = attemptPrefix + id
+  const value = JSON.stringify(
+    attempt === 'settled'
+      ? { phase: 'settled', at: Date.now() }
+      : { phase: 'pending', until: Date.now() + attempt.pendingFor },
   )
+  localStorage.setItem(key, value)
+  window.dispatchEvent(new dom.window.StorageEvent('storage', { key, newValue: value }))
 }
 
 beforeEach(() => {
@@ -148,7 +150,7 @@ describe('session restore across a password change', () => {
 
   it('keeps another tab on this device signed in until the rotating tab finishes', async () => {
     await signIn()
-    otherTabWrites({ a: Date.now() + 20000 })
+    otherTabRecords('a', { pendingFor: 20000 })
 
     await recheckSession()
     await act(async () => {
@@ -158,7 +160,7 @@ describe('session restore across a password change', () => {
     expect(signedOut()).toBe(false)
 
     await act(async () => {
-      otherTabWrites({})
+      otherTabRecords('a', 'settled')
     })
     expect(sessionRequests).toHaveLength(3)
     await act(async () => {
@@ -169,21 +171,21 @@ describe('session restore across a password change', () => {
 
   it('keeps waiting for a committed change when an overlapping change finishes first', async () => {
     await signIn()
-    const until = Date.now() + 20000
-    otherTabWrites({ committed: until, overlapping: until })
+    otherTabRecords('committed', { pendingFor: 20000 })
+    otherTabRecords('overlapping', { pendingFor: 20000 })
 
     await recheckSession()
     await act(async () => {
       sessionRequests[1](unauthorized())
     })
     await act(async () => {
-      otherTabWrites({ committed: until })
+      otherTabRecords('overlapping', 'settled')
     })
     expect(sessionRequests).toHaveLength(2)
     expect(signedOut()).toBe(false)
 
     await act(async () => {
-      otherTabWrites({})
+      otherTabRecords('committed', 'settled')
     })
     expect(sessionRequests).toHaveLength(3)
     await act(async () => {
@@ -194,7 +196,7 @@ describe('session restore across a password change', () => {
 
   it('keeps waiting for another tab when a change in this tab fails first', async () => {
     await signIn()
-    otherTabWrites({ committed: Date.now() + 20000 })
+    otherTabRecords('committed', { pendingFor: 20000 })
     const response = deferred<number>()
     const change = rotateCredentials(() => response.promise)
 
@@ -210,7 +212,7 @@ describe('session restore across a password change', () => {
     expect(signedOut()).toBe(false)
 
     await act(async () => {
-      otherTabWrites({})
+      otherTabRecords('committed', 'settled')
     })
     expect(sessionRequests).toHaveLength(3)
     await act(async () => {
@@ -223,7 +225,8 @@ describe('session restore across a password change', () => {
     await signIn()
     await recheckSession()
     await act(async () => {
-      otherTabWrites({})
+      otherTabRecords('finished', { pendingFor: 20000 })
+      otherTabRecords('finished', 'settled')
       sessionRequests[1](unauthorized())
     })
     expect(sessionRequests).toHaveLength(3)
@@ -235,7 +238,7 @@ describe('session restore across a password change', () => {
 
   it('signs out a device with no rotation in progress as soon as its session is revoked', async () => {
     await signIn()
-    otherTabWrites({})
+    otherTabRecords('earlier', 'settled')
 
     await recheckSession()
     await act(async () => {
@@ -269,7 +272,7 @@ describe('session restore across a password change', () => {
 
   it('stops waiting for a rotation abandoned by a closed tab at its deadline', async () => {
     await signIn()
-    otherTabWrites({ abandoned: Date.now() + 50 })
+    otherTabRecords('abandoned', { pendingFor: 50 })
 
     await recheckSession()
     await act(async () => {
@@ -285,5 +288,30 @@ describe('session restore across a password change', () => {
       sessionRequests[2](unauthorized())
     })
     expect(signedOut()).toBe(true)
+  })
+
+  it('stops waiting at its own deadline while newer abandoned changes keep starting', async () => {
+    await signIn()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      otherTabRecords('first', { pendingFor: 19000 })
+      await recheckSession()
+      await act(async () => {
+        sessionRequests[1](unauthorized())
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(18000)
+        otherTabRecords('second', { pendingFor: 19000 })
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+      expect(sessionRequests).toHaveLength(2)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600)
+      })
+      expect(sessionRequests).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

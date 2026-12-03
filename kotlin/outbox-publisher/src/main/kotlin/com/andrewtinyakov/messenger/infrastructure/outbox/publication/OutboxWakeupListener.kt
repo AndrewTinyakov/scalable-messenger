@@ -7,6 +7,10 @@ import org.jooq.impl.DSL
 import org.postgresql.PGConnection
 import org.slf4j.LoggerFactory
 import java.sql.Connection
+import java.sql.SQLException
+import java.time.Duration
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal class OutboxWakeupListener(
     private val connections: OutboxListenConnections,
@@ -14,67 +18,96 @@ internal class OutboxWakeupListener(
     private val properties: OutboxPublisherProperties,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
+    private val thread = Thread.ofPlatform().name("outbox-listener").daemon(true).unstarted(::run)
+    private val watchdog = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread.ofPlatform().name("outbox-listener-watchdog").daemon(true).unstarted(task)
+    }
+    private val readDeadline = properties.pollInterval + properties.listenTimeout.multipliedBy(2)
 
     @Volatile
-    private var thread: Thread? = null
+    private var stopping = false
 
-    private val listening: Boolean
-        get() = thread === Thread.currentThread()
+    @Volatile
+    private var connection: Connection? = null
 
     fun start() {
-        val created = Thread.ofPlatform().name("outbox-listener").daemon(true).unstarted(::run)
-        thread = created
-        created.start()
+        thread.start()
     }
 
     fun stop() {
-        val current = thread ?: return
-        thread = null
-        current.interrupt()
-        try {
-            current.join(properties.workerJoinTimeout)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        stopping = true
+        connection?.let(::abort)
+        thread.interrupt()
+        var interrupted = false
+        while (thread.isAlive) {
+            try {
+                thread.join()
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
         }
+        watchdog.shutdownNow()
+        if (interrupted) Thread.currentThread().interrupt()
     }
 
     private fun run() {
-        while (listening) {
+        while (!stopping) {
             try {
-                connections.open().use { connection ->
-                    listen(connection)
-                    wakeup.signal()
-                    awaitNotifications(connection)
+                connections.open().use { opened ->
+                    connection = opened
+                    if (!stopping) listen(opened)
                 }
             } catch (_: InterruptedException) {
                 return
             } catch (error: Exception) {
-                if (!listening) return
+                if (stopping) return
                 logger.warn("Outbox listen connection failed; claims continue on the poll interval", error)
                 try {
                     Thread.sleep(properties.pollInterval)
                 } catch (_: InterruptedException) {
                     return
                 }
+            } finally {
+                connection = null
             }
         }
     }
 
     private fun listen(connection: Connection) {
-        connection.autoCommit = true
-        PostgresStatements.execute(connection, PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL)))
-    }
-
-    private fun awaitNotifications(connection: Connection) {
+        bounded(connection) {
+            connection.autoCommit = true
+            PostgresStatements.execute(connection, PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL)))
+        }
+        wakeup.signal()
         val postgres = connection.unwrap(PGConnection::class.java)
         val validationSeconds = properties.listenTimeout.toSeconds().toInt()
-        while (listening) {
-            val notifications = postgres.getNotifications(properties.pollInterval.toMillis().toInt())
+        var verifiedAt = System.nanoTime()
+        while (!stopping) {
+            val notifications = bounded(connection) { postgres.getNotifications(properties.pollInterval.toMillis().toInt()) }
             if (!notifications.isNullOrEmpty()) {
                 wakeup.signal()
-            } else {
-                check(connection.isValid(validationSeconds)) { "Outbox listen connection stopped responding" }
+                verifiedAt = System.nanoTime()
+            } else if (Duration.ofNanos(System.nanoTime() - verifiedAt) >= properties.listenTimeout && !stopping) {
+                check(bounded(connection) { connection.isValid(validationSeconds) }) { "Outbox listen connection stopped responding" }
+                verifiedAt = System.nanoTime()
             }
+        }
+    }
+
+    private fun <T> bounded(connection: Connection, action: () -> T): T {
+        val deadline = watchdog.schedule({ abort(connection) }, readDeadline.toMillis(), TimeUnit.MILLISECONDS)
+        try {
+            return action()
+        } finally {
+            deadline.cancel(false)
+        }
+    }
+
+    private fun abort(connection: Connection) {
+        try {
+            connection.abort(Runnable::run)
+        } catch (error: SQLException) {
+            logger.debug("Outbox listen connection abort failed", error)
         }
     }
 }

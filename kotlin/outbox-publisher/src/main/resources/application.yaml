@@ -51,6 +51,7 @@ messenger:
     concurrency: 16
     batch-bytes: 4194304
     publish-timeout-ms: 1000
+    listen-timeout: 5s
 management:
   metrics:
     distribution:

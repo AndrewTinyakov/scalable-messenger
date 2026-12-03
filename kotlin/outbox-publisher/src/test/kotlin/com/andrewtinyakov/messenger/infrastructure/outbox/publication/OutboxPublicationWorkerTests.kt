@@ -8,7 +8,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.anyInt
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockingDetails
 import org.mockito.Mockito.never
@@ -127,10 +129,11 @@ class OutboxPublicationWorkerTests {
     }
 
     @Test
-    fun `claims keep the poll interval while the listen connection hangs and stop is not held by it`() {
+    fun `claims keep the poll interval while the listen connection hangs and the worker owns it until it exits`() {
         val publication = mock(OutboxPublicationService::class.java)
         val claims = CountDownLatch(5)
-        val opening = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val reopened = CountDownLatch(1)
         val release = CountDownLatch(1)
         `when`(publication.publishBatch()).thenAnswer {
             claims.countDown()
@@ -138,7 +141,7 @@ class OutboxPublicationWorkerTests {
         }
         val publisher = OutboxPublicationWorker(
             {
-                opening.countDown()
+                if (opens.incrementAndGet() > 1) reopened.countDown()
                 while (release.count > 0) {
                     try {
                         release.await()
@@ -151,19 +154,93 @@ class OutboxPublicationWorkerTests {
             publication,
             OutboxPublisherProperties(pollInterval = Duration.ofMillis(100), workerJoinTimeout = Duration.ofMillis(200)),
         )
-        publisher.start()
         try {
-            assertTrue(opening.await(1, TimeUnit.SECONDS))
+            publisher.start()
             assertTrue(claims.await(2, TimeUnit.SECONDS))
             val stopping = System.nanoTime()
             publisher.stop()
             assertTrue(Duration.ofNanos(System.nanoTime() - stopping) < Duration.ofSeconds(1))
-            val claimsAfterStop = mockingDetails(publication).invocations.size
-            Thread.sleep(300)
-            assertEquals(claimsAfterStop, mockingDetails(publication).invocations.size)
+            publisher.start()
+            assertFalse(reopened.await(300, TimeUnit.MILLISECONDS))
+            assertEquals(1, opens.get())
+            release.countDown()
+            publisher.stop()
+            publisher.start()
+            assertTrue(reopened.await(1, TimeUnit.SECONDS))
         } finally {
             release.countDown()
+            publisher.stop()
         }
+    }
+
+    @Test
+    fun `a stalled notification read is aborted and the listener reconnects`() {
+        val stalled = MockListenConnection()
+        val healthy = MockListenConnection()
+        val opens = AtomicInteger()
+        val aborted = CountDownLatch(1)
+        val relistened = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        doAnswer {
+            aborted.countDown()
+            null
+        }.`when`(stalled.connection).abort(any())
+        `when`(stalled.postgres.getNotifications(100)).thenAnswer {
+            check(aborted.await(10, TimeUnit.SECONDS))
+            throw SQLException("connection aborted")
+        }
+        `when`(healthy.postgres.getNotifications(100)).thenAnswer {
+            relistened.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            emptyArray<PGNotification>()
+        }
+        `when`(healthy.connection.isValid(anyInt())).thenReturn(true)
+        val publisher = OutboxPublicationWorker(
+            { if (opens.incrementAndGet() == 1) stalled.connection else healthy.connection },
+            mock(OutboxPublicationService::class.java),
+            OutboxPublisherProperties(pollInterval = Duration.ofMillis(100), listenTimeout = Duration.ofSeconds(1)),
+        )
+        try {
+            publisher.start()
+            assertTrue(aborted.await(4, TimeUnit.SECONDS))
+            assertTrue(relistened.await(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            publisher.stop()
+        }
+        assertEquals(2, opens.get())
+    }
+
+    @Test
+    fun `stop aborts a blocked notification read instead of waiting for it`() {
+        val listen = MockListenConnection()
+        val reading = CountDownLatch(1)
+        val aborted = CountDownLatch(1)
+        doAnswer {
+            aborted.countDown()
+            null
+        }.`when`(listen.connection).abort(any())
+        `when`(listen.postgres.getNotifications(100)).thenAnswer {
+            reading.countDown()
+            check(aborted.await(10, TimeUnit.SECONDS))
+            throw SQLException("connection aborted")
+        }
+        val publisher = OutboxPublicationWorker(
+            { listen.connection },
+            mock(OutboxPublicationService::class.java),
+            OutboxPublisherProperties(pollInterval = Duration.ofMillis(100)),
+        )
+        try {
+            publisher.start()
+            assertTrue(reading.await(1, TimeUnit.SECONDS))
+            val stopping = System.nanoTime()
+            publisher.stop()
+            assertTrue(Duration.ofNanos(System.nanoTime() - stopping) < Duration.ofSeconds(1))
+        } finally {
+            aborted.countDown()
+            publisher.stop()
+        }
+        verify(listen.connection).close()
     }
 
     @Test
@@ -194,6 +271,7 @@ class OutboxPublicationWorkerTests {
             assertTrue(failures.await(2, TimeUnit.SECONDS))
             assertEquals(1, opens.get())
             verify(listen.connection, never()).close()
+            verify(listen.connection, never()).abort(any())
         } finally {
             publisher.stop()
         }
@@ -278,11 +356,11 @@ class OutboxPublicationWorkerTests {
         val publisher = OutboxPublicationWorker(
             { if (opens.incrementAndGet() == 1) unresponsive.connection else healthy.connection },
             mock(OutboxPublicationService::class.java),
-            OutboxPublisherProperties(pollInterval = Duration.ofMillis(100)),
+            OutboxPublisherProperties(pollInterval = Duration.ofMillis(100), listenTimeout = Duration.ofSeconds(1)),
         )
         publisher.start()
         try {
-            assertTrue(relistened.await(2, TimeUnit.SECONDS))
+            assertTrue(relistened.await(4, TimeUnit.SECONDS))
             verify(unresponsive.connection).close()
             assertEquals(
                 listOf(PostgresStatements.render(PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL)))),

@@ -94,6 +94,8 @@ func (s *fakeStore) RetirePresenceGateway(_ context.Context, _ string, users []s
 	return s.writeErr
 }
 
+func (s *fakeStore) FencePresenceGateway(context.Context, string) error { return nil }
+
 func (s *fakeStore) ExpirePresenceLeases(context.Context, []int) (int64, error) { return 0, nil }
 
 func (s *fakeStore) SubscribePresence(ctx context.Context, bucket int) (Feed, error) {

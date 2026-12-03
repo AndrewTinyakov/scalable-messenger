@@ -70,7 +70,13 @@ func (c *Connection) applyControlEvent(event protocol.Event, expected *groupGran
 	if event.Type == protocol.EventMemberRemoved {
 		if event.MemberID == c.session.UserID && (event.Room == roomname.User(c.session.UserID) || event.Room == roomname.Group(event.ChatID)) {
 			c.server.watchers.Revalidate(c)
-			if c.subscriptions.revokeGrant(event.ChatID, expected) {
+			revoked := c.subscriptions.revokeGrant(event.ChatID, expected)
+			switch {
+			case roomname.IsGroup(event.Room):
+				if revoked {
+					c.subscriptions.holdRemovalNotice(event.ChatID)
+				}
+			case c.subscriptions.takeRemovalNotice(event.ChatID) || revoked:
 				outcome.fencedChat = event.ChatID
 			}
 		}

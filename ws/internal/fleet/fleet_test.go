@@ -321,7 +321,14 @@ func TestFleetRemovesDeadGatewaysAndRenewsItsOwnIdentity(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("dead gateway was not removed")
 	}
-	eventually(t, func() bool { return store.total("bob") == 0 })
+	eventually(t, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return store.dead[crashed.ID()]
+	})
+	if store.total("bob") != 0 {
+		t.Fatal("dead gateway's counts were not cleared")
+	}
 	old := crashed.ID()
 	crashed.heartbeat(ctx)
 	if crashed.ID() == old {

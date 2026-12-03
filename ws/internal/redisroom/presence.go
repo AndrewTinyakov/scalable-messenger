@@ -175,6 +175,22 @@ func (c *Client) SetPresence(ctx context.Context, gateway string, active map[str
 	return failed
 }
 
+func (c *Client) FencePresenceGateway(ctx context.Context, gateway string) error {
+	until := time.Now().Add(presenceRetiredFence).UnixMilli()
+	pipe := c.redis.Pipeline()
+	commands := make([]*redis.IntCmd, 0, roomname.PresenceBuckets)
+	for b := range roomname.PresenceBuckets {
+		commands = append(commands, pipe.ZAdd(ctx, presenceBucketPrefix(b)+"retired", redis.Z{Score: float64(until), Member: gateway}))
+	}
+	_, _ = pipe.Exec(ctx)
+	for _, command := range commands {
+		if err := command.Err(); err != nil {
+			return fmt.Errorf("fence presence gateway: %w", err)
+		}
+	}
+	return nil
+}
+
 func (c *Client) RetirePresenceGateway(ctx context.Context, gateway string, users []string) error {
 	byBucket := make(map[int][]any)
 	for _, userID := range users {

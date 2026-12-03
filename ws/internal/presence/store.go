@@ -15,6 +15,7 @@ type Store interface {
 	SubscribePresence(context.Context, int) (Feed, error)
 	PresenceGatewayUsers(context.Context, string, uint64) ([]string, uint64, error)
 	ForgetPresenceGateway(context.Context, string) error
+	FencePresenceGateway(context.Context, string) error
 	RetirePresenceGateway(context.Context, string, []string) error
 	ExpirePresenceLeases(context.Context, []int) (int64, error)
 }

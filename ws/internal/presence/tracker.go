@@ -112,6 +112,9 @@ func (t *Tracker) signal() {
 func (t *Tracker) RemoveGateway(ctx context.Context, gateway string) error {
 	t.redisWriteMu.Lock()
 	defer t.redisWriteMu.Unlock()
+	if err := t.store.FencePresenceGateway(ctx, gateway); err != nil {
+		return err
+	}
 	var cursor uint64
 	for {
 		users, next, err := t.store.PresenceGatewayUsers(ctx, gateway, cursor)

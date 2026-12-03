@@ -46,9 +46,16 @@ type watch struct {
 	countChat       string
 	countGeneration uint64
 	resolving       uint64
-	countQueued     bool
-	countRunning    bool
+	countRefresh    countRefreshState
 }
+
+type countRefreshState uint8
+
+const (
+	countRefreshIdle countRefreshState = iota
+	countRefreshRunning
+	countRefreshRunningQueued
+)
 
 type Hub struct {
 	store    Store
@@ -410,7 +417,7 @@ func (h *Hub) sweep(now time.Time) {
 	var counts []func()
 	for _, wt := range h.watches {
 		stale := wt.count == nil || !now.Before(wt.count.expires)
-		if wt.countChat != "" && stale && !wt.countRunning && wt.resolving != wt.countGeneration {
+		if wt.countChat != "" && stale && wt.countRefresh == countRefreshIdle && wt.resolving != wt.countGeneration {
 			counts = append(counts, h.startCountRefreshLocked(wt, wt.countChat))
 		}
 		expired := false

@@ -203,14 +203,19 @@ func TestGroupRemovalRevokesRemovedMemberAndNotifiesRemainingMembers(t *testing.
 	event := protocol.Event{Type: protocol.EventMemberRemoved, Room: roomname.Group(raceChatID), ChatID: raceChatID, MemberID: raceChatID}
 	removed.Enqueue(event)
 	other.Enqueue(event)
-	if removed.subscriptions.room(raceChatID) != "" || other.subscriptions.room(raceChatID) == "" || len(removed.out) != removedBefore+1 || len(other.out) != otherBefore+1 {
+	if removed.subscriptions.room(raceChatID) != "" || other.subscriptions.room(raceChatID) == "" || len(removed.out) != removedBefore || len(other.out) != otherBefore+1 {
 		t.Fatal("group removal did not revoke only the removed member and notify the remaining member")
 	}
 	for range removedBefore {
 		<-removed.out
 	}
-	if expired := (<-removed.out).frame.Event(); expired.Type != protocol.EventSubscriptionExpired || expired.ChatID != raceChatID {
-		t.Fatalf("removed member signal = %+v, want subscription_expired so a still-authorized stream can resubscribe", expired)
+	removed.Enqueue(protocol.Event{Type: protocol.EventMemberRemoved, Room: roomname.User(raceChatID), ChatID: raceChatID, MemberID: raceChatID})
+	if len(removed.out) != 2 {
+		t.Fatalf("frames after the personal copy = %d, want member_removed then subscription_expired", len(removed.out))
+	}
+	first, second := (<-removed.out).frame.Event(), (<-removed.out).frame.Event()
+	if first.Type != protocol.EventMemberRemoved || second.Type != protocol.EventSubscriptionExpired || second.ChatID != raceChatID {
+		t.Fatalf("removed member frames = %s, %s, want member_removed then subscription_expired", first.Type, second.Type)
 	}
 	<-other.out
 	got := <-other.out

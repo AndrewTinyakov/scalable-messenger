@@ -58,11 +58,11 @@ func (h *Hub) startCountRefreshLocked(wt *watch, chatID string) func() {
 	if wt.count != nil {
 		wt.count.expires = time.Now()
 	}
-	wt.countQueued = true
-	if wt.countRunning {
+	if wt.countRefresh != countRefreshIdle {
+		wt.countRefresh = countRefreshRunningQueued
 		return func() {}
 	}
-	wt.countRunning = true
+	wt.countRefresh = countRefreshRunningQueued
 	return func() {
 		h.wg.Add(1)
 		go func() {
@@ -75,12 +75,12 @@ func (h *Hub) startCountRefreshLocked(wt *watch, chatID string) func() {
 
 func (h *Hub) refreshQueuedCount(wt *watch) bool {
 	h.mu.Lock()
-	if !wt.countQueued || h.watches[wt.watcher] != wt || wt.countChat == "" {
-		wt.countQueued, wt.countRunning = false, false
+	if wt.countRefresh != countRefreshRunningQueued || h.watches[wt.watcher] != wt || wt.countChat == "" {
+		wt.countRefresh = countRefreshIdle
 		h.mu.Unlock()
 		return false
 	}
-	wt.countQueued = false
+	wt.countRefresh = countRefreshRunning
 	chatID, generation, sent := wt.countChat, wt.countGeneration, unsentCount
 	if wt.count != nil {
 		sent = wt.count.sent
@@ -89,7 +89,7 @@ func (h *Hub) refreshQueuedCount(wt *watch) bool {
 	h.mu.Unlock()
 	if err := h.acquireBackground(h.ctx); err != nil {
 		h.mu.Lock()
-		wt.countRunning = false
+		wt.countRefresh = countRefreshIdle
 		h.mu.Unlock()
 		return false
 	}

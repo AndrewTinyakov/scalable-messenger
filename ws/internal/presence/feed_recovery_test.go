@@ -3,6 +3,7 @@ package presence
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -147,20 +148,31 @@ func TestBackgroundRenewalsShareTheGatewayLimit(t *testing.T) {
 		}
 		w.next(t)
 	}
-	auth.mu.Lock()
 	release := make(chan struct{})
+	var released sync.Once
+	releaseHeld := func() { released.Do(func() { close(release) }) }
+	t.Cleanup(releaseHeld)
+	auth.mu.Lock()
 	auth.visibilityReplyHold = release
 	before := len(auth.calls)
 	auth.mu.Unlock()
+	started := func() int {
+		auth.mu.Lock()
+		defer auth.mu.Unlock()
+		return len(auth.calls) - before
+	}
 	hub.Revalidate(bob)
 	hub.Revalidate(carol)
 	time.Sleep(100 * time.Millisecond)
-	auth.mu.Lock()
-	inFlight := len(auth.calls) - before
-	auth.mu.Unlock()
-	if inFlight != 1 {
+	if inFlight := started(); inFlight != 1 {
 		t.Fatalf("background authorizations started = %d, want 1 within the limit", inFlight)
 	}
-	close(release)
-	waitHeld(auth, func() bool { return len(auth.calls)-before < 2 })
+	releaseHeld()
+	deadline := time.Now().Add(2 * time.Second)
+	for started() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the queued renewal never ran after the slot was released")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }

@@ -180,3 +180,25 @@ func TestExpiredContributionClearsPresenceWithoutTheGatewayIndex(t *testing.T) {
 		t.Fatal("the lease sweep left an expired contribution online")
 	}
 }
+
+func TestFencedGatewayCannotWriteAUserItNeverIndexed(t *testing.T) {
+	client, _ := connectionTestClients(t)
+	ctx := context.Background()
+	users, bucket := presenceTestUsers(t, client, 1)
+	gateway := presenceTestGateway(t, client, bucket)
+	t.Cleanup(func() {
+		for b := range roomname.PresenceBuckets {
+			client.redis.ZRem(context.Background(), presenceBucketPrefix(b)+"retired", gateway)
+		}
+	})
+	if err := client.FencePresenceGateway(ctx, gateway); err != nil {
+		t.Fatal(err)
+	}
+	failed := client.SetPresence(ctx, gateway, map[string]bool{users[0]: true})
+	if !errors.Is(failed[users[0]], ErrPresenceFenced) {
+		t.Fatalf("delayed write for an unindexed user = %v, want the fence", failed)
+	}
+	if onlineState(t, client, users[0]) {
+		t.Fatal("a fenced gateway brought an unindexed user online")
+	}
+}

@@ -22,6 +22,7 @@ type chatSubscriptions struct {
 	groups           map[string]*groupGrant
 	leases           map[string]groupLease
 	leaseSerial      uint64
+	removalFenced    map[string]struct{}
 }
 
 type groupGrantState uint8
@@ -75,6 +76,7 @@ func newChatSubscriptions(connection *Connection) *chatSubscriptions {
 		subscribeLimiter: server.subscribeLimiter, groupAuthSlots: server.groupAuthSlots,
 		roomCoordinator: server.rooms, metrics: server.metrics,
 		rooms: make(map[string]string), groups: make(map[string]*groupGrant), leases: make(map[string]groupLease),
+		removalFenced: make(map[string]struct{}),
 	}
 }
 
@@ -96,6 +98,7 @@ func (subscriptions *chatSubscriptions) closeLocked() []*groupGrant {
 	}
 	clear(subscriptions.leases)
 	clear(subscriptions.groups)
+	clear(subscriptions.removalFenced)
 	return grants
 }
 
@@ -118,6 +121,24 @@ func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *gro
 	}
 	subscriptions.roomCoordinator.LeaveChat(subscriptions.recipient(grant), room, chatID)
 	return !closed
+}
+
+func (subscriptions *chatSubscriptions) holdRemovalNotice(chatID string) {
+	connection := subscriptions.connection
+	connection.mu.Lock()
+	defer connection.mu.Unlock()
+	if connection.state != lifecycleClosed {
+		subscriptions.removalFenced[chatID] = struct{}{}
+	}
+}
+
+func (subscriptions *chatSubscriptions) takeRemovalNotice(chatID string) bool {
+	connection := subscriptions.connection
+	connection.mu.Lock()
+	defer connection.mu.Unlock()
+	_, held := subscriptions.removalFenced[chatID]
+	delete(subscriptions.removalFenced, chatID)
+	return held
 }
 
 func (subscriptions *chatSubscriptions) beginGroupAuthorization(chatID string) *groupGrant {

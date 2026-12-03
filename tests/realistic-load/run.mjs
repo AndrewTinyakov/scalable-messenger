@@ -330,7 +330,6 @@ export class Run {
       case 'reconnect': {
         await device.connect();
         const chat = device.selected;
-        device.subscribe(chat);
         device.refreshPresence();
         device.backgroundTask('sidebar.initial', async () => {
           await delay(250, undefined, { signal: this.signal });
@@ -403,11 +402,13 @@ export class Run {
       case 'lookup': return device.get('/users', { query: this.manifest.devices[action.peer][0].username });
       case 'direct': return this.direct(device, action, due, { navigation, lifetime, startedDisconnected });
       case 'group': return this.group(device, action);
-      case 'logout': return device.session(async () => {
-        await device.change('/auth/logout', 'POST');
-        delete device.credentials.cookie;
-        await device.close();
-      });
+      case 'logout':
+        device.cancelConnectionRecovery();
+        return device.session(async () => {
+          await device.change('/auth/logout', 'POST');
+          delete device.credentials.cookie;
+          await device.close();
+        });
       case 'login': {
         const revision = device.appRevision;
         return device.session(async () => {
@@ -509,7 +510,7 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
     !metrics.counts.lagExceeded && !correctness.missing && !correctness.pending &&
     !correctness.duplicates && !correctness.durableMismatches && !correctness.durableUnverified && !correctness.recipientsMissing && !correctness.readPropagationMissing;
   return {
-    format: 'messenger-realistic-load-report-v2', driverRevision: 6, profile: plan.profile.name, seed: plan.seed, shard,
+    format: 'messenger-realistic-load-report-v2', driverRevision: 8, profile: plan.profile.name, seed: plan.seed, shard,
     users: plan.population.length, durationMs: plan.profile.durationMs,
     population: Object.fromEntries(plan.profile.personas.map(persona =>
       [persona.name, plan.population.filter(user => user.persona === persona.name).length])),

@@ -5,15 +5,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties
 import java.net.ServerSocket
+import java.net.Socket
 import java.sql.SQLException
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class OutboxListenConfigurationTests {
     @Test
     fun `the configured listen timeout bounds a stalled login even when the URL disables it`() {
         ServerSocket(0).use { server ->
-            val accepted = thread(isDaemon = true) { runCatching { server.accept() } }
+            val accepted = AtomicReference<Socket>()
+            val acceptor = thread(isDaemon = true) { runCatching { accepted.set(server.accept()) } }
             val connections = OutboxListenConfiguration().outboxListenConnections(
                 OutboxPublisherProperties(listenTimeout = Duration.ofSeconds(1)),
                 DataSourceProperties().apply {
@@ -26,7 +29,8 @@ class OutboxListenConfigurationTests {
             runCatching { connections.open() }.onSuccess { error("A stalled server cannot accept a login") }
                 .onFailure { assertTrue(it is SQLException, it.toString()) }
             assertTrue(Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(5))
-            accepted.interrupt()
+            acceptor.join(1000)
+            accepted.get()?.close()
         }
     }
 }

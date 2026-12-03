@@ -184,6 +184,7 @@ class OutboxPublicationWorkerTests {
         val late = MockListenConnection()
         val opening = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val stopRequested = CountDownLatch(1)
         val publisher = OutboxPublicationWorker(
             {
                 opening.countDown()
@@ -191,7 +192,7 @@ class OutboxPublicationWorkerTests {
                     try {
                         release.await()
                     } catch (_: InterruptedException) {
-                        continue
+                        stopRequested.countDown()
                     }
                 }
                 late.connection
@@ -203,6 +204,7 @@ class OutboxPublicationWorkerTests {
             publisher.start()
             assertTrue(opening.await(1, TimeUnit.SECONDS))
             publisher.stop()
+            assertTrue(stopRequested.await(1, TimeUnit.SECONDS))
             release.countDown()
             publisher.stop()
         } finally {

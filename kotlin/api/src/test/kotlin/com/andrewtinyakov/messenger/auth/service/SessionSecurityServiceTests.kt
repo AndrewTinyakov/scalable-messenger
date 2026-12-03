@@ -261,7 +261,7 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         val release = CountDownLatch(1)
         val rotation = concurrently {
             tx.execute {
-                checkNotNull(userRepository.lockPasswordHash(current.session.userId))
+                checkNotNull(userRepository.findPasswordHashForUpdate(current.session.userId))
                 locked.countDown()
                 check(release.await(10, TimeUnit.SECONDS))
                 passwordChangeService.changePassword(

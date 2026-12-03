@@ -43,7 +43,7 @@ class SessionManagementService(
         }
 
     private fun lockAccountForCaller(caller: AuthenticatedSession) {
-        userRepository.lockPasswordHash(userId = caller.userId) ?: callerRevoked()
+        userRepository.findPasswordHashForUpdate(userId = caller.userId) ?: callerRevoked()
         val current = sessionRepository.findSession(sessionId = caller.sessionId, now = OffsetDateTime.now(clock))
         if (current?.userId != caller.userId) callerRevoked()
     }

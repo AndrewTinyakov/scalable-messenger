@@ -5,13 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rotateCredentials } from '../entities/session/credentialRotation'
 import { App } from './App'
 
-const rotationKey = 'messenger.credentialRotation.v1'
+const rotationKey = 'messenger.credentialRotation.v2'
 const restored = { userId: '01ARZ3NDEKTSV4RRFFQ69G5FAV', username: 'alice', deviceId: 'device' }
 
 let dom: JSDOM
 let root: Root
 let container: HTMLDivElement
 let sessionRequests: ((value: Response) => void)[]
+let ticketRequests: ((value: Response) => void)[]
+let otherTabRevision = 0
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -47,8 +49,8 @@ async function recheckSession() {
   })
 }
 
-function otherTabWrites(rotation: { id: string; pendingUntil: number | null }) {
-  const value = JSON.stringify(rotation)
+function otherTabWrites(attempts: Record<string, number>) {
+  const value = JSON.stringify({ revision: `other-${++otherTabRevision}`, attempts })
   localStorage.setItem(rotationKey, value)
   window.dispatchEvent(
     new dom.window.StorageEvent('storage', { key: rotationKey, newValue: value }),
@@ -65,9 +67,13 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', dom.window.localStorage)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   sessionRequests = []
+  ticketRequests = []
   vi.stubGlobal('fetch', (input: string) => {
-    if (new URL(input, 'http://localhost').pathname.endsWith('/auth/session'))
+    const path = new URL(input, 'http://localhost').pathname
+    if (path.endsWith('/auth/session'))
       return new Promise<Response>((resolve) => sessionRequests.push(resolve))
+    if (path.endsWith('/auth/ws-ticket'))
+      return new Promise<Response>((resolve) => ticketRequests.push(resolve))
     return new Promise<Response>(() => {})
   })
   container = document.createElement('div')
@@ -82,12 +88,16 @@ afterEach(async () => {
 })
 
 describe('session restore across a password change', () => {
-  it('keeps this tab signed in when revocation reaches it before the replacement cookie', async () => {
+  it('restores the messenger when its socket is revoked before the replacement cookie arrives', async () => {
     await signIn()
+    expect(ticketRequests).toHaveLength(1)
     const response = deferred<number>()
     const change = rotateCredentials(() => response.promise)
 
-    await recheckSession()
+    await act(async () => {
+      ticketRequests[0](unauthorized())
+    })
+    expect(sessionRequests).toHaveLength(2)
     await act(async () => {
       sessionRequests[1](unauthorized())
     })
@@ -103,11 +113,20 @@ describe('session restore across a password change', () => {
       sessionRequests[2](Response.json(restored))
     })
     expect(signedOut()).toBe(false)
+    expect(ticketRequests).toHaveLength(2)
   })
 
-  it('keeps another tab on this device signed in until the rotating tab finishes', async () => {
+  it('keeps the rotating tab waiting when this browser cannot store the rotation', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => {
+        throw new dom.window.DOMException('Storage is full', 'QuotaExceededError')
+      },
+      removeItem: () => undefined,
+    })
     await signIn()
-    otherTabWrites({ id: 'rotation-a', pendingUntil: Date.now() + 20000 })
+    const response = deferred<number>()
+    const change = rotateCredentials(() => response.promise)
 
     await recheckSession()
     await act(async () => {
@@ -117,7 +136,81 @@ describe('session restore across a password change', () => {
     expect(signedOut()).toBe(false)
 
     await act(async () => {
-      otherTabWrites({ id: 'rotation-a', pendingUntil: null })
+      response.resolve(0)
+      await change
+    })
+    expect(sessionRequests).toHaveLength(3)
+    await act(async () => {
+      sessionRequests[2](Response.json(restored))
+    })
+    expect(signedOut()).toBe(false)
+  })
+
+  it('keeps another tab on this device signed in until the rotating tab finishes', async () => {
+    await signIn()
+    otherTabWrites({ a: Date.now() + 20000 })
+
+    await recheckSession()
+    await act(async () => {
+      sessionRequests[1](unauthorized())
+    })
+    expect(sessionRequests).toHaveLength(2)
+    expect(signedOut()).toBe(false)
+
+    await act(async () => {
+      otherTabWrites({})
+    })
+    expect(sessionRequests).toHaveLength(3)
+    await act(async () => {
+      sessionRequests[2](Response.json(restored))
+    })
+    expect(signedOut()).toBe(false)
+  })
+
+  it('keeps waiting for a committed change when an overlapping change finishes first', async () => {
+    await signIn()
+    const until = Date.now() + 20000
+    otherTabWrites({ committed: until, overlapping: until })
+
+    await recheckSession()
+    await act(async () => {
+      sessionRequests[1](unauthorized())
+    })
+    await act(async () => {
+      otherTabWrites({ committed: until })
+    })
+    expect(sessionRequests).toHaveLength(2)
+    expect(signedOut()).toBe(false)
+
+    await act(async () => {
+      otherTabWrites({})
+    })
+    expect(sessionRequests).toHaveLength(3)
+    await act(async () => {
+      sessionRequests[2](Response.json(restored))
+    })
+    expect(signedOut()).toBe(false)
+  })
+
+  it('keeps waiting for another tab when a change in this tab fails first', async () => {
+    await signIn()
+    otherTabWrites({ committed: Date.now() + 20000 })
+    const response = deferred<number>()
+    const change = rotateCredentials(() => response.promise)
+
+    await recheckSession()
+    await act(async () => {
+      sessionRequests[1](unauthorized())
+    })
+    await act(async () => {
+      response.reject(new Error('Your password was changed elsewhere. Try again.'))
+      await change.catch(() => undefined)
+    })
+    expect(sessionRequests).toHaveLength(2)
+    expect(signedOut()).toBe(false)
+
+    await act(async () => {
+      otherTabWrites({})
     })
     expect(sessionRequests).toHaveLength(3)
     await act(async () => {
@@ -130,7 +223,7 @@ describe('session restore across a password change', () => {
     await signIn()
     await recheckSession()
     await act(async () => {
-      otherTabWrites({ id: 'rotation-b', pendingUntil: null })
+      otherTabWrites({})
       sessionRequests[1](unauthorized())
     })
     expect(sessionRequests).toHaveLength(3)
@@ -142,7 +235,7 @@ describe('session restore across a password change', () => {
 
   it('signs out a device with no rotation in progress as soon as its session is revoked', async () => {
     await signIn()
-    otherTabWrites({ id: 'earlier-rotation', pendingUntil: null })
+    otherTabWrites({})
 
     await recheckSession()
     await act(async () => {
@@ -176,7 +269,7 @@ describe('session restore across a password change', () => {
 
   it('stops waiting for a rotation abandoned by a closed tab at its deadline', async () => {
     await signIn()
-    otherTabWrites({ id: 'abandoned', pendingUntil: Date.now() + 50 })
+    otherTabWrites({ abandoned: Date.now() + 50 })
 
     await recheckSession()
     await act(async () => {

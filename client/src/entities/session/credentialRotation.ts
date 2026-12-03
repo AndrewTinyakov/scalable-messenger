@@ -2,75 +2,97 @@ import { createUlid } from '../../shared/lib/id'
 
 const CREDENTIAL_ROTATION_WINDOW_MS = 20000
 
-const rotationKey = 'messenger.credentialRotation.v1'
+const rotationKey = 'messenger.credentialRotation.v2'
 
-type CredentialRotation = { id: string; pendingUntil: number | null }
+type PendingAttempts = Record<string, number>
 
-export type CredentialRotationObservation = { id: string | null; pending: boolean }
+type SharedRotations = { revision: string; attempts: PendingAttempts }
 
-let fallback: CredentialRotation | null = null
+export type CredentialRotationObservation = { revision: string; pending: boolean }
+
+const ownAttempts = new Map<string, number>()
+let ownRevision = ''
 const listeners = new Set<() => void>()
 
-function isRotation(value: unknown): value is CredentialRotation {
+function isSharedRotations(value: unknown): value is SharedRotations {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
+  const attempts = candidate.attempts
   return (
-    typeof candidate.id === 'string' &&
-    (candidate.pendingUntil === null || typeof candidate.pendingUntil === 'number')
+    typeof candidate.revision === 'string' &&
+    typeof attempts === 'object' &&
+    attempts !== null &&
+    Object.values(attempts).every((until) => typeof until === 'number')
   )
 }
 
-function read(): CredentialRotation | null {
+function readShared(): SharedRotations | null {
   try {
     const stored = localStorage.getItem(rotationKey)
     if (stored === null) return null
     const parsed: unknown = JSON.parse(stored)
-    return isRotation(parsed) ? parsed : null
+    return isSharedRotations(parsed) ? parsed : null
   } catch {
-    return fallback
+    return null
   }
 }
 
-function write(rotation: CredentialRotation): void {
-  fallback = rotation
+function pendingDeadlines(now = Date.now()): number[] {
+  return [...Object.values(readShared()?.attempts ?? {}), ...ownAttempts.values()].filter(
+    (until) => until > now,
+  )
+}
+
+function updateShared(change: (attempts: PendingAttempts) => void): void {
+  ownRevision = createUlid()
   try {
-    localStorage.setItem(rotationKey, JSON.stringify(rotation))
+    const now = Date.now()
+    const attempts = Object.fromEntries(
+      Object.entries(readShared()?.attempts ?? {}).filter(([, until]) => until > now),
+    )
+    change(attempts)
+    localStorage.setItem(rotationKey, JSON.stringify({ revision: ownRevision, attempts }))
   } catch {}
   listeners.forEach((listener) => listener())
 }
 
-function pending(rotation: CredentialRotation | null, now = Date.now()): boolean {
-  return rotation?.pendingUntil != null && rotation.pendingUntil > now
-}
-
 export function observeCredentialRotation(): CredentialRotationObservation {
-  const rotation = read()
-  return { id: rotation?.id ?? null, pending: pending(rotation) }
+  return {
+    revision: `${readShared()?.revision ?? ''}/${ownRevision}`,
+    pending: pendingDeadlines().length > 0,
+  }
 }
 
 export async function rotateCredentials<T>(change: () => Promise<T>): Promise<T> {
   const id = createUlid()
-  write({ id, pendingUntil: Date.now() + CREDENTIAL_ROTATION_WINDOW_MS })
+  const until = Date.now() + CREDENTIAL_ROTATION_WINDOW_MS
+  ownAttempts.set(id, until)
+  updateShared((attempts) => {
+    attempts[id] = until
+  })
   try {
     return await change()
   } finally {
-    if (read()?.id === id) write({ id, pendingUntil: null })
+    ownAttempts.delete(id)
+    updateShared((attempts) => {
+      delete attempts[id]
+    })
   }
 }
 
 export function credentialsMayHaveRotated(observed: CredentialRotationObservation): boolean {
-  const rotation = read()
-  return observed.pending || pending(rotation) || (rotation?.id ?? null) !== observed.id
+  const current = observeCredentialRotation()
+  return observed.pending || current.pending || current.revision !== observed.revision
 }
 
 export function credentialRotationSettled(): Promise<void> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const check = () => {
-      const rotation = read()
       clearTimeout(timer)
-      if (pending(rotation)) {
-        timer = setTimeout(check, (rotation?.pendingUntil ?? 0) - Date.now())
+      const deadlines = pendingDeadlines()
+      if (deadlines.length > 0) {
+        timer = setTimeout(check, Math.min(...deadlines) - Date.now())
         return
       }
       listeners.delete(check)

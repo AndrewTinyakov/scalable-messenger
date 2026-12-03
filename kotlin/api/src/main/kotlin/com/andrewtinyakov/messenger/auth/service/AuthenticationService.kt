@@ -78,7 +78,7 @@ class AuthenticationService(
         }
         val upgradedHash = if (passwordEncoder.upgradeEncoding(user.passwordHash)) passwordEncoder.encode(password) else null
         val credentials = tx.execute {
-            if (userRepository.lockPasswordHash(userId = user.id) != user.passwordHash) {
+            if (userRepository.findPasswordHashForUpdate(userId = user.id) != user.passwordHash) {
                 unauthorized(ApiErrorCode.INVALID_CREDENTIALS, "Invalid username or password")
             }
             upgradedHash?.let { userRepository.replacePasswordHash(userId = user.id, expectedHash = user.passwordHash, newHash = it) }

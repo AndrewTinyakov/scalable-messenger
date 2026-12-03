@@ -13,8 +13,8 @@ class OutboxListenConfiguration {
         val timeoutSeconds = properties.listenTimeout.toSeconds().toInt()
         val listenDataSource = PGSimpleDataSource().apply {
             setURL(properties.listenUrl ?: dataSource.determineUrl())
-            user = dataSource.determineUsername()
-            password = dataSource.determinePassword()
+            if (user.isNullOrEmpty()) user = dataSource.determineUsername()
+            if (password.isNullOrEmpty()) password = dataSource.determinePassword()
             connectTimeout = timeoutSeconds
             loginTimeout = timeoutSeconds
             socketTimeout = timeoutSeconds

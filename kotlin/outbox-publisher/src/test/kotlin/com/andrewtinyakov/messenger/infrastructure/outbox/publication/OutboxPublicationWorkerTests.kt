@@ -19,6 +19,7 @@ import org.mockito.Mockito.`when`
 import org.postgresql.PGNotification
 import java.sql.SQLException
 import java.time.Duration
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -106,8 +107,10 @@ class OutboxPublicationWorkerTests {
     fun `claims keep the poll interval while the listen connection cannot open`() {
         val publication = mock(OutboxPublicationService::class.java)
         val claims = CountDownLatch(5)
+        val claimTimes = ConcurrentLinkedQueue<Long>()
         val opens = AtomicInteger()
         `when`(publication.publishBatch()).thenAnswer {
+            claimTimes += System.nanoTime()
             claims.countDown()
             0
         }
@@ -123,6 +126,9 @@ class OutboxPublicationWorkerTests {
         try {
             assertTrue(claims.await(2, TimeUnit.SECONDS))
             assertTrue(opens.get() >= 2)
+            claimTimes.zipWithNext { earlier, later -> Duration.ofNanos(later - earlier) }.take(4).forEach { gap ->
+                assertTrue(gap >= Duration.ofMillis(90), "claims repeated after $gap")
+            }
         } finally {
             publisher.stop()
         }

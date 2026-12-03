@@ -104,10 +104,12 @@ Gateways name a failed command in its `error` frame only for connections that of
 
 ## Password changes end the old session at commit
 
-A password change deletes the browser's previous session in the same transaction, and revoking sessions rechecks the caller under the account lock. Older API replicas instead keep the previous session for `messenger.auth.retired-session-grace`, one minute by default, and revoke without that recheck. The guarantee holds only once no older replica can serve a request and every session they kept has expired. Roll out in this order:
+A password change deletes the browser's previous session in the same transaction, and revoking sessions rechecks the caller under the account lock. Older API replicas instead keep the previous session for `messenger.auth.retired-session-grace`, one minute by default, and revoke without that recheck. The guarantee holds only once no older replica can serve a request and every session they kept has expired.
+
+Before starting, confirm that every API replica, old and new, has a `messenger.auth.session-renewal-interval` longer than the largest `retired-session-grace` any older replica uses. Otherwise a replica can renew a kept session past its grace, and waiting for the grace will not end it. Then roll out in this order:
 
 1. Replace every API replica and wait until requests already admitted by older replicas have finished.
-2. Wait for the longest `retired-session-grace` the older replicas used, so the sessions they kept have expired. Leave `messenger.auth.session-renewal-interval` longer than that grace until then.
+2. Wait for the largest `retired-session-grace` the older replicas used, so the sessions they kept have expired.
 
 The client can deploy before or after the API. An older client signs out its other tabs when a password change races a revocation; it never gains authority.
 

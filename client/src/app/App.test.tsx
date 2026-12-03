@@ -292,7 +292,7 @@ describe('session restore across a password change', () => {
 
   it('stops waiting at its own deadline while newer abandoned changes keep starting', async () => {
     await signIn()
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
     try {
       otherTabRecords('first', { pendingFor: 19000 })
       await recheckSession()
@@ -313,5 +313,42 @@ describe('session restore across a password change', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('keeps its 20 second bound when the wall clock moves backwards', async () => {
+    await signIn()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+    try {
+      otherTabRecords('long', { pendingFor: 60000 })
+      await recheckSession()
+      await act(async () => {
+        sessionRequests[1](unauthorized())
+      })
+      await act(async () => {
+        vi.setSystemTime(Date.now() - 3600000)
+        await vi.advanceTimersByTimeAsync(20100)
+      })
+      expect(sessionRequests).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still sees a change from another tab when an unrelated rotation record is damaged', async () => {
+    await signIn()
+    localStorage.setItem(`${attemptPrefix}damaged`, '{')
+    otherTabRecords('valid', { pendingFor: 20000 })
+
+    await recheckSession()
+    await act(async () => {
+      sessionRequests[1](unauthorized())
+    })
+    expect(sessionRequests).toHaveLength(2)
+    expect(signedOut()).toBe(false)
+
+    await act(async () => {
+      otherTabRecords('valid', 'settled')
+    })
+    expect(sessionRequests).toHaveLength(3)
   })
 })

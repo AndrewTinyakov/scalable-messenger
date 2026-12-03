@@ -21,17 +21,28 @@ function isAttempt(value: unknown): value is Attempt {
   )
 }
 
-function storedAttempts(): Map<string, Attempt> {
-  const attempts = new Map<string, Attempt>()
+function storedAttempt(key: string): Attempt | null {
   try {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index)
-      if (!key?.startsWith(attemptPrefix)) continue
-      const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
-      if (isAttempt(parsed)) attempts.set(key.slice(attemptPrefix.length), parsed)
-    }
-  } catch {}
-  return attempts
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    return isAttempt(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function storedAttempts(): Map<string, Attempt> {
+  let keys: string[]
+  try {
+    keys = Object.keys(localStorage).filter((key) => key.startsWith(attemptPrefix))
+  } catch {
+    return new Map()
+  }
+  return new Map(
+    keys.flatMap((key) => {
+      const attempt = storedAttempt(key)
+      return attempt ? [[key.slice(attemptPrefix.length), attempt] as const] : []
+    }),
+  )
 }
 
 function knownAttempts(): Map<string, Attempt> {
@@ -96,15 +107,16 @@ export function credentialsMayHaveRotated(observed: CredentialRotationObservatio
 }
 
 export function credentialRotationSettled(): Promise<void> {
-  const deadline = Date.now() + CREDENTIAL_ROTATION_WINDOW_MS
+  const started = performance.now()
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const check = () => {
       clearTimeout(timer)
+      const remaining = CREDENTIAL_ROTATION_WINDOW_MS - (performance.now() - started)
       const now = Date.now()
       const pending = pendingDeadlines(now)
-      if (pending.length > 0 && now < deadline) {
-        timer = setTimeout(check, Math.min(deadline, ...pending) - now)
+      if (pending.length > 0 && remaining > 0) {
+        timer = setTimeout(check, Math.min(remaining, Math.min(...pending) - now))
         return
       }
       listeners.delete(check)

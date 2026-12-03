@@ -62,6 +62,7 @@ function device() {
       onChange: () => {},
       ...overrides,
     })
+    requests.open()
     return { requests, sent, statuses, persistence }
   }
   return { values, locks, tab }
@@ -194,5 +195,33 @@ describe('send queues across tabs', () => {
     expect(instance.sent.map((send) => send.body)).toEqual(['independent'])
     instance.requests.resume(chatId)
     expect(instance.sent.map((send) => send.body)).toEqual(['independent', 'held'])
+  })
+
+  it('keeps every adopted intent through a later reload when adoption exceeds one queue limit', async () => {
+    const { tab } = device()
+    const first = tab('a')
+    const second = tab('b')
+    await settle()
+    for (let index = 0; index < 200; index++) first.requests.start(chatId, `a${index}`)
+    for (let index = 0; index < 100; index++) second.requests.start(otherChatId, `b${index}`)
+    second.requests.close()
+    await settle()
+    expect(first.requests.list()).toHaveLength(300)
+    first.requests.close()
+    const reloaded = tab('c')
+    await settle()
+    expect(reloaded.requests.list()).toHaveLength(300)
+  })
+
+  it('reopens after a close and an immediate open keeps its own queue', async () => {
+    const { locks, tab } = device()
+    const instance = tab('a')
+    await settle()
+    instance.requests.close()
+    instance.requests.open()
+    await settle()
+    instance.requests.start(chatId, 'after reopen')
+    expect(instance.sent.map((send) => send.body)).toEqual(['after reopen'])
+    expect(locks.isHeld(key('a'))).toBe(true)
   })
 })

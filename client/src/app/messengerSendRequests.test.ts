@@ -37,6 +37,7 @@ function setup(protocol: string) {
     vi.fn(),
     vi.fn(),
   )
+  requests.open()
   return { requests, sent }
 }
 

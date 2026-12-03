@@ -18,6 +18,11 @@ export const resolvedChatId = id(10002)
 export const messageId = id(10003)
 export const draftChatId = `draft:${recipientId}`
 
+export function opened(requests: SendRequests): SendRequests {
+  requests.open()
+  return requests
+}
+
 export const QUEUE_KEY = 'relay.user.device.pending.tab'
 
 export function memoryStorage(values: Map<string, string>): SendStorage {
@@ -109,7 +114,8 @@ export function setup(initial: PendingSend[] = [], options: { batching?: boolean
       changes.push(sends)
     },
   }
-  const requests = new SendRequests('relay.user.device', adapters)
+  const requests = opened(new SendRequests('relay.user.device', adapters))
+  changes.length = 0
   return {
     requests,
     adapters,

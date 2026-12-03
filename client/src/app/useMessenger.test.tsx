@@ -1,5 +1,5 @@
 import { JSDOM } from 'jsdom'
-import { act, useEffect } from 'react'
+import { act, StrictMode, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Chat } from '../entities/chat/model'
@@ -3016,6 +3016,37 @@ describe('ambiguous member removal', () => {
     })
     expect(watches()).toBeGreaterThan(initialWatches)
     expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(true)
+  })
+
+  it('checks removals and sends once under StrictMode effects', async () => {
+    vi.useFakeTimers()
+    await act(async () => {
+      root.render(
+        <StrictMode>
+          <Harness />
+        </StrictMode>,
+      )
+    })
+    await act(async () => {
+      sockets.at(-1)!.open()
+      messenger.closeChat()
+    })
+    const socket = sockets.at(-1)!
+    memberRemoved = true
+    lookupCalls = 0
+    await act(async () => {
+      socket.event(removal(`user:${userId}`, '01BX5ZZKBKACTAV9WEVGEMMVT4'))
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(lookupCalls).toBe(1)
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(false)
+    await act(async () => {
+      messenger.sendMessage(`draft:${recipient.id}`, 'Once')
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(
+      socket.sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === 'send'),
+    ).toHaveLength(1)
   })
 
   it('discards the chat and its unsent intents after one primary check confirms the removal', async () => {

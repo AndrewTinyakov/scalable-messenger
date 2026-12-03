@@ -7,6 +7,7 @@ import {
   id,
   memoryStorage,
   messageId,
+  opened,
   pending,
   QUEUE_KEY,
   recipientId,
@@ -151,7 +152,7 @@ describe('send requests', () => {
       expect(fixture.requests.start(chatId, 'waiting')).toEqual({ ok: true })
     expect(fixture.requests.start(chatId, 'keep in composer')).toEqual({ ok: false })
     expect(fixture.sent).toEqual([])
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    const reloaded = opened(new SendRequests('relay.user.device', fixture.adapters))
     fixture.adapters.now = Date.now
     fixture.adapters.send = (send) => {
       fixture.sent.push(send)
@@ -171,7 +172,7 @@ describe('send requests', () => {
     const fixture = setup()
     fixture.requests.start(chatId, 'A reply', messageId)
     const original = fixture.sent[0]
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    const reloaded = opened(new SendRequests('relay.user.device', fixture.adapters))
     await reloaded.reconcile(true)
     expect(fixture.sent[1]).toMatchObject({
       requestId: original.requestId,
@@ -196,7 +197,7 @@ describe('send requests', () => {
       forwardFromMessageId: messageId,
       forwardedFromUserId: messageId,
     })
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    const reloaded = opened(new SendRequests('relay.user.device', fixture.adapters))
     expect(reloaded.list()[0]).toMatchObject({ forwardFromMessageId: messageId })
     expect(fixture.requests.start(chatId, 'x', messageId, source).ok).toBe(false)
     expect(fixture.requests.start(`draft:${messageId}`, 'x', undefined, source).ok).toBe(false)
@@ -230,7 +231,7 @@ describe('send requests', () => {
         valid,
       ]),
     )
-    const requests = new SendRequests('relay.user.device', test.adapters)
+    const requests = opened(new SendRequests('relay.user.device', test.adapters))
     test.statuses.mockImplementation(async (requestIds) => {
       if (requestIds.includes('bad-id')) throw new Error('Invalid request IDs')
       return requestIds.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' } }))
@@ -257,6 +258,7 @@ describe('send requests', () => {
       now: () => Date.parse('2026-09-28T10:00:00Z'),
       onChange: () => {},
     })
+    requests.open()
     expect(requests.start(chatId, ' Hello ')).toEqual({ ok: true })
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ requestId: id(1), body: 'Hello' }))
     expect(requests.saved(id(1), chatId, messageId)).toEqual({ chatId: chatId })

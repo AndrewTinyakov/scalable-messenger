@@ -63,7 +63,6 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   const sessionApi = useMemo(() => api.forSession(session), [session.user.id, session.deviceId])
   const requestsRef = useRef<{ prefix: string; value: SendRequests } | null>(null)
   if (requestsRef.current?.prefix !== prefix) {
-    requestsRef.current?.value.close()
     requestsRef.current = {
       prefix,
       value: createMessengerSendRequests(
@@ -92,8 +91,10 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     try {
       localStorage.removeItem(`${prefix}.messages`)
     } catch {}
+    requests.open()
     setPending(requests.list())
     setPendingPersistence(requests.persistenceState())
+    return () => requests.close()
   }, [prefix, requests])
 
   const {
@@ -205,7 +206,10 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   }, [])
   const membershipRuntimeRef = useRef<MembershipCheckRuntime | null>(null)
   const membership = useMemo(() => new MembershipChecks(() => membershipRuntimeRef.current!), [])
-  useEffect(() => () => membership.close(), [membership])
+  useEffect(() => {
+    membership.open()
+    return () => membership.close()
+  }, [membership])
   const onDirectoryRefreshed = useCallback(
     (chats: Chat[]) => {
       selectAfterRefresh(chats)

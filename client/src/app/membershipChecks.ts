@@ -35,6 +35,10 @@ export class MembershipChecks {
 
   constructor(private readonly runtime: () => MembershipCheckRuntime) {}
 
+  open(): void {
+    this.closed = false
+  }
+
   suspect(chatId: string): void {
     if (this.closed) return
     const runtime = this.runtime()

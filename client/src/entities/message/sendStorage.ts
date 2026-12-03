@@ -85,12 +85,9 @@ export interface SendSnapshot {
 function storedSends(parsed: unknown): PendingSend[] {
   if (!Array.isArray(parsed)) return []
   const seen = new Set<string>()
-  let unresolved = 0
   return retainSends(
     parsed.filter(isStoredSend).filter((send) => {
-      if (send.status === 'saved') return false
-      if (seen.has(send.requestId)) return false
-      if (send.status !== 'rejected' && ++unresolved > MAX_UNRESOLVED_SENDS) return false
+      if (send.status === 'saved' || seen.has(send.requestId)) return false
       seen.add(send.requestId)
       return true
     }),

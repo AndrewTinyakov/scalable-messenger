@@ -79,6 +79,11 @@ type Reconciliation =
 
 type Ownership = { phase: 'starting'; claims: number } | { phase: 'running' } | { phase: 'closed' }
 
+interface Session {
+  abort: AbortController
+  waits: Set<string>
+}
+
 interface Poll {
   saved: SavedSend[]
   outcome: 'done' | 'busy' | 'failed'
@@ -90,15 +95,13 @@ export class SendRequests {
   private retired: string[] = []
   private persisted = new Set<string>()
   private persistence: SendPersistence = 'durable'
-  private ownership: Ownership = { phase: 'starting', claims: 0 }
+  private ownership: Ownership = { phase: 'closed' }
   private readonly key: string
   private readonly queuePrefix: string
   private readonly claims = new Map<string, SendQueueRelease>()
-  private readonly waits = new Set<string>()
-  private readonly abort = new AbortController()
-  private readonly unsubscribe: () => void
+  private session?: Session
+  private unsubscribe: () => void = () => {}
   private readonly paused = new Set<string>()
-  private constructing = true
   private readonly flights = new Map<string, Flight>()
   private readonly cycles = new Map<string, ConfirmationCycle>()
   private readonly lanes = new Map<string, LaneState>()
@@ -115,33 +118,34 @@ export class SendRequests {
   private handledRetryIntent = 0
 
   constructor(
-    prefix: string,
+    private readonly prefix: string,
     private readonly adapters: SendRequestAdapters,
   ) {
     this.queuePrefix = `${prefix}.pending.`
     this.key = `${this.queuePrefix}${adapters.queueId}`
     const own = readSendSnapshot(adapters.storage, this.key)
-    if (own) {
-      this.sends = own.sends
-      this.retired = own.retired
-      this.persisted = new Set(own.sends.map((send) => send.requestId))
-      for (const send of this.sends) if (isUnresolved(send)) this.unverified.add(send.requestId)
-    }
+    if (!own) return
+    this.sends = own.sends
+    this.retired = own.retired
+    this.persisted = new Set(own.sends.map((send) => send.requestId))
+    for (const send of this.sends) if (isUnresolved(send)) this.unverified.add(send.requestId)
+  }
+
+  open(): void {
+    if (this.ownership.phase !== 'closed') return
+    const session: Session = { abort: new AbortController(), waits: new Set() }
+    this.session = session
     this.unsubscribe =
-      adapters.subscribe?.((key) => {
+      this.adapters.subscribe?.((key) => {
         if (this.isForeignQueue(key)) this.awaitQueue(key)
       }) ?? (() => {})
-    const foreign = [`${prefix}.pending`, ...this.foreignQueues()]
-    const locks = adapters.locks
-    if (!locks) {
+    const foreign = [`${this.prefix}.pending`, ...this.foreignQueues()]
+    if (!this.adapters.locks) {
       for (const key of foreign) this.adopt(key)
-      this.commit(this.sends)
       this.ownership = { phase: 'running' }
-      this.constructing = false
+      this.pump()
       return
     }
-    this.commit(this.sends)
-    this.constructing = false
     const starting = { phase: 'starting' as const, claims: foreign.length + 1 }
     this.ownership = starting
     const settle = () => {
@@ -149,9 +153,9 @@ export class SendRequests {
       this.ownership = { phase: 'running' }
       this.pump()
     }
-    this.claim(this.key, false, () => {}).finally(settle)
+    this.claim(session, this.key, false, () => {}).finally(settle)
     for (const key of foreign)
-      this.claim(key, false, () => this.adopt(key))
+      this.claim(session, key, false, () => this.adopt(key))
         .then((claimed) => {
           if (!claimed) this.awaitQueue(key)
         })
@@ -161,8 +165,10 @@ export class SendRequests {
   close(): void {
     if (this.ownership.phase === 'closed') return
     this.ownership = { phase: 'closed' }
-    this.abort.abort()
+    this.session?.abort.abort()
+    this.session = undefined
     this.unsubscribe()
+    this.unsubscribe = () => {}
     for (const release of this.claims.values()) release()
     this.claims.clear()
     this.armPacer(Infinity)
@@ -193,10 +199,17 @@ export class SendRequests {
     return this.adapters.storage.keys().filter((key) => this.isForeignQueue(key))
   }
 
-  private async claim(key: string, wait: boolean, owned: () => void): Promise<boolean> {
-    const release = await this.adapters.locks!.claim(key, wait, this.abort.signal).catch(() => null)
+  private async claim(
+    session: Session,
+    key: string,
+    wait: boolean,
+    owned: () => void,
+  ): Promise<boolean> {
+    const release = await this.adapters
+      .locks!.claim(key, wait, session.abort.signal)
+      .catch(() => null)
     if (!release) return false
-    if (this.ownership.phase === 'closed') {
+    if (this.session !== session) {
       release()
       return true
     }
@@ -214,15 +227,16 @@ export class SendRequests {
   }
 
   private awaitQueue(key: string): void {
-    if (!this.adapters.locks || this.waits.has(key) || this.ownership.phase === 'closed') return
-    this.waits.add(key)
-    void this.claim(key, true, () => {
+    const session = this.session
+    if (!this.adapters.locks || !session || session.waits.has(key)) return
+    session.waits.add(key)
+    void this.claim(session, key, true, () => {
       this.adopt(key)
       if (this.ownership.phase === 'running') {
         this.pump()
         if (this.adapters.isConnected()) void this.followUp()
       }
-    }).finally(() => this.waits.delete(key))
+    }).finally(() => session.waits.delete(key))
   }
 
   private adopt(key: string): void {
@@ -753,6 +767,6 @@ export class SendRequests {
       this.persistence = persistence
       this.adapters.onPersistence?.(persistence)
     }
-    if (!this.constructing) this.adapters.onChange(this.list())
+    this.adapters.onChange(this.list())
   }
 }

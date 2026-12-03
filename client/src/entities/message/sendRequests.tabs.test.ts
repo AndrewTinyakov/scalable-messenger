@@ -1,0 +1,198 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { PendingSend } from './model'
+import { SendRequests, type SendPersistence, type SendRequestAdapters } from './sendRequests'
+import {
+  chatId,
+  id,
+  legacy,
+  memoryStorage,
+  pending,
+  storedSends,
+  TabLocks,
+} from './sendRequests.fixtures'
+
+const otherChatId = id(10009)
+const PREFIX = 'relay.user.device'
+
+function device() {
+  const values = new Map<string, string>()
+  const locks = new TabLocks()
+  const listeners = new Set<(key: string) => void>()
+  let nextId = 0
+  let time = Date.parse('2026-09-28T10:00:00Z')
+  const storage = memoryStorage(values)
+  const notify = (key: string) => {
+    for (const listener of listeners) listener(key)
+  }
+  const shared = {
+    ...storage,
+    setItem: (key: string, value: string) => {
+      storage.setItem(key, value)
+      notify(key)
+    },
+  }
+  function tab(queueId: string, overrides: Partial<SendRequestAdapters> = {}) {
+    const sent: PendingSend[] = []
+    const persistence: SendPersistence[] = []
+    const subscribed = new Set<(key: string) => void>()
+    const statuses = vi.fn(async (requestIds: string[]) =>
+      requestIds.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } })),
+    )
+    const requests = new SendRequests(PREFIX, {
+      storage: shared,
+      queueId,
+      locks,
+      subscribe: (listener) => {
+        listeners.add(listener)
+        subscribed.add(listener)
+        return () => {
+          listeners.delete(listener)
+          subscribed.delete(listener)
+        }
+      },
+      onPersistence: (state) => persistence.push(state),
+      statuses,
+      status: vi.fn(async () => ({ status: 'UNKNOWN' as const })),
+      send: (send) => {
+        sent.push(send)
+      },
+      isConnected: () => true,
+      createId: () => id(++nextId),
+      now: () => (time += 1000),
+      onChange: () => {},
+      ...overrides,
+    })
+    return { requests, sent, statuses, persistence }
+  }
+  return { values, locks, tab }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+function key(queueId: string) {
+  return `${PREFIX}.pending.${queueId}`
+}
+
+describe('send queues across tabs', () => {
+  it('keeps a held head and its successor across a second tab and a reload, under the original IDs and order', async () => {
+    const { values, tab } = device()
+    const first = tab('a')
+    await settle()
+    first.requests.start(chatId, 'held head')
+    first.requests.start(chatId, 'successor')
+    const [head, successor] = first.requests.list()
+    expect(first.sent.map((send) => send.requestId)).toEqual([head.requestId])
+
+    const second = tab('b')
+    await settle()
+    second.requests.start(otherChatId, 'other tab')
+    second.requests.start(otherChatId, 'other chat')
+    expect(storedSends(values, key('a')).map((send) => send.requestId)).toEqual([
+      head.requestId,
+      successor.requestId,
+    ])
+
+    first.requests.close()
+    const reloaded = tab('c')
+    await settle()
+    const recovered = [...reloaded.requests.list(), ...second.requests.list()]
+    expect(recovered.filter((send) => send.body === 'successor')).toEqual([
+      expect.objectContaining({ requestId: successor.requestId, status: 'sending' }),
+    ])
+    const owner = reloaded.requests.list().some((send) => send.requestId === head.requestId)
+      ? reloaded
+      : second
+    expect(
+      owner.requests
+        .list()
+        .filter((send) => send.chatId === chatId && send.body !== 'other tab')
+        .map((send) => send.requestId),
+    ).toEqual([head.requestId, successor.requestId])
+    expect(owner.sent.some((send) => send.requestId === successor.requestId)).toBe(false)
+    expect(second.requests.list().map((send) => send.body)).toEqual(
+      expect.arrayContaining(['other tab', 'other chat']),
+    )
+    expect(values.has(key('a'))).toBe(false)
+
+    await owner.requests.reconcile(true)
+    expect(owner.statuses).toHaveBeenCalledWith(
+      expect.arrayContaining([head.requestId, successor.requestId]),
+    )
+    expect(owner.sent.map((send) => send.requestId)).toContain(head.requestId)
+    expect(owner.sent.map((send) => send.requestId)).not.toContain(successor.requestId)
+  })
+
+  it('lets a live tab take over a closed tab queue and never dispatches a queue another tab owns', async () => {
+    const { values, locks, tab } = device()
+    const first = tab('a')
+    const second = tab('b')
+    await settle()
+    first.requests.start(chatId, 'from a')
+    await settle()
+    expect(locks.isHeld(key('a'))).toBe(true)
+    expect(second.requests.list()).toEqual([])
+
+    first.requests.close()
+    await settle()
+    expect(second.requests.list()).toEqual([
+      expect.objectContaining({ body: 'from a', requestId: first.sent[0].requestId }),
+    ])
+    expect(values.has(key('a'))).toBe(false)
+  })
+
+  it('imports a legacy queue once, keeping its barrier and order, and ignores intents it already retired', async () => {
+    const { values, tab } = device()
+    const barrier = legacy(id(901))
+    const laneSend = pending(id(902), 'sending', otherChatId)
+    const discarded = pending(id(903))
+    values.set(`${PREFIX}.pending`, JSON.stringify([barrier, laneSend, discarded]))
+    const first = tab('a')
+    await settle()
+    expect(first.requests.list().map((send) => send.requestId)).toEqual([id(901), id(902), id(903)])
+    expect(values.has(`${PREFIX}.pending`)).toBe(false)
+
+    first.requests.forget(chatId)
+    values.set(`${PREFIX}.pending`, JSON.stringify([barrier, laneSend, discarded]))
+    const second = tab('b')
+    await settle()
+    expect(second.requests.list().map((send) => send.requestId)).toEqual([])
+    expect(first.requests.list().map((send) => send.requestId)).toEqual([id(902)])
+  })
+
+  it('reports an intent held only in memory when storage refuses it, and recovers when storage accepts writes again', async () => {
+    const { values, tab } = device()
+    let full = false
+    const storage = memoryStorage(values)
+    const instance = tab('a', {
+      storage: {
+        ...storage,
+        setItem: (key, value) => {
+          if (full) throw new DOMException('full', 'QuotaExceededError')
+          storage.setItem(key, value)
+        },
+      },
+    })
+    await settle()
+    full = true
+    instance.requests.start(chatId, 'unsaved')
+    expect(instance.persistence).toEqual(['memory'])
+    expect(instance.requests.persistenceState()).toBe('memory')
+    expect(instance.sent.map((send) => send.body)).toEqual(['unsaved'])
+    full = false
+    instance.requests.start(chatId, 'saved')
+    expect(instance.persistence).toEqual(['memory', 'durable'])
+    expect(storedSends(values, key('a')).map((send) => send.body)).toEqual(['unsaved', 'saved'])
+  })
+
+  it('holds a paused chat lane without discarding it and resumes in order', async () => {
+    const { tab } = device()
+    const instance = tab('a')
+    await settle()
+    instance.requests.pause(chatId)
+    instance.requests.start(chatId, 'held')
+    instance.requests.start(otherChatId, 'independent')
+    expect(instance.sent.map((send) => send.body)).toEqual(['independent'])
+    instance.requests.resume(chatId)
+    expect(instance.sent.map((send) => send.body)).toEqual(['independent', 'held'])
+  })
+})

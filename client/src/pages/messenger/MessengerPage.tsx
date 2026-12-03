@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { useMessenger } from '../../app/useMessenger'
 import { hasUnread } from '../../entities/chat/model'
 import type { Message } from '../../entities/message/model'
+import { isUnresolved } from '../../entities/message/sendStorage'
 import type { Session } from '../../entities/session/model'
 import { SecurityDialog } from '../../features/account-security/SecurityDialog'
 import { ChatActions, type ChatMenuTarget } from '../../features/chat-actions/ChatActions'
@@ -193,6 +194,14 @@ export function MessengerPage({ session, onSignOut, onSessionRevoked }: Props) {
               <button onClick={messenger.clearError} aria-label="Dismiss">
                 ×
               </button>
+            </div>
+          )}
+          {messenger.pendingPersistence === 'memory' && messenger.pending.some(isUnresolved) && (
+            <div className="toast toast-persistent" role="alert">
+              <span>
+                Unsent messages could not be saved on this device. Keep this tab open until they
+                send.
+              </span>
             </div>
           )}
           {messenger.loading && (

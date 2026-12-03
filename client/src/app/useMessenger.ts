@@ -4,7 +4,7 @@ import { ChatRecovery } from '../entities/message/chatRecovery'
 import { HISTORY_PAGE_SIZE, historyAvailability } from '../entities/message/historyWindow'
 import type { Message, PendingSend } from '../entities/message/model'
 import type { ReadingLocation } from '../entities/message/readingLocation'
-import type { SendRequests } from '../entities/message/sendRequests'
+import type { SendPersistence, SendRequests } from '../entities/message/sendRequests'
 import type { Session } from '../entities/session/model'
 import { useConversationFeatures } from '../features/conversation/useConversationFeatures'
 import { useMessagePins } from '../features/message-pins/useMessagePins'
@@ -21,6 +21,7 @@ import {
 import type { ConnectionState } from '../shared/api/socketConnection'
 import { WatchPacer } from '../shared/api/watchPacer'
 import { isNetworkOnline } from '../shared/lib/network'
+import { MembershipChecks, type MembershipCheckRuntime } from './membershipChecks'
 import { createMessengerSendRequests } from './messengerSendRequests'
 import { useChatDirectory } from './useChatDirectory'
 import { useChatHistory } from './useChatHistory'
@@ -45,7 +46,9 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   const [jumpRevision, setJumpRevision] = useState(0)
   const [locationRevision, setLocationRevision] = useState(0)
   const [pending, setPending] = useState<PendingSend[]>([])
+  const [pendingPersistence, setPendingPersistence] = useState<SendPersistence>('durable')
   const [connectionGeneration, setConnectionGeneration] = useState(0)
+  const [latestRevision, setLatestRevision] = useState(0)
   const [nextRetryAt, setNextRetryAt] = useState<number | null>(null)
   const retryNowRef = useRef<() => void>(() => {})
   const retryNow = useCallback(() => retryNowRef.current(), [])
@@ -60,9 +63,16 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   const sessionApi = useMemo(() => api.forSession(session), [session.user.id, session.deviceId])
   const requestsRef = useRef<{ prefix: string; value: SendRequests } | null>(null)
   if (requestsRef.current?.prefix !== prefix) {
+    requestsRef.current?.value.close()
     requestsRef.current = {
       prefix,
-      value: createMessengerSendRequests(prefix, sessionApi, socketRef, setPending),
+      value: createMessengerSendRequests(
+        prefix,
+        sessionApi,
+        socketRef,
+        setPending,
+        setPendingPersistence,
+      ),
     }
   }
   const requests = requestsRef.current.value
@@ -83,6 +93,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
       localStorage.removeItem(`${prefix}.messages`)
     } catch {}
     setPending(requests.list())
+    setPendingPersistence(requests.persistenceState())
   }, [prefix, requests])
 
   const {
@@ -192,6 +203,16 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
       return current && chats.some((chat) => chat.id === current) ? current : null
     })
   }, [])
+  const membershipRuntimeRef = useRef<MembershipCheckRuntime | null>(null)
+  const membership = useMemo(() => new MembershipChecks(() => membershipRuntimeRef.current!), [])
+  useEffect(() => () => membership.close(), [membership])
+  const onDirectoryRefreshed = useCallback(
+    (chats: Chat[]) => {
+      selectAfterRefresh(chats)
+      membership.reconsider()
+    },
+    [membership, selectAfterRefresh],
+  )
 
   const {
     chats,
@@ -216,13 +237,15 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     isRemoved,
     successfulRefreshes,
     removeChat,
+    confirmMembership,
+    membershipEvidence,
   } = useChatDirectory({
     sessionApi,
     userId: session.user.id,
     selectedId,
     selectedIdRef: selectedRef,
     recordLatest,
-    onRefreshed: selectAfterRefresh,
+    onRefreshed: onDirectoryRefreshed,
     setError,
   })
 
@@ -261,6 +284,24 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     },
     [removeChat, requests, recovery, leaveHistory, closeChat, listChats, session.user.id],
   )
+  membershipRuntimeRef.current = {
+    refreshChats: () => refreshChats(false, true),
+    beginRowRequest,
+    evidence: membershipEvidence,
+    lookup: (chatId) => sessionApi.chat(chatId),
+    install: (chat, generation) => {
+      if (listChats().some((item) => item.id === chat.id)) applyMembership(chat, generation)
+    },
+    pause: (chatId) => requests.pause(chatId),
+    resume: (chatId) => requests.resume(chatId),
+    removed: removeConversation,
+    restored: (chatId) => {
+      recovery.onSubscriptionExpired(chatId)
+      setLatestRevision((value) => value + 1)
+    },
+  }
+  const suspectRemoval = useCallback((chatId: string) => membership.suspect(chatId), [membership])
+  const retryMembershipChecks = useCallback(() => membership.retryParked(), [membership])
   const hideConversation = useCallback(
     (chatId: string) => {
       removeChat(chatId)
@@ -274,6 +315,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     (draftChat?.id === selectedId ? draftChat : undefined)
   const sidebar = useSidebarWatch({
     connectionGeneration,
+    revision: latestRevision,
     connected: connection === 'connected',
     userId: session.user.id,
     selectedChat,
@@ -582,11 +624,9 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     fencePreviews,
     catchUp,
     selectResolvedDraft,
-    removeChat,
-    closeChat,
-    setMessages,
-    setLatestSequences,
-    leaveHistory,
+    suspectRemoval,
+    confirmMembership,
+    retryMembershipChecks,
   })
 
   useMessengerFocus({
@@ -658,6 +698,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     draftChat: draftChat?.id === selectedId ? draftChat : undefined,
     messages,
     pending,
+    pendingPersistence,
     connection,
     selectedId,
     error: navigationError || error,

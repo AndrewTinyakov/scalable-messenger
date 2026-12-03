@@ -70,33 +70,93 @@ export function retainSends(sends: PendingSend[]): PendingSend[] {
   )
 }
 
-export function readStoredSends(storage: Pick<Storage, 'getItem'>, key: string): PendingSend[] {
+export const SEND_SNAPSHOT_VERSION = 2
+const MAX_RETIRED_SENDS = 512
+
+export type SendStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & {
+  keys(): string[]
+}
+
+export interface SendSnapshot {
+  sends: PendingSend[]
+  retired: string[]
+}
+
+function storedSends(parsed: unknown): PendingSend[] {
+  if (!Array.isArray(parsed)) return []
+  const seen = new Set<string>()
+  let unresolved = 0
+  return retainSends(
+    parsed.filter(isStoredSend).filter((send) => {
+      if (send.status === 'saved') return false
+      if (seen.has(send.requestId)) return false
+      if (send.status !== 'rejected' && ++unresolved > MAX_UNRESOLVED_SENDS) return false
+      seen.add(send.requestId)
+      return true
+    }),
+  )
+}
+
+export function readSendSnapshot(
+  storage: Pick<Storage, 'getItem'>,
+  key: string,
+): SendSnapshot | null {
   try {
     const value = storage.getItem(key)
-    const parsed: unknown = value ? JSON.parse(value) : []
-    if (!Array.isArray(parsed)) return []
-    const seen = new Set<string>()
-    let unresolved = 0
-    return retainSends(
-      parsed.filter(isStoredSend).filter((send) => {
-        if (send.status === 'saved') return false
-        if (seen.has(send.requestId)) return false
-        if (send.status !== 'rejected' && ++unresolved > MAX_UNRESOLVED_SENDS) return false
-        seen.add(send.requestId)
-        return true
-      }),
-    )
+    if (!value) return null
+    const parsed: unknown = JSON.parse(value)
+    if (Array.isArray(parsed)) return { sends: storedSends(parsed), retired: [] }
+    if (!isRecord(parsed) || parsed.version !== SEND_SNAPSHOT_VERSION) return null
+    return {
+      sends: storedSends(parsed.sends),
+      retired: Array.isArray(parsed.retired)
+        ? parsed.retired.filter(isId).slice(-MAX_RETIRED_SENDS)
+        : [],
+    }
   } catch {
-    return []
+    return null
   }
 }
 
-export function writeStoredSends(
-  storage: Pick<Storage, 'setItem'>,
+export function writeSendSnapshot(
+  storage: Pick<Storage, 'setItem' | 'removeItem'>,
   key: string,
-  sends: PendingSend[],
-): void {
+  snapshot: SendSnapshot,
+): boolean {
   try {
-    storage.setItem(key, JSON.stringify(sends.filter((send) => send.status !== 'saved')))
-  } catch {}
+    const sends = snapshot.sends.filter((send) => send.status !== 'saved')
+    if (!sends.length && !snapshot.retired.length) storage.removeItem(key)
+    else
+      storage.setItem(
+        key,
+        JSON.stringify({ version: SEND_SNAPSHOT_VERSION, sends, retired: snapshot.retired }),
+      )
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function retire(retired: string[], requestIds: Iterable<string>): string[] {
+  const next = [...retired]
+  const known = new Set(next)
+  for (const requestId of requestIds)
+    if (!known.has(requestId)) {
+      known.add(requestId)
+      next.push(requestId)
+    }
+  return next.slice(-MAX_RETIRED_SENDS)
+}
+
+export function mergeByCreation(own: PendingSend[], adopted: PendingSend[]): PendingSend[] {
+  const merged: PendingSend[] = []
+  let left = 0
+  let right = 0
+  while (left < own.length && right < adopted.length)
+    merged.push(
+      Date.parse(adopted[right].createdAt) < Date.parse(own[left].createdAt)
+        ? adopted[right++]
+        : own[left++],
+    )
+  return [...merged, ...own.slice(left), ...adopted.slice(right)]
 }

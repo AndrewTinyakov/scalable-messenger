@@ -23,12 +23,18 @@ function setup(protocol: string) {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+    key: (index: number) => [...values.keys()][index] ?? null,
+    get length() {
+      return values.size
+    },
   })
   const socketRef = { current: socket as unknown as WebSocket }
   const requests = createMessengerSendRequests(
     'relay.user.device',
     { sendStatuses: vi.fn(async () => []), sendStatus: vi.fn() } as never,
     socketRef,
+    vi.fn(),
     vi.fn(),
   )
   return { requests, sent }

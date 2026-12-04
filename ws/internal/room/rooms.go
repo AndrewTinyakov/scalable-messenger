@@ -147,13 +147,19 @@ func (r *Rooms) Join(ctx context.Context, connection Recipient, name, chatID, ep
 				return errMembershipLeft
 			}
 			frame, err := protocol.NewEventFrame(item.Event)
-			if err != nil || !enqueueJoinReplay(connection, frame) {
+			var accepted, deduplicate bool
+			if err == nil {
+				accepted, deduplicate = enqueueJoinReplay(connection, frame)
+			}
+			if !accepted {
 				r.leaveMember(connection, entry, member)
 				return errors.New("slow client")
 			}
 			r.metrics.ReplayEvents.Inc()
 			r.metrics.ReplayBytes.Add(float64(frame.Size()))
-			replayEvents = append(replayEvents, item.Event)
+			if deduplicate {
+				replayEvents = append(replayEvents, item.Event)
+			}
 		}
 	} else if chatID != "" {
 		result = "fallback"

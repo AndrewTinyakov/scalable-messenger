@@ -23,7 +23,7 @@ func (r *removalReplayRooms) Join(ctx context.Context, recipient roomregistry.Re
 			return err
 		}
 		if sink, ok := recipient.(interface {
-			EnqueueJoinReplay(*protocol.EventFrame) bool
+			EnqueueJoinReplay(*protocol.EventFrame) (accepted, deduplicate bool)
 		}); ok {
 			sink.EnqueueJoinReplay(frame)
 		} else {

@@ -344,16 +344,13 @@ func (f *Fleet) write(ctx context.Context, operation func(context.Context) error
 }
 
 func (f *Fleet) heartbeat(ctx context.Context) {
-	f.admissionGate.Lock()
-	renewed := f.renewRegistrationWithAdmissionBlocked(ctx)
-	f.admissionGate.Unlock()
-	if renewed {
+	if f.renewRegistration(ctx) {
 		f.state.Renew()
 		f.signal()
 	}
 }
 
-func (f *Fleet) renewRegistrationWithAdmissionBlocked(ctx context.Context) bool {
+func (f *Fleet) renewRegistration(ctx context.Context) bool {
 	f.mu.Lock()
 	id, retiring := f.id, f.renewal == renewalRegistering
 	f.mu.Unlock()
@@ -376,6 +373,8 @@ func (f *Fleet) renewRegistrationWithAdmissionBlocked(ctx context.Context) bool 
 			return !registered
 		}
 	}
+	f.admissionGate.Lock()
+	defer f.admissionGate.Unlock()
 	next := newID()
 	if _, _, err := f.beat(ctx, next); err != nil {
 		f.logger.Warn("register new gateway identity", "error", err)

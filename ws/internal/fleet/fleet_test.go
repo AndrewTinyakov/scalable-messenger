@@ -657,3 +657,34 @@ func TestRotationWaitsForAnInFlightRepairWrite(t *testing.T) {
 		}
 	})
 }
+
+func TestRoutineHeartbeatCompletesWhileACountWriteWaits(t *testing.T) {
+	writing := make(chan struct{})
+	store := &blockedCountWriteStore{fakeStore: newFakeStore(), writing: writing, resume: make(chan struct{})}
+	f := testFleetWith(store, newFakeState())
+	f.config.Timeout = 5 * time.Second
+	ctx := t.Context()
+	f.heartbeat(ctx)
+	id := f.ID()
+	if admitted, err := f.Admit(ctx, "alice"); err != nil || !admitted {
+		t.Fatalf("admit = %v, %v", admitted, err)
+	}
+	written := make(chan error, 1)
+	go func() { written <- f.writeUserCount(ctx, "alice") }()
+	<-writing
+	beat := make(chan struct{})
+	go func() { defer close(beat); f.heartbeat(ctx) }()
+	select {
+	case <-beat:
+	case <-time.After(time.Second):
+		t.Error("ordinary heartbeat waited behind the count write")
+	}
+	close(store.resume)
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	<-beat
+	if f.ID() != id {
+		t.Fatal("ordinary heartbeat rotated an active identity")
+	}
+}

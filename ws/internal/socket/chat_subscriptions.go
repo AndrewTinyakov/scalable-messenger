@@ -155,6 +155,10 @@ func (subscriptions *chatSubscriptions) holdRemovalNoticeLocked(chatID string) {
 	if subscriptions.removalFenced[chatID] != nil {
 		return
 	}
+	frame, err := protocol.NewEventFrame(protocol.Event{Type: protocol.EventSubscriptionExpired, Version: 1, ChatID: chatID})
+	if err != nil {
+		return
+	}
 	connection := subscriptions.connection
 	var timer *time.Timer
 	timer = time.AfterFunc(removalNoticeWait, func() {
@@ -164,10 +168,14 @@ func (subscriptions *chatSubscriptions) holdRemovalNoticeLocked(chatID string) {
 			return
 		}
 		delete(subscriptions.removalFenced, chatID)
-		fenced := subscriptions.rooms[chatID] == ""
+		if subscriptions.rooms[chatID] != "" {
+			connection.mu.Unlock()
+			return
+		}
+		admission := connection.queueLocked(outbound{frame: frame})
 		connection.mu.Unlock()
-		if fenced {
-			connection.Enqueue(protocol.Event{Type: protocol.EventSubscriptionExpired, Version: 1, ChatID: chatID})
+		if admission == frameOverflow {
+			connection.closeSlow()
 		}
 	})
 	subscriptions.removalFenced[chatID] = timer
@@ -319,7 +327,7 @@ func (grant *groupGrant) Enqueue(event protocol.Event) bool {
 	return grant.EnqueueFrame(frame)
 }
 
-func (grant *groupGrant) EnqueueJoinReplay(frame *protocol.EventFrame) bool {
+func (grant *groupGrant) EnqueueJoinReplay(frame *protocol.EventFrame) (accepted, deduplicate bool) {
 	event := frame.Event()
 	connection := grant.connection
 	if event.Type == protocol.EventMemberRemoved && event.Room == roomname.Group(grant.chatID) && event.ChatID == grant.chatID && event.MemberID == connection.session.UserID {
@@ -330,10 +338,10 @@ func (grant *groupGrant) EnqueueJoinReplay(frame *protocol.EventFrame) bool {
 		}
 		connection.mu.Unlock()
 		if pending {
-			return true
+			return true, false
 		}
 	}
-	return grant.EnqueueFrame(frame)
+	return grant.EnqueueFrame(frame), true
 }
 
 func (grant *groupGrant) EnqueueFrame(frame *protocol.EventFrame) bool {

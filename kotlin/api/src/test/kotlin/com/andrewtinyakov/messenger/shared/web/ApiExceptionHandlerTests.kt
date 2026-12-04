@@ -24,7 +24,9 @@ class ApiExceptionHandlerTests {
 
     @Test
     fun `validation error lists the invalid field`() {
-        val exception = runCatching { invalidInput("name", "Group name must be 1 to 80 characters") }.exceptionOrNull() as ApiException
+        val exception = runCatching {
+            invalidInput("name", "Group name must be 1 to 80 characters")
+        }.exceptionOrNull() as ApiException
         val problem = handler.handle(exception).body!!
 
         assertEquals(400, problem.status)

@@ -25,19 +25,34 @@ class ChatMembershipService(
     private val tx: TransactionTemplate,
     private val chatOutbox: ChatOutbox,
 ) {
-    fun listMembers(chatId: ChatId, viewerId: UserId, afterUserId: UserId?, limit: Int): GroupMemberPageResponse {
+    fun listMembers(
+        chatId: ChatId,
+        viewerId: UserId,
+        afterUserId: UserId?,
+        limit: Int,
+    ): GroupMemberPageResponse {
         requirePageLimit(limit)
         val fetched = groupMembershipRepository.findGroupMemberPage(chatId, viewerId, afterUserId, limit + 1) ?: notFound()
         val page = fetched.take(limit)
         return GroupMemberPageResponse(
             members = page.map(UserSummary::toResponse),
-            nextCursor = page.lastOrNull()?.takeIf { fetched.size > limit }?.id?.value,
+            nextCursor = page.lastOrNull()
+                ?.takeIf {
+                    fetched.size > limit
+                }?.id?.value,
         )
     }
 
-    fun removeMember(chatId: ChatId, userId: UserId, memberId: UserId) {
+    fun removeMember(
+        chatId: ChatId,
+        userId: UserId,
+        memberId: UserId,
+    ) {
         tx.executeWithoutResult {
-            val owner = chatRepository.findByIdForUpdate(chatId = chatId)?.takeIf { it.kind == ChatKind.GROUP }?.ownerId ?: notFound()
+            val owner = chatRepository.findByIdForUpdate(chatId = chatId)
+                ?.takeIf {
+                    it.kind == ChatKind.GROUP
+                }?.ownerId ?: notFound()
             if (owner != userId) {
                 forbidden("Only the group owner can remove members")
             }

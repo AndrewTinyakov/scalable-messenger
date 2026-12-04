@@ -33,7 +33,9 @@ class JooqGroupAuthorizationRepository(
             return null
         }
         return GroupAuthorization(
-            authorizedChatIds = rows.mapNotNull { it.get(CHATS.ID)?.let(::ChatId) }.toSet(),
+            authorizedChatIds = rows.mapNotNull {
+                it.get(CHATS.ID)?.let(::ChatId)
+            }.toSet(),
         )
     }
 }

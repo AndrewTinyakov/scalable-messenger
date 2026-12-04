@@ -28,7 +28,10 @@ class AuthSessionController(
     fun listSessions(
         session: AuthenticatedSession,
     ): ActiveSessionsResponse = ActiveSessionsResponse(
-        sessions = sessionManagementService.listSessions(userId = session.userId).map { it.toResponse(session.sessionId) },
+        sessions = sessionManagementService.listSessions(userId = session.userId)
+            .map {
+                it.toResponse(session.sessionId)
+            },
     )
 
     @DeleteMapping("/{sessionId}")

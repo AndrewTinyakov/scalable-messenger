@@ -143,9 +143,24 @@ class MessageFeatureHttpTests
             assertEquals("4", page.path("mutationSeq").stringValue())
             assertFalse(page.path("resetRequired").booleanValue())
             val changes = page.path("changes").toList()
-            assertEquals(listOf(first, second), changes.map { it.path("messageId").stringValue() })
-            assertEquals(listOf("4", "4"), changes.map { it.path("seq").stringValue() })
-            assertEquals(listOf("REMOVED", "REMOVED"), changes.map { it.path("kind").stringValue() })
+            assertEquals(
+                listOf(first, second),
+                changes.map {
+                    it.path("messageId").stringValue()
+                },
+            )
+            assertEquals(
+                listOf("4", "4"),
+                changes.map {
+                    it.path("seq").stringValue()
+                },
+            )
+            assertEquals(
+                listOf("REMOVED", "REMOVED"),
+                changes.map {
+                    it.path("kind").stringValue()
+                },
+            )
 
             for ((after, resetRequired) in listOf(1 to true, 4 to false, 5 to false, 6 to true)) {
                 val response = request("$path?afterSeq=$after&limit=1", member.second)
@@ -261,15 +276,25 @@ class MessageFeatureHttpTests
             return registered.user.id.value to "__Host-messenger_session=${registered.token.value}"
         }
 
-        private fun assertInvalidSequence(response: HttpResponse<String>, case: String) {
+        private fun assertInvalidSequence(
+            response: HttpResponse<String>,
+            case: String,
+        ) {
             assertEquals(400, response.statusCode(), case)
             assertEquals("VALIDATION_FAILED", mapper.readTree(response.body()).path("code").stringValue(), case)
         }
 
-        private fun request(path: String, cookie: String?, method: String = "GET", body: String = ""): HttpResponse<String> {
+        private fun request(
+            path: String,
+            cookie: String?,
+            method: String = "GET",
+            body: String = "",
+        ): HttpResponse<String> {
             val request = HttpRequest.newBuilder(URI.create("http://localhost:$port/api/v1/chats$path"))
                 .timeout(Duration.ofSeconds(10))
-            cookie?.let { request.header("Cookie", it) }
+            cookie?.let {
+                request.header("Cookie", it)
+            }
             if (method != "GET") {
                 request.header("Content-Type", "application/json").header("Origin", "http://localhost:5173")
                     .header("X-Messenger-CSRF", "1")

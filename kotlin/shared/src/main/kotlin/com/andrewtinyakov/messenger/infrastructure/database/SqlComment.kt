@@ -10,8 +10,15 @@ class SqlComment(
     private val application = encode(application)
     private val comments = ConcurrentHashMap<EntryPoint, String>()
 
-    fun prepend(sql: String, entryPoint: EntryPoint): String =
-        comments.computeIfAbsent(entryPoint) { "/*application='$application',${it.kind}='${encode(it.name)}'*/ " } + sql
+    fun prepend(
+        sql: String,
+        entryPoint: EntryPoint,
+    ): String =
+        comments.computeIfAbsent(entryPoint) {
+            "/*application='$application',${it.kind}='${encode(it.name)}'*/ "
+        } + sql
 
-    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
+    private fun encode(
+        value: String,
+    ): String = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
 }

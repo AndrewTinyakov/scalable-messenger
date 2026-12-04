@@ -7,6 +7,10 @@ data class WebSecurityProperties(
     val deniedPaths: List<String> = emptyList(),
 ) {
     init {
-        require((preflightPaths + publicPaths + monitoringPaths + deniedPaths).all { it.startsWith('/') })
+        require(
+            (preflightPaths + publicPaths + monitoringPaths + deniedPaths).all {
+                it.startsWith('/')
+            },
+        )
     }
 }

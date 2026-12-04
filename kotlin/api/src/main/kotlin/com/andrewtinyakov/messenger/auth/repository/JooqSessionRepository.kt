@@ -37,17 +37,36 @@ class JooqSessionRepository(
         check(inserted == 1)
     }
 
-    override fun findSession(sessionId: SessionId, now: OffsetDateTime): AuthenticatedSession? =
+    override fun findSession(
+        sessionId: SessionId,
+        now: OffsetDateTime,
+    ): AuthenticatedSession? =
         db.selectFrom(SESSIONS)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.EXPIRES_AT.gt(now))
             .fetchOne()?.toSession()
 
-    override fun findSessions(sessionIds: Collection<SessionId>, now: OffsetDateTime): List<AuthenticatedSession> =
+    override fun findSessions(
+        sessionIds: Collection<SessionId>,
+        now: OffsetDateTime,
+    ): List<AuthenticatedSession> =
         db.selectFrom(SESSIONS)
-            .where(SESSIONS.TOKEN_HASH.`in`(sessionIds.map { it.value }), SESSIONS.EXPIRES_AT.gt(now))
-            .fetch { it.toSession() }
+            .where(
+                SESSIONS.TOKEN_HASH.`in`(
+                    sessionIds.map {
+                        it.value
+                    },
+                ),
+                SESSIONS.EXPIRES_AT.gt(now),
+            )
+            .fetch {
+                it.toSession()
+            }
 
-    override fun findUserSessions(userId: UserId, now: OffsetDateTime, limit: Int): List<SessionSummary> =
+    override fun findUserSessions(
+        userId: UserId,
+        now: OffsetDateTime,
+        limit: Int,
+    ): List<SessionSummary> =
         db.selectFrom(SESSIONS)
             .where(SESSIONS.USER_ID.eq(userId.value), SESSIONS.EXPIRES_AT.gt(now))
             .orderBy(SESSIONS.LAST_USED_AT.desc(), SESSIONS.CREATED_AT.desc(), SESSIONS.TOKEN_HASH)
@@ -78,7 +97,9 @@ class JooqSessionRepository(
             .returning()
             .fetchOne()?.toSession()
 
-    override fun deleteSession(sessionId: SessionId): AuthenticatedSession? =
+    override fun deleteSession(
+        sessionId: SessionId,
+    ): AuthenticatedSession? =
         db.deleteFrom(SESSIONS)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value))
             .returning()
@@ -97,19 +118,30 @@ class JooqSessionRepository(
             .returning()
             .fetchOne()?.toSession()
 
-    override fun deleteUserSession(userId: UserId, sessionId: SessionId): AuthenticatedSession? =
+    override fun deleteUserSession(
+        userId: UserId,
+        sessionId: SessionId,
+    ): AuthenticatedSession? =
         db.deleteFrom(SESSIONS)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.USER_ID.eq(userId.value))
             .returning()
             .fetchOne()?.toSession()
 
-    override fun deleteOtherUserSessions(userId: UserId, keptSessionId: SessionId): List<SessionId> =
+    override fun deleteOtherUserSessions(
+        userId: UserId,
+        keptSessionId: SessionId,
+    ): List<SessionId> =
         db.deleteFrom(SESSIONS)
             .where(SESSIONS.USER_ID.eq(userId.value), SESSIONS.TOKEN_HASH.ne(keptSessionId.value))
             .returning(SESSIONS.TOKEN_HASH)
-            .fetch { SessionId(it.tokenHash!!.trim()) }
+            .fetch {
+                SessionId(it.tokenHash!!.trim())
+            }
 
-    override fun deleteExpired(now: OffsetDateTime, limit: Int): Int =
+    override fun deleteExpired(
+        now: OffsetDateTime,
+        limit: Int,
+    ): Int =
         db.deleteFrom(SESSIONS)
             .where(
                 SESSIONS.TOKEN_HASH.`in`(

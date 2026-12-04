@@ -45,17 +45,23 @@ class JooqChatRepository(
             .map(::UserId)
             .toSet()
 
-    override fun findByDirectKey(key: String): ChatId? =
+    override fun findByDirectKey(
+        key: String,
+    ): ChatId? =
         db.select(CHATS.ID)
             .from(CHATS)
             .where(CHATS.DIRECT_PAIR_KEY.eq(key), CHATS.DELETED_AT.isNull)
             .fetchOne(CHATS.ID)
             ?.let(::ChatId)
 
-    override fun lockDirectPair(key: String) =
+    override fun lockDirectPair(
+        key: String,
+    ) =
         Routines.acquireTransactionLock(db.configuration(), "direct:$key")
 
-    override fun findByIdForUpdate(chatId: ChatId): Chat? =
+    override fun findByIdForUpdate(
+        chatId: ChatId,
+    ): Chat? =
         db.selectFrom(CHATS)
             .where(CHATS.ID.eq(chatId.value), CHATS.DELETED_AT.isNull)
             .forNoKeyUpdate()
@@ -138,7 +144,11 @@ class JooqChatRepository(
         events: List<OutboxMessage>,
     ) {
         require(events.size == members.size)
-        require(events.sumOf { it.payload.toByteArray(Charsets.UTF_8).size.toLong() } <= MAX_CREATION_EVENT_BYTES)
+        require(
+            events.sumOf {
+                it.payload.toByteArray(Charsets.UTF_8).size.toLong()
+            } <= MAX_CREATION_EVENT_BYTES,
+        )
         val statements = mutableListOf(chat)
         val expectedCounts = mutableListOf(1)
         members.chunked(INSERT_CHUNK_SIZE)
@@ -177,7 +187,9 @@ class JooqChatRepository(
             }
         val actualCounts = db.batch(statements)
             .execute()
-        check(actualCounts.toList() == expectedCounts) { "Chat creation affected unexpected row counts: ${actualCounts.toList()}" }
+        check(actualCounts.toList() == expectedCounts) {
+            "Chat creation affected unexpected row counts: ${actualCounts.toList()}"
+        }
     }
 
     override fun isMember(
@@ -195,8 +207,14 @@ class JooqChatRepository(
                 ),
         )
 
-    override fun allocateSequencesForMembers(chatId: ChatId, userIds: List<UserId>, recordActivity: Boolean): Long? {
-        require(userIds.size in 1..SendBatch.MAX_SIZE) { "Sequence allocation must contain 1 to ${SendBatch.MAX_SIZE} senders" }
+    override fun allocateSequencesForMembers(
+        chatId: ChatId,
+        userIds: List<UserId>,
+        recordActivity: Boolean,
+    ): Long? {
+        require(userIds.size in 1..SendBatch.MAX_SIZE) {
+            "Sequence allocation must contain 1 to ${SendBatch.MAX_SIZE} senders"
+        }
         val distinctUsers = userIds.distinct()
         val activityNow = postgresFunction("clock_timestamp", OFFSETDATETIME)
         return db.update(CHATS)
@@ -238,7 +256,11 @@ class JooqChatRepository(
             .fetchOne()?.nextSequence?.minus(userIds.size.toLong())
     }
 
-    override fun allocateMemberSequence(chatId: ChatId, userId: UserId, change: MemberChange): Long? =
+    override fun allocateMemberSequence(
+        chatId: ChatId,
+        userId: UserId,
+        change: MemberChange,
+    ): Long? =
         db.update(CHAT_MEMBERS)
             .set(CHAT_MEMBERS.MEMBER_SEQ, CHAT_MEMBERS.MEMBER_SEQ.plus(1L))
             .set(
@@ -261,7 +283,9 @@ class JooqChatRepository(
             .returning(CHAT_MEMBERS.MEMBER_SEQ)
             .fetchOne()?.memberSeq
 
-    override fun findMemberIds(chatId: ChatId): List<UserId> =
+    override fun findMemberIds(
+        chatId: ChatId,
+    ): List<UserId> =
         db.select(CHAT_MEMBERS.USER_ID)
             .from(CHAT_MEMBERS)
             .where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value))

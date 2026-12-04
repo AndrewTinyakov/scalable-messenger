@@ -53,7 +53,11 @@ class GrpcServerLifecycle(
     override fun stop() {
         val stopping = when (val current = state) {
             GrpcServerState.Stopped -> return
-            is GrpcServerState.Running -> current.server.also { state = GrpcServerState.Stopping(it) }
+
+            is GrpcServerState.Running -> current.server.also {
+                state = GrpcServerState.Stopping(it)
+            }
+
             is GrpcServerState.Stopping -> current.server
         }
         stopping.shutdown()

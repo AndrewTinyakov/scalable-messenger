@@ -17,31 +17,46 @@ class MessageOutbox(
     private val outboxRepository: OutboxRepository,
     private val mapper: ObjectMapper,
 ) {
-    fun enqueueHistoryChanged(chat: Chat, seq: Long) {
+    fun enqueueHistoryChanged(
+        chat: Chat,
+        seq: Long,
+    ) {
         outboxRepository.enqueue(
-            chatEventAudience.rooms(chat.id, chat.kind).map { room ->
-                HistoryChangedEventV1.create(
-                    eventId = newId(),
-                    room = room,
-                    chatId = chat.id.value,
-                    sequence = seq.toString(),
-                    seq = seq.toString(),
-                ).toOutboxMessage(mapper)
-            },
+            chatEventAudience.rooms(chat.id, chat.kind)
+                .map { room ->
+                    HistoryChangedEventV1.create(
+                        eventId = newId(),
+                        room = room,
+                        chatId = chat.id.value,
+                        sequence = seq.toString(),
+                        seq = seq.toString(),
+                    ).toOutboxMessage(mapper)
+                },
         )
     }
 
-    fun enqueuePinsChanged(chat: Chat, change: Long, personalViewer: UserId?) {
+    fun enqueuePinsChanged(
+        chat: Chat,
+        change: Long,
+        personalViewer: UserId?,
+    ) {
         outboxRepository.enqueue(
-            chatEventAudience.rooms(chat.id, chat.kind, personalViewer).map { room ->
-                PinsChangedEventV1.create(
-                    eventId = newId(),
-                    room = room,
-                    chatId = chat.id.value,
-                    seq = change.toString().takeIf { personalViewer == null },
-                    memberSeq = change.toString().takeIf { personalViewer != null },
-                ).toOutboxMessage(mapper)
-            },
+            chatEventAudience.rooms(chat.id, chat.kind, personalViewer)
+                .map { room ->
+                    PinsChangedEventV1.create(
+                        eventId = newId(),
+                        room = room,
+                        chatId = chat.id.value,
+                        seq = change.toString()
+                            .takeIf {
+                                personalViewer == null
+                            },
+                        memberSeq = change.toString()
+                            .takeIf {
+                                personalViewer != null
+                            },
+                    ).toOutboxMessage(mapper)
+                },
         )
     }
 }

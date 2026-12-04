@@ -47,12 +47,17 @@ class MessageSendEnvelopeTests
             assertEquals(
                 listOf(1L to "first", 2L to "third", 3L to "last"),
                 db.select(MESSAGES.SEQUENCE, MESSAGES.BODY).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chat))
-                    .orderBy(MESSAGES.SEQUENCE).fetch { it.value1() to it.value2() },
+                    .orderBy(MESSAGES.SEQUENCE)
+                    .fetch {
+                        it.value1() to it.value2()
+                    },
             )
             assertEquals(4L, db.select(CHATS.NEXT_SEQUENCE).from(CHATS).where(CHATS.ID.eq(chat)).fetchSingle().value1())
             val outcomes = db.select(SEND_REQUESTS.REQUEST_ID, SEND_REQUESTS.STATUS, SEND_REQUESTS.REASON, SEND_REQUESTS.SEQUENCE)
                 .from(SEND_REQUESTS).where(SEND_REQUESTS.CHAT_ID.eq(chat)).fetch()
-                .associate { it.value1() to Triple(it.value2(), it.value3(), it.value4()) }
+                .associate {
+                    it.value1() to Triple(it.value2(), it.value3(), it.value4())
+                }
             assertEquals(5, outcomes.size)
             assertEquals(Triple(SendResultStatus.SAVED, null, 1L), outcomes[first.requestId])
             assertEquals(Triple(SendResultStatus.REJECTED, SendRejectionReason.EMPTY_BODY, null), outcomes[blank.requestId])
@@ -75,7 +80,12 @@ class MessageSendEnvelopeTests
             val messageIds = db.select(MESSAGES.ID).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chat)).orderBy(MESSAGES.SEQUENCE)
                 .fetch(MESSAGES.ID)
 
-            assertEquals(List(3) { CommandResult.DUPLICATE }, batches.process(envelope))
+            assertEquals(
+                List(3) {
+                    CommandResult.DUPLICATE
+                },
+                batches.process(envelope),
+            )
 
             assertEquals(
                 messageIds,
@@ -91,7 +101,9 @@ class MessageSendEnvelopeTests
             val sender = user("envelope-prefix-sender")
             val recipient = user("envelope-prefix-recipient")
             val chat = directChat(sender, recipient)
-            val envelope = List(4) { command(sender, newId(), "item $it", chat = chat) }
+            val envelope = List(4) {
+                command(sender, newId(), "item $it", chat = chat)
+            }
             batches.process(envelope.take(2))
 
             assertEquals(
@@ -137,9 +149,16 @@ class MessageSendEnvelopeTests
             val recipient = user("envelope-removed-recipient")
             val chat = directChat(sender, recipient)
             db.deleteFrom(CHAT_MEMBERS).where(CHAT_MEMBERS.CHAT_ID.eq(chat), CHAT_MEMBERS.USER_ID.eq(sender)).execute()
-            val envelope = List(3) { command(sender, newId(), "item $it", chat = chat) }
+            val envelope = List(3) {
+                command(sender, newId(), "item $it", chat = chat)
+            }
 
-            assertEquals(List(3) { CommandResult.REJECTED }, batches.process(envelope))
+            assertEquals(
+                List(3) {
+                    CommandResult.REJECTED
+                },
+                batches.process(envelope),
+            )
 
             assertEquals(0, db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat)))
             assertEquals(1L, db.select(CHATS.NEXT_SEQUENCE).from(CHATS).where(CHATS.ID.eq(chat)).fetchSingle().value1())
@@ -171,9 +190,17 @@ class MessageSendEnvelopeTests
             assertEquals(
                 listOf(1L to "hello", 2L to "are you there"),
                 db.select(MESSAGES.SEQUENCE, MESSAGES.BODY).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chat))
-                    .orderBy(MESSAGES.SEQUENCE).fetch { it.value1() to it.value2() },
+                    .orderBy(MESSAGES.SEQUENCE)
+                    .fetch {
+                        it.value1() to it.value2()
+                    },
             )
-            assertEquals(List(3) { CommandResult.DUPLICATE }, batches.process(listOf(first, blank, second)))
+            assertEquals(
+                List(3) {
+                    CommandResult.DUPLICATE
+                },
+                batches.process(listOf(first, blank, second)),
+            )
             assertEquals(1, db.fetchCount(CHATS, CHATS.DIRECT_PAIR_KEY.eq(pair)))
 
             val next = command(sender, newId(), "after the chat exists", recipient = recipient)
@@ -190,9 +217,16 @@ class MessageSendEnvelopeTests
         fun `a direct draft envelope with only rejected items creates no chat`() {
             val sender = user("envelope-empty-draft-sender")
             val recipient = user("envelope-empty-draft-recipient")
-            val envelope = List(2) { command(sender, newId(), " ", recipient = recipient) }
+            val envelope = List(2) {
+                command(sender, newId(), " ", recipient = recipient)
+            }
 
-            assertEquals(List(2) { CommandResult.REJECTED }, batches.process(envelope))
+            assertEquals(
+                List(2) {
+                    CommandResult.REJECTED
+                },
+                batches.process(envelope),
+            )
 
             val pair = listOf(sender, recipient).sorted().joinToString(":")
             assertEquals(0, db.fetchCount(CHATS, CHATS.DIRECT_PAIR_KEY.eq(pair)))
@@ -210,13 +244,17 @@ class MessageSendEnvelopeTests
             }
         }
 
-        private fun directChat(sender: String, recipient: String): String = newId().also { chat ->
-            db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.DIRECT_PAIR_KEY)
-                .values(chat, ChatKind.DIRECT, listOf(sender, recipient).sorted().joinToString(":"))
-                .execute()
-            db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
-                .values(chat, sender)
-                .values(chat, recipient)
-                .execute()
-        }
+        private fun directChat(
+            sender: String,
+            recipient: String,
+        ): String = newId()
+            .also { chat ->
+                db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.DIRECT_PAIR_KEY)
+                    .values(chat, ChatKind.DIRECT, listOf(sender, recipient).sorted().joinToString(":"))
+                    .execute()
+                db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
+                    .values(chat, sender)
+                    .values(chat, recipient)
+                    .execute()
+            }
     }

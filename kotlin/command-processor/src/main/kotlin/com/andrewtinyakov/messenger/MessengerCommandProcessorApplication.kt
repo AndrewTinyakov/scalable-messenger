@@ -6,6 +6,8 @@ import org.springframework.boot.runApplication
 @SpringBootApplication
 class MessengerCommandProcessorApplication
 
-fun main(args: Array<String>) {
+fun main(
+    args: Array<String>,
+) {
     runApplication<MessengerCommandProcessorApplication>(*args)
 }

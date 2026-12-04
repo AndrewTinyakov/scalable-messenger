@@ -17,7 +17,10 @@ import org.springframework.stereotype.Repository
 class JooqChatStateRepository(
     private val db: DSLContext,
 ) : ChatStateRepository {
-    override fun find(chatId: ChatId, userId: UserId): ChatState? {
+    override fun find(
+        chatId: ChatId,
+        userId: UserId,
+    ): ChatState? {
         val own = DSL.select(CHAT_READ_PROGRESS.THROUGH_SEQUENCE).from(CHAT_READ_PROGRESS)
             .where(CHAT_READ_PROGRESS.CHAT_ID.eq(chatId.value), CHAT_READ_PROGRESS.USER_ID.eq(userId.value))
         val other = DSL.select(CHAT_READ_PROGRESS.THROUGH_SEQUENCE).from(CHAT_READ_PROGRESS)

@@ -21,22 +21,30 @@ private val systems = listOf(
     "Linux" to listOf("Linux"),
 )
 
-private fun List<Pair<String, List<String>>>.match(userAgent: String): String? =
-    firstOrNull { (_, markers) -> markers.any(userAgent::contains) }?.first
+private fun List<Pair<String, List<String>>>.match(
+    userAgent: String,
+): String? =
+    firstOrNull { (_, markers) ->
+        markers.any(userAgent::contains)
+    }?.first
 
 @JvmInline
 value class DeviceLabel(
     val value: String,
 ) {
     init {
-        require(value.isNotBlank() && value.length <= MAX_LENGTH) { "Invalid device label" }
+        require(value.isNotBlank() && value.length <= MAX_LENGTH) {
+            "Invalid device label"
+        }
     }
 
     companion object {
         const val MAX_LENGTH = 64
         private const val UNKNOWN = "Unknown device"
 
-        fun fromUserAgent(userAgent: String?): DeviceLabel {
+        fun fromUserAgent(
+            userAgent: String?,
+        ): DeviceLabel {
             val bounded = userAgent.orEmpty().take(MAX_USER_AGENT_LENGTH)
             val browser = browsers.match(bounded)
             val system = systems.match(bounded)

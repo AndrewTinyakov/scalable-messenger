@@ -81,21 +81,34 @@ class ConfiguredWebSecurityTests : MessengerIntegrationTest() {
         assertEquals(403, send(missingCsrf).statusCode())
     }
 
-    private fun get(path: String, authorization: String? = null): HttpResponse<String> {
+    private fun get(
+        path: String,
+        authorization: String? = null,
+    ): HttpResponse<String> {
         val request = builder(path)
-        authorization?.let { request.header("Authorization", it) }
+        authorization?.let {
+            request.header("Authorization", it)
+        }
         return send(request)
     }
 
-    private fun preflight(origin: String, method: String, headers: String): HttpResponse<String> = send(
+    private fun preflight(
+        origin: String,
+        method: String,
+        headers: String,
+    ): HttpResponse<String> = send(
         builder("/api/v1/auth/login").header("Origin", origin)
             .header("Access-Control-Request-Method", method).header("Access-Control-Request-Headers", headers)
             .method("OPTIONS", HttpRequest.BodyPublishers.noBody()),
     )
 
-    private fun builder(path: String): HttpRequest.Builder =
+    private fun builder(
+        path: String,
+    ): HttpRequest.Builder =
         HttpRequest.newBuilder(URI.create("http://localhost:$port$path")).timeout(Duration.ofSeconds(10))
 
-    private fun send(request: HttpRequest.Builder): HttpResponse<String> =
+    private fun send(
+        request: HttpRequest.Builder,
+    ): HttpResponse<String> =
         http.send(request.build(), HttpResponse.BodyHandlers.ofString())
 }

@@ -13,9 +13,13 @@ data class User(
         const val MIN_PASSWORD_LENGTH = 8
         const val MAX_PASSWORD_LENGTH = 100
 
-        fun isValidUsername(username: String): Boolean = usernamePattern.matches(username)
+        fun isValidUsername(
+            username: String,
+        ): Boolean = usernamePattern.matches(username)
 
-        fun isValidPassword(password: String): Boolean =
+        fun isValidPassword(
+            password: String,
+        ): Boolean =
             password.length in MIN_PASSWORD_LENGTH..MAX_PASSWORD_LENGTH && password.isNotBlank()
     }
 }

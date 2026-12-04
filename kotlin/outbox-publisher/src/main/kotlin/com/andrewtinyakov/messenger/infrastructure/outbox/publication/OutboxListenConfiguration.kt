@@ -16,7 +16,11 @@ class OutboxListenConfiguration {
         @Value("\${spring.datasource.username:}") username: String,
         @Value("\${spring.datasource.password:}") password: String,
     ): OutboxListenConnections {
-        val url = properties.listenUrl ?: return OutboxListenConnections { dataSource.connection }
-        return OutboxListenConnections { DriverManager.getConnection(url, username, password) }
+        val url = properties.listenUrl ?: return OutboxListenConnections {
+            dataSource.connection
+        }
+        return OutboxListenConnections {
+            DriverManager.getConnection(url, username, password)
+        }
     }
 }

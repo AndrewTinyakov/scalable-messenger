@@ -16,7 +16,9 @@ class ChatEventAudienceTests {
     private val lookups = mutableListOf<ChatId>()
     private val audience = ChatEventAudience(
         object : ChatRepository by unsupportedRepository() {
-            override fun findMemberIds(chatId: ChatId): List<UserId> {
+            override fun findMemberIds(
+                chatId: ChatId,
+            ): List<UserId> {
                 lookups += chatId
                 return listOf(actor, peer)
             }

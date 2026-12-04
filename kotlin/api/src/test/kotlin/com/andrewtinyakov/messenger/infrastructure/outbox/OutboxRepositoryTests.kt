@@ -43,7 +43,12 @@ class OutboxRepositoryTests
                     outboxRepository.enqueue(event())
                     assertTrue(listener.getNotifications(300).isNullOrEmpty(), "Woke publishers before commit")
                 }
-                assertTrue(listener.getNotifications(5000).orEmpty().any { it.name == OUTBOX_WAKEUP_CHANNEL })
+                assertTrue(
+                    listener.getNotifications(5000).orEmpty()
+                        .any {
+                            it.name == OUTBOX_WAKEUP_CHANNEL
+                        },
+                )
 
                 transactions.execute { status ->
                     outboxRepository.enqueue(event())
@@ -98,24 +103,25 @@ class OutboxRepositoryTests
 
         @Test
         fun `unknown room prefixes reject the entire enqueue batch`() {
-            listOf("groupp:", "usr:").forEach { prefix ->
-                val validEvent = EventId(newId())
-                val invalidEvent = EventId(newId())
+            listOf("groupp:", "usr:")
+                .forEach { prefix ->
+                    val validEvent = EventId(newId())
+                    val invalidEvent = EventId(newId())
 
-                val failure = assertThrows(DataIntegrityViolationException::class.java) {
-                    outboxRepository.enqueue(
-                        listOf(
-                            OutboxMessage(validEvent, "user:${newId()}", "{}"),
-                            OutboxMessage(invalidEvent, "$prefix${newId()}", "{}"),
-                        ),
+                    val failure = assertThrows(DataIntegrityViolationException::class.java) {
+                        outboxRepository.enqueue(
+                            listOf(
+                                OutboxMessage(validEvent, "user:${newId()}", "{}"),
+                                OutboxMessage(invalidEvent, "$prefix${newId()}", "{}"),
+                            ),
+                        )
+                    }
+
+                    assertEquals("23502", (failure.mostSpecificCause as SQLException).sqlState)
+                    assertEquals(
+                        0,
+                        db.fetchCount(MESSENGER_OUTBOX_EVENTS, MESSENGER_OUTBOX_EVENTS.ID.`in`(validEvent.value, invalidEvent.value)),
                     )
                 }
-
-                assertEquals("23502", (failure.mostSpecificCause as SQLException).sqlState)
-                assertEquals(
-                    0,
-                    db.fetchCount(MESSENGER_OUTBOX_EVENTS, MESSENGER_OUTBOX_EVENTS.ID.`in`(validEvent.value, invalidEvent.value)),
-                )
-            }
         }
     }

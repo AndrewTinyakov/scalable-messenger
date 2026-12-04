@@ -28,10 +28,16 @@ class BrowserRequestFilter(
         }
     }
 
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean =
+    override fun shouldNotFilter(
+        request: HttpServletRequest,
+    ): Boolean =
         request.method in setOf("GET", "HEAD", "OPTIONS") || !(request.pathInfo ?: request.servletPath).startsWith("/v1/")
 
-    override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
+    override fun doFilterInternal(
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+        chain: FilterChain,
+    ) {
         val origins = request.getHeaders("Origin").toList()
         if (origins.size != 1 || origins.single() !in allowedOrigins || request.getHeaders("X-Messenger-CSRF").toList() != listOf("1")) {
             response.status = HttpStatus.FORBIDDEN.value()

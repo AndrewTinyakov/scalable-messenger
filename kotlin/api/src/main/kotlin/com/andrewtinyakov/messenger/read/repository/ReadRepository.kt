@@ -12,13 +12,27 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 
 interface ReadRepository {
-    fun requireMember(chatId: ChatId, userId: UserId): Long
+    fun requireMember(
+        chatId: ChatId,
+        userId: UserId,
+    ): Long
 
-    fun advance(chatId: ChatId, userId: UserId, sequence: Long): ReadAdvance
+    fun advance(
+        chatId: ChatId,
+        userId: UserId,
+        sequence: Long,
+    ): ReadAdvance
 
-    fun summary(chatId: ChatId, userId: UserId): ReadSummary?
+    fun summary(
+        chatId: ChatId,
+        userId: UserId,
+    ): ReadSummary?
 
-    fun messageTarget(chatId: ChatId, userId: UserId, messageId: MessageId): MessageReadTarget?
+    fun messageTarget(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+    ): MessageReadTarget?
 
     fun readers(
         chatId: ChatId,
@@ -29,11 +43,23 @@ interface ReadRepository {
         limit: Int,
     ): List<MessageReader>
 
-    fun notificationRooms(chatId: ChatId, now: OffsetDateTime): List<String>
+    fun notificationRooms(
+        chatId: ChatId,
+        now: OffsetDateTime,
+    ): List<String>
 
-    fun completeNotification(chatId: ChatId, userId: UserId)
+    fun completeNotification(
+        chatId: ChatId,
+        userId: UserId,
+    )
 
-    fun pendingNotifications(now: OffsetDateTime, limit: Int): Map<ChatId, List<String>>
+    fun pendingNotifications(
+        now: OffsetDateTime,
+        limit: Int,
+    ): Map<ChatId, List<String>>
 
-    fun cleanup(now: OffsetDateTime, limit: Int): ReadCleanup?
+    fun cleanup(
+        now: OffsetDateTime,
+        limit: Int,
+    ): ReadCleanup?
 }

@@ -26,7 +26,9 @@ class ChatPreferenceFields(
 
     val all: List<Field<*>> = listOf(pinnedRank, mutedForever, mutedUntil, markedUnread)
 
-    fun read(row: Record): ChatPreferences = ChatPreferences(
+    fun read(
+        row: Record,
+    ): ChatPreferences = ChatPreferences(
         pinnedRank = row.get(pinnedRank)?.toInt(),
         mutedUntil = row.get(mutedUntil),
         mutedForever = row.get(mutedForever) == true,

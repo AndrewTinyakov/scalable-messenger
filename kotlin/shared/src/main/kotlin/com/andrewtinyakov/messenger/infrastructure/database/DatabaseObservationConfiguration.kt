@@ -14,11 +14,19 @@ import org.springframework.transaction.TransactionExecutionListener
 @Configuration(proxyBeanMethods = false)
 class DatabaseObservationConfiguration {
     @Bean
-    fun databaseMetrics(registry: MeterRegistry) = DatabaseMetrics(registry)
+    fun databaseMetrics(
+        registry: MeterRegistry,
+    ) = DatabaseMetrics(registry)
 
     @Bean
-    fun entryPointResolver(observations: ObjectProvider<ObservationRegistry>) =
-        EntryPointResolver(observations.getIfAvailable { ObservationRegistry.NOOP })
+    fun entryPointResolver(
+        observations: ObjectProvider<ObservationRegistry>,
+    ) =
+        EntryPointResolver(
+            observations.getIfAvailable {
+                ObservationRegistry.NOOP
+            },
+        )
 
     @Bean
     fun databaseQueryListenerProvider(
@@ -28,6 +36,9 @@ class DatabaseObservationConfiguration {
     ): ExecuteListenerProvider = DefaultExecuteListenerProvider(DatabaseQueryListener(metrics, entryPoints, SqlComment(application)))
 
     @Bean
-    fun databaseTransactionListener(metrics: DatabaseMetrics, entryPoints: EntryPointResolver): TransactionExecutionListener =
+    fun databaseTransactionListener(
+        metrics: DatabaseMetrics,
+        entryPoints: EntryPointResolver,
+    ): TransactionExecutionListener =
         DatabaseTransactionListener(metrics, entryPoints)
 }

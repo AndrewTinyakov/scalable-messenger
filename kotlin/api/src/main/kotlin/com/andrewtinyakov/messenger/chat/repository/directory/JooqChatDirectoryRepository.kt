@@ -48,10 +48,15 @@ class JooqChatDirectoryRepository(
             .and(activityBefore(activityAt, beforeActivityAt, beforeChatId, pinned))
             .orderBy(directoryOrder(activityAt, pinned))
             .limit(limit)
-            .fetch { row -> row.toMemberChat(summary, activityAt, preferences) }
+            .fetch { row ->
+                row.toMemberChat(summary, activityAt, preferences)
+            }
     }
 
-    override fun findSummaries(userId: UserId, chatIds: List<ChatId>): List<MemberChat> {
+    override fun findSummaries(
+        userId: UserId,
+        chatIds: List<ChatId>,
+    ): List<MemberChat> {
         if (chatIds.isEmpty()) {
             return emptyList()
         }
@@ -67,7 +72,9 @@ class JooqChatDirectoryRepository(
                 CHAT_MEMBERS.CHAT_ID.`in`(chatIds.map(ChatId::value)),
                 CHATS.DELETED_AT.isNull,
             )
-            .fetch { row -> row.toMemberChat(summary, activityAt, preferences) }
+            .fetch { row ->
+                row.toMemberChat(summary, activityAt, preferences)
+            }
     }
 
     private fun memberChatFields(
@@ -85,7 +92,9 @@ class JooqChatDirectoryRepository(
         CHATS.OWNER_ID,
     ) + preferences.all
 
-    private fun pinState(pinned: Boolean): Condition =
+    private fun pinState(
+        pinned: Boolean,
+    ): Condition =
         if (pinned) {
             CHAT_MEMBERS.PINNED_RANK.isNotNull
         } else {
@@ -107,7 +116,10 @@ class JooqChatDirectoryRepository(
         DSL.trueCondition()
     }
 
-    private fun directoryOrder(activityAt: Field<OffsetDateTime>, pinned: Boolean): List<SortField<*>> =
+    private fun directoryOrder(
+        activityAt: Field<OffsetDateTime>,
+        pinned: Boolean,
+    ): List<SortField<*>> =
         if (pinned) {
             listOf(CHAT_MEMBERS.PINNED_RANK.asc(), CHAT_MEMBERS.CHAT_ID.desc())
         } else {
@@ -132,7 +144,9 @@ class JooqChatDirectoryRepository(
         activityAt = get(activityAt)!!,
     )
 
-    override fun findMembersByChatIds(chatIds: List<ChatId>): Map<ChatId, List<UserSummary>> {
+    override fun findMembersByChatIds(
+        chatIds: List<ChatId>,
+    ): Map<ChatId, List<UserSummary>> {
         if (chatIds.isEmpty()) {
             return emptyMap()
         }
@@ -171,7 +185,10 @@ class JooqChatDirectoryRepository(
             )
     }
 
-    private fun rankedMembers(chatIds: List<ChatId>, rank: Field<Int>): Table<*> = db.select(
+    private fun rankedMembers(
+        chatIds: List<ChatId>,
+        rank: Field<Int>,
+    ): Table<*> = db.select(
         CHAT_MEMBERS.CHAT_ID,
         USERS.ID,
         USERS.USERNAME,
@@ -183,7 +200,9 @@ class JooqChatDirectoryRepository(
         .where(CHAT_MEMBERS.CHAT_ID.`in`(chatIds.map(ChatId::value)))
         .asTable("ranked")
 
-    override fun findById(chatId: ChatId): Chat? =
+    override fun findById(
+        chatId: ChatId,
+    ): Chat? =
         db.selectFrom(CHATS)
             .where(CHATS.ID.eq(chatId.value), CHATS.DELETED_AT.isNull)
             .fetchOne()

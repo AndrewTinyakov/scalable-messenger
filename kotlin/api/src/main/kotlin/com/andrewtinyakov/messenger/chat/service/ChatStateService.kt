@@ -14,13 +14,24 @@ class ChatStateService(
     private val chatStateRepository: ChatStateRepository,
     private val reads: ReadTransactions,
 ) {
-    fun state(chatId: ChatId, userId: UserId, minSeq: Long?, minMemberSeq: Long? = null): ChatStateResponse {
+    fun state(
+        chatId: ChatId, userId: UserId,
+        minSeq: Long?,
+        minMemberSeq: Long? = null,
+    ): ChatStateResponse {
         val fromReplica = if (minSeq == null || minMemberSeq == null) {
             null
         } else {
-            reads.replica { chatStateRepository.find(chatId, userId)?.takeIf { it.lastSeq >= minSeq && it.memberSeq >= minMemberSeq } }
+            reads.replica {
+                chatStateRepository.find(chatId, userId)
+                    ?.takeIf {
+                        it.lastSeq >= minSeq && it.memberSeq >= minMemberSeq
+                    }
+            }
         }
-        val state = fromReplica ?: reads.primaryStatement { chatStateRepository.find(chatId, userId) }
+        val state = fromReplica ?: reads.primaryStatement {
+            chatStateRepository.find(chatId, userId)
+        }
         return state?.toResponse() ?: notFound()
     }
 }

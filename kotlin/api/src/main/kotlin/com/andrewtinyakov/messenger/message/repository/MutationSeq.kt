@@ -6,7 +6,9 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MES
 import org.jooq.Field
 import org.jooq.impl.DSL
 
-fun mutationSeq(chatId: ChatId): Field<Long> = DSL.greatest(
+fun mutationSeq(
+    chatId: ChatId,
+): Field<Long> = DSL.greatest(
     CHATS.MUTATION_FLOOR,
     DSL.coalesce(
         DSL.select(DSL.max(MESSAGE_CHANGES.SEQ)).from(MESSAGE_CHANGES).where(MESSAGE_CHANGES.CHAT_ID.eq(chatId.value)).asField<Long>(),

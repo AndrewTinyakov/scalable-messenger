@@ -26,7 +26,9 @@ import java.time.OffsetDateTime
 
 class PublicationHydrationTests {
     private val mapper = JsonMapper.builder()
-        .changeDefaultPropertyInclusion { it.withValueInclusion(JsonInclude.Include.NON_NULL) }.build()
+        .changeDefaultPropertyInclusion {
+            it.withValueInclusion(JsonInclude.Include.NON_NULL)
+        }.build()
     private val repository = mock(MessageRepository::class.java)
     private val users = mock(UserRepository::class.java)
     private val hydration = PublicationHydration(repository, users, mapper, PublicationHydrationMetrics(SimpleMeterRegistry()))
@@ -103,7 +105,9 @@ class PublicationHydrationTests {
         )
     }
 
-    private fun reference(room: String): OutboxMessage {
+    private fun reference(
+        room: String,
+    ): OutboxMessage {
         val eventId = EventId(newId())
         return OutboxMessage(
             eventId,

@@ -57,14 +57,15 @@ class ConfigurationPropertiesTests {
             "messenger.message-changes.retention=3d",
             "messenger.message-changes.prune-batch-size=250",
             "messenger.auth.session-cleanup-batch-size=50",
-        ).run { context ->
-            assertThat(context).hasNotFailed()
-            assertThat(context.getBean(HistoryPurgeProperties::class.java)).isEqualTo(HistoryPurgeProperties(100, 8, 50, 3))
-            assertThat(context.getBean(ReadProperties::class.java)).isEqualTo(ReadProperties(200, 300))
-            assertThat(context.getBean(MessageChangeRetentionProperties::class.java))
-                .isEqualTo(MessageChangeRetentionProperties(Duration.ofDays(3), 250))
-            assertThat(context.getBean(AuthProperties::class.java).sessionCleanupBatchSize).isEqualTo(50)
-        }
+        )
+            .run { context ->
+                assertThat(context).hasNotFailed()
+                assertThat(context.getBean(HistoryPurgeProperties::class.java)).isEqualTo(HistoryPurgeProperties(100, 8, 50, 3))
+                assertThat(context.getBean(ReadProperties::class.java)).isEqualTo(ReadProperties(200, 300))
+                assertThat(context.getBean(MessageChangeRetentionProperties::class.java))
+                    .isEqualTo(MessageChangeRetentionProperties(Duration.ofDays(3), 250))
+                assertThat(context.getBean(AuthProperties::class.java).sessionCleanupBatchSize).isEqualTo(50)
+            }
     }
 
     @Test
@@ -83,9 +84,10 @@ class ConfigurationPropertiesTests {
             "messenger.grpc.max-inbound-message-bytes=0",
             "messenger.grpc.shutdown-timeout=0s",
         )) {
-            runner.withPropertyValues(property).run { context ->
-                assertThat(context).hasFailed()
-            }
+            runner.withPropertyValues(property)
+                .run { context ->
+                    assertThat(context).hasFailed()
+                }
         }
     }
 
@@ -106,21 +108,22 @@ class ConfigurationPropertiesTests {
             "messenger.auth.password.id-for-encode=pbkdf2-next",
             "messenger.auth.password.pbkdf2.pbkdf2-next.iterations=1000",
             "messenger.auth.password.pbkdf2.pbkdf2-next.salt-length=24",
-        ).run { context ->
-            assertThat(context).hasNotFailed()
-            assertThat(context.getBean(AuthProperties::class.java).cookieSecure).isFalse()
-            assertThat(context.getBean(WebProperties::class.java).cors.allowedOrigins).containsExactly("https://chat.example.test")
-            assertThat(context.getBean(WebMvcProperties::class.java).servlet.path).isEqualTo("/custom-api")
-            assertThat(context.getBean(SecurityProperties::class.java).user.name).isEqualTo("observer")
-            assertThat(context.getBean(GrpcProperties::class.java)).isEqualTo(
-                GrpcProperties(true, 9443, "127.0.0.2", "/tls/ca.pem", "/tls/api.pem", "/tls/key.pem", "spiffe://example/ws"),
-            )
-            val encoder = context.getBean(PasswordEncoder::class.java)
-            val encoded = encoder.encode("example-password")
-            assertThat(encoded).startsWith("{pbkdf2-next}")
-            assertThat(encoder.matches("example-password", encoded)).isTrue()
-            assertThat(context.getBean(PasswordProperties::class.java).pbkdf2).containsKey("pbkdf2-sha256-600000")
-        }
+        )
+            .run { context ->
+                assertThat(context).hasNotFailed()
+                assertThat(context.getBean(AuthProperties::class.java).cookieSecure).isFalse()
+                assertThat(context.getBean(WebProperties::class.java).cors.allowedOrigins).containsExactly("https://chat.example.test")
+                assertThat(context.getBean(WebMvcProperties::class.java).servlet.path).isEqualTo("/custom-api")
+                assertThat(context.getBean(SecurityProperties::class.java).user.name).isEqualTo("observer")
+                assertThat(context.getBean(GrpcProperties::class.java)).isEqualTo(
+                    GrpcProperties(true, 9443, "127.0.0.2", "/tls/ca.pem", "/tls/api.pem", "/tls/key.pem", "spiffe://example/ws"),
+                )
+                val encoder = context.getBean(PasswordEncoder::class.java)
+                val encoded = encoder.encode("example-password")
+                assertThat(encoded).startsWith("{pbkdf2-next}")
+                assertThat(encoder.matches("example-password", encoded)).isTrue()
+                assertThat(context.getBean(PasswordProperties::class.java).pbkdf2).containsKey("pbkdf2-sha256-600000")
+            }
     }
 
     @Test
@@ -132,9 +135,10 @@ class ConfigurationPropertiesTests {
             "messenger.grpc.enabled=true",
             "messenger.ws.ticket-secret=short",
         )) {
-            runner.withPropertyValues(property).run { context ->
-                assertThat(context).hasFailed()
-            }
+            runner.withPropertyValues(property)
+                .run { context ->
+                    assertThat(context).hasFailed()
+                }
         }
     }
 }

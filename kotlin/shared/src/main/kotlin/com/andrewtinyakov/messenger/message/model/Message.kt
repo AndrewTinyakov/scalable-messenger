@@ -19,8 +19,12 @@ data class Message(
     val forwardedFromUserId: UserId? = null,
 ) {
     init {
-        require(sequence > 0) { "Message sequence must be positive" }
-        require(messageVersion > 0) { "Message version must be positive" }
+        require(sequence > 0) {
+            "Message sequence must be positive"
+        }
+        require(messageVersion > 0) {
+            "Message version must be positive"
+        }
         require(
             if (deletedAt != null) {
                 body.isEmpty()

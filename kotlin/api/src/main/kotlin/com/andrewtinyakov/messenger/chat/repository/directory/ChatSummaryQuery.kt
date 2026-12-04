@@ -17,7 +17,10 @@ import org.jooq.Table
 import org.jooq.impl.DSL
 import java.time.OffsetDateTime
 
-internal fun Chat.withSummary(summary: ChatSummary, activityAt: OffsetDateTime?): Chat =
+internal fun Chat.withSummary(
+    summary: ChatSummary,
+    activityAt: OffsetDateTime?,
+): Chat =
     copy(
         activityAt = activityAt,
         lastMessage = summary.lastMessage,
@@ -25,7 +28,10 @@ internal fun Chat.withSummary(summary: ChatSummary, activityAt: OffsetDateTime?)
         unreadCountCapped = summary.unreadCountCapped,
     )
 
-internal fun chatSummary(userId: UserId, member: ChatMembers): Field<ChatSummary> {
+internal fun chatSummary(
+    userId: UserId,
+    member: ChatMembers,
+): Field<ChatSummary> {
     val frontier = readThrough(userId).`as`("frontier")
     val hiddenThrough = greatestHiddenThrough(userId).`as`("hidden_through")
     val viewer = DSL.select(frontier, hiddenThrough)
@@ -70,40 +76,51 @@ internal fun chatSummary(userId: UserId, member: ChatMembers): Field<ChatSummary
             .crossJoin(DSL.lateral(counts))
             .leftJoin(last).on(last.CHAT_ID.eq(CHATS.ID), last.SEQUENCE.eq(counts.field(latest)))
             .leftJoin(USERS).on(USERS.ID.eq(last.SENDER_ID)),
-    ).convertFrom { rows ->
-        val row = rows.single()
-        ChatSummary(
-            unreadCount = row.value1()!!,
-            unreadCountCapped = row.value2()!!,
-            lastMessage = row.value3()?.let { id ->
-                ChatLastMessage(
-                    MessageId(id),
-                    row.value4()!!,
-                    UserId(row.value5()!!),
-                    row.value6()!!,
-                    row.value7()!!,
-                    row.value8()!!,
-                    false,
-                )
-            },
-        )
-    }
+    )
+        .convertFrom { rows ->
+            val row = rows.single()
+            ChatSummary(
+                unreadCount = row.value1()!!,
+                unreadCountCapped = row.value2()!!,
+                lastMessage = row.value3()
+                    ?.let { id ->
+                        ChatLastMessage(
+                            MessageId(id),
+                            row.value4()!!,
+                            UserId(row.value5()!!),
+                            row.value6()!!,
+                            row.value7()!!,
+                            row.value8()!!,
+                            false,
+                        )
+                    },
+            )
+        }
 }
 
-private fun readThrough(userId: UserId): Field<Long> = DSL.coalesce(
+private fun readThrough(
+    userId: UserId,
+): Field<Long> = DSL.coalesce(
     DSL.select(CHAT_READ_PROGRESS.THROUGH_SEQUENCE).from(CHAT_READ_PROGRESS)
         .where(CHAT_READ_PROGRESS.CHAT_ID.eq(CHATS.ID), CHAT_READ_PROGRESS.USER_ID.eq(userId.value)).asField<Long>(),
     DSL.inline(0L),
 )
 
-private fun greatestHiddenThrough(userId: UserId): Field<Long> = DSL.coalesce(
+private fun greatestHiddenThrough(
+    userId: UserId,
+): Field<Long> = DSL.coalesce(
     DSL.select(HIDDEN_MESSAGE_RANGES.THROUGH_SEQUENCE).from(HIDDEN_MESSAGE_RANGES)
         .where(HIDDEN_MESSAGE_RANGES.CHAT_ID.eq(CHATS.ID), HIDDEN_MESSAGE_RANGES.USER_ID.eq(userId.value))
         .orderBy(HIDDEN_MESSAGE_RANGES.THROUGH_SEQUENCE.desc()).limit(1).asField<Long>(),
     DSL.inline(0L),
 )
 
-private fun visibleCandidate(window: Table<*>, member: ChatMembers, hiddenThrough: Field<Long>, userId: UserId): Condition {
+private fun visibleCandidate(
+    window: Table<*>,
+    member: ChatMembers,
+    hiddenThrough: Field<Long>,
+    userId: UserId,
+): Condition {
     val sequence = window.field(MESSAGES.SEQUENCE)!!
     return window.field(MESSAGES.DELETED_AT)!!.isNull
         .and(sequence.gt(DSL.greatest(CHATS.CLEARED_THROUGH_SEQUENCE, member.CLEARED_THROUGH_SEQUENCE)))

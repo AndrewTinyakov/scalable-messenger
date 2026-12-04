@@ -11,7 +11,9 @@ class DatabaseTransactionListener(
 ) : TransactionExecutionListener {
     private val transactions = ThreadLocal<IdentityHashMap<TransactionExecution, TransactionState>>()
 
-    override fun beforeBegin(transaction: TransactionExecution) {
+    override fun beforeBegin(
+        transaction: TransactionExecution,
+    ) {
         if (!transaction.isNewTransaction || transaction.isNested) {
             return
         }
@@ -19,7 +21,10 @@ class DatabaseTransactionListener(
         states[transaction] = TransactionState(entryPoints.current())
     }
 
-    override fun afterBegin(transaction: TransactionExecution, beginFailure: Throwable?) {
+    override fun afterBegin(
+        transaction: TransactionExecution,
+        beginFailure: Throwable?,
+    ) {
         val state = transactions.get()?.get(transaction) ?: return
         phase(state, "begin", state.started, beginFailure)
         if (beginFailure != null) {
@@ -29,11 +34,18 @@ class DatabaseTransactionListener(
         }
     }
 
-    override fun beforeCommit(transaction: TransactionExecution) = beforeCompletion(transaction, TransactionCompletionPhase.COMMIT)
+    override fun beforeCommit(
+        transaction: TransactionExecution,
+    ) = beforeCompletion(transaction, TransactionCompletionPhase.COMMIT)
 
-    override fun beforeRollback(transaction: TransactionExecution) = beforeCompletion(transaction, TransactionCompletionPhase.ROLLBACK)
+    override fun beforeRollback(
+        transaction: TransactionExecution,
+    ) = beforeCompletion(transaction, TransactionCompletionPhase.ROLLBACK)
 
-    override fun afterCommit(transaction: TransactionExecution, commitFailure: Throwable?) {
+    override fun afterCommit(
+        transaction: TransactionExecution,
+        commitFailure: Throwable?,
+    ) {
         afterCompletion(
             transaction,
             commitFailure,
@@ -45,7 +57,10 @@ class DatabaseTransactionListener(
         )
     }
 
-    override fun afterRollback(transaction: TransactionExecution, rollbackFailure: Throwable?) {
+    override fun afterRollback(
+        transaction: TransactionExecution,
+        rollbackFailure: Throwable?,
+    ) {
         afterCompletion(
             transaction,
             rollbackFailure,
@@ -57,14 +72,23 @@ class DatabaseTransactionListener(
         )
     }
 
-    private fun beforeCompletion(transaction: TransactionExecution, completion: TransactionCompletionPhase) {
+    private fun beforeCompletion(
+        transaction: TransactionExecution,
+        completion: TransactionCompletionPhase,
+    ) {
         val state = transactions.get()?.get(transaction) ?: return
         val active = state.phase as? TransactionPhase.Active
-        active?.let { phase(state, "active", it.started, null) }
+        active?.let {
+            phase(state, "active", it.started, null)
+        }
         state.phase = TransactionPhase.Completing(completion, System.nanoTime())
     }
 
-    private fun afterCompletion(transaction: TransactionExecution, failure: Throwable?, outcome: String) {
+    private fun afterCompletion(
+        transaction: TransactionExecution,
+        failure: Throwable?,
+        outcome: String,
+    ) {
         val state = transactions.get()?.get(transaction) ?: return
         when (val current = state.phase) {
             TransactionPhase.Beginning -> Unit
@@ -74,7 +98,12 @@ class DatabaseTransactionListener(
         finish(transaction, outcome)
     }
 
-    private fun phase(state: TransactionState, name: String, started: Long, failure: Throwable?) {
+    private fun phase(
+        state: TransactionState,
+        name: String,
+        started: Long,
+        failure: Throwable?,
+    ) {
         metrics.record(
             "messenger.database.transaction.phase",
             state.entryPoint,
@@ -88,7 +117,10 @@ class DatabaseTransactionListener(
         )
     }
 
-    private fun finish(transaction: TransactionExecution, outcome: String) {
+    private fun finish(
+        transaction: TransactionExecution,
+        outcome: String,
+    ) {
         val states = transactions.get() ?: return
         val state = states.remove(transaction) ?: return
         if (states.isEmpty()) {

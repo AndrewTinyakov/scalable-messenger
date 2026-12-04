@@ -17,19 +17,29 @@ data class Chat(
     val preferences: ChatPreferences = ChatPreferences(),
 ) {
     init {
-        require(lastSequence >= 0) { "Chat sequence must be nonnegative" }
-        require(memberCount in 0..MAX_MEMBERS) { "Chat member count must be 0 to $MAX_MEMBERS" }
+        require(lastSequence >= 0) {
+            "Chat sequence must be nonnegative"
+        }
+        require(memberCount in 0..MAX_MEMBERS) {
+            "Chat member count must be 0 to $MAX_MEMBERS"
+        }
         when (kind) {
             ChatKind.DIRECT -> {
-                require(name == null) { "Direct chat cannot have a group name" }
-                require(ownerId == null) { "Direct chat cannot have an owner" }
+                require(name == null) {
+                    "Direct chat cannot have a group name"
+                }
+                require(ownerId == null) {
+                    "Direct chat cannot have an owner"
+                }
             }
 
             ChatKind.GROUP -> {
                 require(name != null && name.isNotBlank() && name.length <= MAX_NAME_LENGTH) {
                     "Group name must be 1 to $MAX_NAME_LENGTH characters"
                 }
-                require(ownerId != null) { "Group chat requires an owner" }
+                require(ownerId != null) {
+                    "Group chat requires an owner"
+                }
             }
         }
     }

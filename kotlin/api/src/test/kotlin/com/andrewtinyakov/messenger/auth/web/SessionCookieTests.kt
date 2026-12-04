@@ -16,7 +16,10 @@ import java.time.Duration
 
 class SessionCookieTests {
     private val token = SessionToken("A".repeat(43))
-    private val mvc = WebMvcProperties().apply { servlet.path = "/api" }
+    private val mvc = WebMvcProperties()
+        .apply {
+            servlet.path = "/api"
+        }
 
     @Test
     fun `secure cookies use the host prefix with the root path and no domain`() {
@@ -57,8 +60,14 @@ class SessionCookieTests {
             } else {
                 SessionCookie.SECURE_NAME
             }
-            val foreign = MockHttpServletRequest().apply { setCookies(Cookie(other, token.value)) }
-            val own = MockHttpServletRequest().apply { setCookies(Cookie(cookie.name, token.value)) }
+            val foreign = MockHttpServletRequest()
+                .apply {
+                    setCookies(Cookie(other, token.value))
+                }
+            val own = MockHttpServletRequest()
+                .apply {
+                    setCookies(Cookie(cookie.name, token.value))
+                }
 
             assertNull(cookie.read(foreign))
             assertEquals(token, cookie.read(own))
@@ -81,5 +90,7 @@ class SessionCookieTests {
         }
     }
 
-    private fun cookie(secure: Boolean) = SessionCookie(AuthProperties(cookieSecure = secure), mvc)
+    private fun cookie(
+        secure: Boolean,
+    ) = SessionCookie(AuthProperties(cookieSecure = secure), mvc)
 }

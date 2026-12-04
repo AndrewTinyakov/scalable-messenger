@@ -13,7 +13,9 @@ class SessionRenewalService(
     private val properties: AuthProperties,
     private val clock: Clock,
 ) {
-    fun renewIfDue(session: AuthenticatedSession): AuthenticatedSession? {
+    fun renewIfDue(
+        session: AuthenticatedSession,
+    ): AuthenticatedSession? {
         val now = OffsetDateTime.now(clock)
         val usedAtOrBefore = now.minus(properties.sessionRenewalInterval)
         if (session.lastUsedAt > usedAtOrBefore.toInstant()) {

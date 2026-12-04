@@ -70,7 +70,12 @@ class MessageMutationService(
         return response
     }
 
-    fun delete(chatId: ChatId, userId: UserId, messageId: MessageId, expectedVersion: Long): MessageResponse {
+    fun delete(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+        expectedVersion: Long,
+    ): MessageResponse {
         val previous = messageRepository.findMessage(chatId, userId, messageId) ?: notFound()
         if (previous.messageVersion != expectedVersion) {
             versionChanged()
@@ -110,13 +115,17 @@ class MessageMutationService(
         }
     }
 
-    private fun requireValidBody(body: String) {
+    private fun requireValidBody(
+        body: String,
+    ) {
         if (body.isBlank() || body.codePointCount(0, body.length) !in 1..Message.MAX_BODY_LENGTH) {
             invalidInput("body", "body must contain 1 to ${Message.MAX_BODY_LENGTH} characters and cannot be blank")
         }
     }
 
-    private fun editFailure(failure: Exception): MessageEditFailure = when ((failure as? ApiException)?.status) {
+    private fun editFailure(
+        failure: Exception,
+    ): MessageEditFailure = when ((failure as? ApiException)?.status) {
         HttpStatus.FORBIDDEN -> MessageEditFailure.FORBIDDEN
         HttpStatus.CONFLICT -> MessageEditFailure.CONFLICT
         else -> MessageEditFailure.ERROR

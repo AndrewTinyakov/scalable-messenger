@@ -31,17 +31,18 @@ class OutboxPublicationWorkerTests {
         val statement = mock(java.sql.Statement::class.java)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        `when`(dataSource.connection).thenAnswer {
-            entered.countDown()
-            while (release.count > 0) {
-                try {
-                    release.await()
-                } catch (_: InterruptedException) {
-                    continue
+        `when`(dataSource.connection)
+            .thenAnswer {
+                entered.countDown()
+                while (release.count > 0) {
+                    try {
+                        release.await()
+                    } catch (_: InterruptedException) {
+                        continue
+                    }
                 }
+                connection
             }
-            connection
-        }
         `when`(connection.createStatement()).thenReturn(statement)
         `when`(connection.unwrap(PGConnection::class.java)).thenReturn(mock(PGConnection::class.java))
         val publisher = OutboxPublicationWorker(
@@ -73,20 +74,22 @@ class OutboxPublicationWorkerTests {
         val connected = CountDownLatch(1)
         val duplicateConnection = CountDownLatch(1)
         val release = CountDownLatch(1)
-        `when`(dataSource.connection).thenAnswer {
-            if (connections.incrementAndGet() == 1) {
-                connected.countDown()
-            } else {
-                duplicateConnection.countDown()
+        `when`(dataSource.connection)
+            .thenAnswer {
+                if (connections.incrementAndGet() == 1) {
+                    connected.countDown()
+                } else {
+                    duplicateConnection.countDown()
+                }
+                connection
             }
-            connection
-        }
         `when`(connection.createStatement()).thenReturn(statement)
         `when`(connection.unwrap(PGConnection::class.java)).thenReturn(postgres)
-        `when`(postgres.getNotifications(100)).thenAnswer {
-            check(release.await(5, TimeUnit.SECONDS))
-            emptyArray<PGNotification>()
-        }
+        `when`(postgres.getNotifications(100))
+            .thenAnswer {
+                check(release.await(5, TimeUnit.SECONDS))
+                emptyArray<PGNotification>()
+            }
         val publisher =
             OutboxPublicationWorker({
                 dataSource.connection
@@ -125,24 +128,27 @@ class OutboxPublicationWorkerTests {
         `when`(dataSource.connection).thenReturn(connection)
         `when`(connection.createStatement()).thenReturn(statement)
         `when`(connection.unwrap(PGConnection::class.java)).thenReturn(postgres)
-        `when`(postgres.notifications).thenAnswer {
-            notification.set(false)
-            emptyArray<PGNotification>()
-        }
-        `when`(postgres.getNotifications(5000)).thenAnswer {
-            if (!notification.getAndSet(false)) {
-                check(release.await(5, TimeUnit.SECONDS))
+        `when`(postgres.notifications)
+            .thenAnswer {
+                notification.set(false)
+                emptyArray<PGNotification>()
             }
-            emptyArray<PGNotification>()
-        }
-        `when`(publication.publishBatch()).thenAnswer {
-            if (calls.getAndIncrement() == 0) {
-                notification.set(true)
-            } else {
-                nextQuery.countDown()
+        `when`(postgres.getNotifications(5000))
+            .thenAnswer {
+                if (!notification.getAndSet(false)) {
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+                emptyArray<PGNotification>()
             }
-            0
-        }
+        `when`(publication.publishBatch())
+            .thenAnswer {
+                if (calls.getAndIncrement() == 0) {
+                    notification.set(true)
+                } else {
+                    nextQuery.countDown()
+                }
+                0
+            }
         val publisher =
             OutboxPublicationWorker({ dataSource.connection }, publication, OutboxPublisherProperties(pollInterval = Duration.ofSeconds(5)))
         publisher.start()
@@ -153,7 +159,9 @@ class OutboxPublicationWorkerTests {
             publisher.stop()
         }
         val listen = PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL))
-        val execution = mockingDetails(statement).invocations.single { it.method.name == "execute" }
+        val execution = mockingDetails(statement).invocations.single {
+            it.method.name == "execute"
+        }
         assertEquals(PostgresStatements.render(listen), execution.arguments.single())
     }
 }

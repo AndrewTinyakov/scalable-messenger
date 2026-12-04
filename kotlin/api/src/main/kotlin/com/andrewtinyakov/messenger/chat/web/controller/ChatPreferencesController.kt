@@ -24,7 +24,12 @@ class ChatPreferencesController(
     fun reorder(
         session: AuthenticatedSession,
         @Valid @RequestBody input: ReorderPinnedChatsRequest,
-    ): PinnedChatsResponse = chatPreferencesService.reorder(session.userId, input.chatIds.map { ChatId.parse(it) })
+    ): PinnedChatsResponse = chatPreferencesService.reorder(
+        session.userId,
+        input.chatIds.map {
+            ChatId.parse(it)
+        },
+    )
 
     @PutMapping("/{id}/pin")
     fun pin(

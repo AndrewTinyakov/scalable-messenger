@@ -76,8 +76,18 @@ class MessageForwardTests
             )
             assertEquals(listOf(CommandResult.SAVED, CommandResult.REJECTED, CommandResult.SAVED), batches.process(batch))
             val saved = history.messages(ChatId(target), UserId(friend), null, null, 10).messages.drop(1)
-            assertEquals(listOf("not for outsiders", "visible"), saved.map { it.body })
-            assertEquals(listOf(author, friend), saved.map { it.forwardedFromUserId })
+            assertEquals(
+                listOf("not for outsiders", "visible"),
+                saved.map {
+                    it.body
+                },
+            )
+            assertEquals(
+                listOf(author, friend),
+                saved.map {
+                    it.forwardedFromUserId
+                },
+            )
             assertEquals(
                 SendRejectionReason.INVALID_FORWARD_SOURCE,
                 messageSendStatusService.status(UserId(outsider), RequestId(batch[1].requestId)).reason,
@@ -85,13 +95,26 @@ class MessageForwardTests
             assertEquals(CommandResult.DUPLICATE, sends.process(batch[0]))
         }
 
-        private fun forward(sender: String, chat: String, sourceChat: String, sourceMessage: String, body: String) =
+        private fun forward(
+            sender: String,
+            chat: String,
+            sourceChat: String,
+            sourceMessage: String,
+            body: String,
+        ) =
             command(sender, newId(), body, chat = chat).copy(forwardFromChatId = sourceChat, forwardFromMessageId = sourceMessage)
 
-        private fun group(owner: String, member: String): String =
+        private fun group(
+            owner: String,
+            member: String,
+        ): String =
             chats.createGroup(UserId(owner), "Forward ${newId()}", listOf(member).map(::UserId)).id
 
-        private fun send(sender: String, chat: String, body: String): String {
+        private fun send(
+            sender: String,
+            chat: String,
+            body: String,
+        ): String {
             assertEquals(CommandResult.SAVED, sends.process(command(sender, newId(), body, chat = chat)))
             return history.messages(ChatId(chat), UserId(sender), null, null, 50).messages.last().id
         }

@@ -9,7 +9,9 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
 
-internal fun outboxEvent(targetRoom: String? = null): OutboxMessage {
+internal fun outboxEvent(
+    targetRoom: String? = null,
+): OutboxMessage {
     val id = EventId(newId())
     val room = targetRoom ?: "group:test-${id.value}"
     return OutboxMessage(

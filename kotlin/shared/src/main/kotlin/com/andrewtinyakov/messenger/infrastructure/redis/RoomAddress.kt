@@ -7,9 +7,15 @@ object RoomAddress {
     private const val USER_PREFIX = "user:"
     private const val GROUP_PREFIX = "group:"
 
-    fun user(userId: UserId): String = "$USER_PREFIX${userId.value}"
+    fun user(
+        userId: UserId,
+    ): String = "$USER_PREFIX${userId.value}"
 
-    fun group(chatId: ChatId): String = "$GROUP_PREFIX${chatId.value}"
+    fun group(
+        chatId: ChatId,
+    ): String = "$GROUP_PREFIX${chatId.value}"
 
-    fun isGroup(room: String): Boolean = room.startsWith(GROUP_PREFIX)
+    fun isGroup(
+        room: String,
+    ): Boolean = room.startsWith(GROUP_PREFIX)
 }

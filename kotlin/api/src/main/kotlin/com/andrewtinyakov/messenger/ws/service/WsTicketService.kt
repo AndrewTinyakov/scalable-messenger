@@ -32,7 +32,9 @@ class WsTicketService(
     private val key = properties.ticketSecret.toByteArray(StandardCharsets.UTF_8)
     private val encoder = Base64.getUrlEncoder().withoutPadding()
 
-    fun issue(session: AuthenticatedSession): WsTicket {
+    fun issue(
+        session: AuthenticatedSession,
+    ): WsTicket {
         val now = clock.instant()
         val expiry = minOf(now.plus(TICKET_LIFETIME), session.expiresAt).epochSecond
         if (expiry <= now.epochSecond) {
@@ -55,8 +57,11 @@ class WsTicketService(
         return WsTicket(token = "$signed.${encoder.encodeToString(sign(signed))}", expiresAt = Instant.ofEpochSecond(expiry))
     }
 
-    private fun sign(input: String): ByteArray = Mac.getInstance("HmacSHA256").run {
-        init(SecretKeySpec(key, "HmacSHA256"))
-        doFinal(input.toByteArray(StandardCharsets.US_ASCII))
-    }
+    private fun sign(
+        input: String,
+    ): ByteArray = Mac.getInstance("HmacSHA256")
+        .run {
+            init(SecretKeySpec(key, "HmacSHA256"))
+            doFinal(input.toByteArray(StandardCharsets.US_ASCII))
+        }
 }

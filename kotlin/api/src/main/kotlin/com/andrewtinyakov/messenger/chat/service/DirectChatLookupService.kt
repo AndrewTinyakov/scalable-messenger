@@ -14,14 +14,19 @@ class DirectChatLookupService(
     private val directChatService: DirectChatService,
     private val chatService: ChatService,
 ) {
-    fun get(userId: UserId, recipientId: UserId): DirectChatResponse {
+    fun get(
+        userId: UserId,
+        recipientId: UserId,
+    ): DirectChatResponse {
         if (userId == recipientId) {
             invalidInput("userId", "Direct chat recipient must be another user")
         }
         val recipient = userRepository.findSummary(userId = recipientId)
             ?: userNotFound()
         val chat = directChatService.findBetween(userId = userId, recipientId = recipientId)
-            ?.let { chatService.get(chatId = it, userId = userId) }
+            ?.let {
+                chatService.get(chatId = it, userId = userId)
+            }
         return DirectChatResponse(recipient = recipient.toResponse(), chat = chat)
     }
 }

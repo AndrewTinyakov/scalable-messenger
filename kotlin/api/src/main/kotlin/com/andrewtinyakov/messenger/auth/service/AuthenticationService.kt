@@ -39,7 +39,12 @@ class AuthenticationService(
 ) {
     private val rejectedPasswordHash = requireNotNull(passwordEncoder.encode(UUID.randomUUID().toString()))
 
-    fun register(username: String, password: String, deviceId: String? = null, userAgent: String? = null): SessionCredentials {
+    fun register(
+        username: String,
+        password: String,
+        deviceId: String? = null,
+        userAgent: String? = null,
+    ): SessionCredentials {
         val device = validateInput(password = password, deviceId = deviceId)
         val normalized = normalize(username)
         if (!User.isValidUsername(normalized)) {
@@ -87,20 +92,31 @@ class AuthenticationService(
             if (userRepository.lockPasswordHash(userId = user.id) != user.passwordHash) {
                 unauthorized(ApiErrorCode.INVALID_CREDENTIALS, "Invalid username or password")
             }
-            upgradedHash?.let { userRepository.replacePasswordHash(userId = user.id, expectedHash = user.passwordHash, newHash = it) }
+            upgradedHash?.let {
+                userRepository.replacePasswordHash(userId = user.id, expectedHash = user.passwordHash, newHash = it)
+            }
             sessionIssuanceService.issue(user = user, requestedDeviceId = device, deviceLabel = DeviceLabel.fromUserAgent(userAgent))
         }
         loginThrottleService.clear(username = normalized, clientIp = clientIp)
         return credentials
     }
 
-    fun authenticatedSession(token: SessionToken?): AuthenticatedSession =
+    fun authenticatedSession(
+        token: SessionToken?,
+    ): AuthenticatedSession =
         sessionIfActive(token) ?: unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")
 
-    fun sessionIfActive(token: SessionToken?): AuthenticatedSession? =
-        token?.let { sessionRepository.findSession(sessionId = it.sessionId(), now = OffsetDateTime.now(clock)) }
+    fun sessionIfActive(
+        token: SessionToken?,
+    ): AuthenticatedSession? =
+        token?.let {
+            sessionRepository.findSession(sessionId = it.sessionId(), now = OffsetDateTime.now(clock))
+        }
 
-    fun logout(token: SessionToken?, expectedIdentity: ExpectedSessionIdentity = ExpectedSessionIdentity()) {
+    fun logout(
+        token: SessionToken?,
+        expectedIdentity: ExpectedSessionIdentity = ExpectedSessionIdentity(),
+    ) {
         if (token == null) {
             return
         }
@@ -114,13 +130,18 @@ class AuthenticationService(
         }
     }
 
-    fun requireExpectedIdentity(expectedIdentity: ExpectedSessionIdentity, session: AuthenticatedSession) {
+    fun requireExpectedIdentity(
+        expectedIdentity: ExpectedSessionIdentity,
+        session: AuthenticatedSession,
+    ) {
         if (!expectedIdentity.matches(session)) {
             unauthorized(ApiErrorCode.UNAUTHORIZED, "Session identity changed")
         }
     }
 
-    private fun normalize(username: String): String {
+    private fun normalize(
+        username: String,
+    ): String {
         val normalized = username.trim().lowercase()
         if (normalized.length !in User.MIN_USERNAME_LENGTH..User.MAX_USERNAME_LENGTH) {
             invalidInput(
@@ -131,7 +152,10 @@ class AuthenticationService(
         return normalized
     }
 
-    private fun validateInput(password: String, deviceId: String?): DeviceId? {
+    private fun validateInput(
+        password: String,
+        deviceId: String?,
+    ): DeviceId? {
         if (!User.isValidPassword(password)) {
             invalidPassword()
         }

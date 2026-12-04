@@ -40,10 +40,16 @@ class JooqDeletionRepository(
     private val db: DSLContext,
     private val clock: Clock,
 ) : DeletionRepository {
-    override fun lockRequest(userId: UserId, requestId: RequestId) =
+    override fun lockRequest(
+        userId: UserId,
+        requestId: RequestId,
+    ) =
         Routines.acquireTransactionLock(db.configuration(), "deletion:${userId.value}:${requestId.value}")
 
-    override fun operation(userId: UserId, requestId: RequestId): StoredDeletion? =
+    override fun operation(
+        userId: UserId,
+        requestId: RequestId,
+    ): StoredDeletion? =
         db.select(DELETION_OPERATIONS.asterisk(), CHATS.PURGED_THROUGH_SEQUENCE, CHATS.PURGED_ROWS)
             .from(DELETION_OPERATIONS).join(CHATS).on(CHATS.ID.eq(DELETION_OPERATIONS.CHAT_ID))
             .where(DELETION_OPERATIONS.ACTOR_ID.eq(userId.value), DELETION_OPERATIONS.REQUEST_ID.eq(requestId.value))
@@ -54,7 +60,12 @@ class JooqDeletionRepository(
                 )
             }
 
-    override fun targets(chatId: ChatId, userId: UserId, ids: List<MessageId>, scope: DeletionScope): List<DeletionMessage> {
+    override fun targets(
+        chatId: ChatId,
+        userId: UserId,
+        ids: List<MessageId>,
+        scope: DeletionScope,
+    ): List<DeletionMessage> {
         require(ids.size <= DeletionMessage.MAX_PER_REQUEST)
         if (ids.isEmpty()) {
             return emptyList()
@@ -65,7 +76,11 @@ class JooqDeletionRepository(
                 MESSAGES.CHAT_ID.eq(chatId.value),
                 CHAT_MEMBERS.USER_ID.eq(userId.value),
                 CHATS.DELETED_AT.isNull,
-                MESSAGES.ID.`in`(ids.map { it.value }),
+                MESSAGES.ID.`in`(
+                    ids.map {
+                        it.value
+                    },
+                ),
                 MESSAGES.SEQUENCE.gt(CHATS.CLEARED_THROUGH_SEQUENCE),
             )
             .and(
@@ -85,11 +100,15 @@ class JooqDeletionRepository(
             }
     }
 
-    override fun lockChat(chatId: ChatId, userId: UserId): DeletionChat? =
+    override fun lockChat(
+        chatId: ChatId,
+        userId: UserId,
+    ): DeletionChat? =
         db.select(CHATS.asterisk(), CHAT_MEMBERS.VISIBILITY_SEQ)
             .from(CHATS).join(CHAT_MEMBERS).on(CHAT_MEMBERS.CHAT_ID.eq(CHATS.ID))
             .where(CHATS.ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(userId.value))
-            .forNoKeyUpdate().of(CHATS).fetchOne {
+            .forNoKeyUpdate().of(CHATS)
+            .fetchOne {
                 val chat = it.into(CHATS)
                 DeletionChat(
                     kind = ChatKind.valueOf(chat.kind!!.name),
@@ -101,19 +120,34 @@ class JooqDeletionRepository(
                 )
             }
 
-    override fun hideMessages(chatId: ChatId, userId: UserId, messages: List<DeletionMessage>) {
+    override fun hideMessages(
+        chatId: ChatId,
+        userId: UserId,
+        messages: List<DeletionMessage>,
+    ) {
         lockMembership(chatId, userId)
-        for (message in messages.sortedBy { it.sequence }) hideMessage(chatId, userId, message.sequence)
+        for (message in messages.sortedBy {
+            it.sequence
+        }) {
+            hideMessage(chatId, userId, message.sequence)
+        }
     }
 
-    private fun lockMembership(chatId: ChatId, userId: UserId) {
+    private fun lockMembership(
+        chatId: ChatId,
+        userId: UserId,
+    ) {
         checkNotNull(
             db.select(CHAT_MEMBERS.USER_ID).from(CHAT_MEMBERS)
                 .where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(userId.value)).forUpdate().fetchOne(),
         )
     }
 
-    private fun hideMessage(chatId: ChatId, userId: UserId, sequence: Long) {
+    private fun hideMessage(
+        chatId: ChatId,
+        userId: UserId,
+        sequence: Long,
+    ) {
         val touching = touchingHiddenRanges(chatId = chatId, userId = userId, after = sequence - 1, through = sequence)
         if (touching.isNotEmpty()) {
             deleteHiddenRanges(chatId, userId, touching)
@@ -121,20 +155,43 @@ class JooqDeletionRepository(
         insertHiddenRange(
             chatId = chatId,
             userId = userId,
-            after = (touching.map { it.afterSequence!! } + (sequence - 1)).min(),
-            through = (touching.map { it.throughSequence!! } + sequence).max(),
+            after = (
+                touching.map {
+                    it.afterSequence!!
+                } + (sequence - 1)
+            ).min(),
+            through = (
+                touching.map {
+                    it.throughSequence!!
+                } + sequence
+            ).max(),
         )
     }
 
-    private fun touchingHiddenRanges(chatId: ChatId, userId: UserId, after: Long, through: Long): List<HiddenMessageRangesRecord> {
+    private fun touchingHiddenRanges(
+        chatId: ChatId,
+        userId: UserId,
+        after: Long,
+        through: Long,
+    ): List<HiddenMessageRangesRecord> {
         val base = HIDDEN_MESSAGE_RANGES.CHAT_ID.eq(chatId.value).and(HIDDEN_MESSAGE_RANGES.USER_ID.eq(userId.value))
         val left = db.selectFrom(HIDDEN_MESSAGE_RANGES).where(base, HIDDEN_MESSAGE_RANGES.AFTER_SEQUENCE.le(after))
-            .orderBy(HIDDEN_MESSAGE_RANGES.AFTER_SEQUENCE.desc()).limit(1).fetchOne()?.takeIf { it.throughSequence!! >= after }
+            .orderBy(HIDDEN_MESSAGE_RANGES.AFTER_SEQUENCE.desc()).limit(1).fetchOne()
+            ?.takeIf {
+                it.throughSequence!! >= after
+            }
         val right = db.selectFrom(HIDDEN_MESSAGE_RANGES).where(base, HIDDEN_MESSAGE_RANGES.AFTER_SEQUENCE.eq(through)).fetchOne()
-        return listOfNotNull(left, right).distinctBy { it.afterSequence }
+        return listOfNotNull(left, right)
+            .distinctBy {
+                it.afterSequence
+            }
     }
 
-    private fun deleteHiddenRanges(chatId: ChatId, userId: UserId, ranges: List<HiddenMessageRangesRecord>) {
+    private fun deleteHiddenRanges(
+        chatId: ChatId,
+        userId: UserId,
+        ranges: List<HiddenMessageRangesRecord>,
+    ) {
         db.deleteFrom(HIDDEN_MESSAGE_RANGES).where(
             HIDDEN_MESSAGE_RANGES.CHAT_ID.eq(chatId.value),
             HIDDEN_MESSAGE_RANGES.USER_ID.eq(userId.value),
@@ -146,14 +203,24 @@ class JooqDeletionRepository(
         ).execute()
     }
 
-    private fun insertHiddenRange(chatId: ChatId, userId: UserId, after: Long, through: Long) {
+    private fun insertHiddenRange(
+        chatId: ChatId,
+        userId: UserId,
+        after: Long,
+        through: Long,
+    ) {
         db.insertInto(
             HIDDEN_MESSAGE_RANGES,
         ).set(HIDDEN_MESSAGE_RANGES.CHAT_ID, chatId.value).set(HIDDEN_MESSAGE_RANGES.USER_ID, userId.value)
             .set(HIDDEN_MESSAGE_RANGES.AFTER_SEQUENCE, after).set(HIDDEN_MESSAGE_RANGES.THROUGH_SEQUENCE, through).execute()
     }
 
-    override fun clearPersonal(chatId: ChatId, userId: UserId, through: Long, hide: Boolean) {
+    override fun clearPersonal(
+        chatId: ChatId,
+        userId: UserId,
+        through: Long,
+        hide: Boolean,
+    ) {
         db.update(
             CHAT_MEMBERS,
         ).set(CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE, DSL.greatest(CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE, DSL.`val`(through)))
@@ -187,8 +254,20 @@ class JooqDeletionRepository(
             ).execute()
     }
 
-    override fun removeMessages(chatId: ChatId, messages: List<DeletionMessage>, seq: Long) {
-        recordSharedPinRemoval(chatId, MESSAGE_PINS.SEQUENCE.`in`(messages.map { it.sequence }), seq)
+    override fun removeMessages(
+        chatId: ChatId,
+        messages: List<DeletionMessage>,
+        seq: Long,
+    ) {
+        recordSharedPinRemoval(
+            chatId,
+            MESSAGE_PINS.SEQUENCE.`in`(
+                messages.map {
+                    it.sequence
+                },
+            ),
+            seq,
+        )
         for (message in messages) {
             db.insertInto(MESSAGE_CHANGES).set(MESSAGE_CHANGES.CHAT_ID, chatId.value).set(MESSAGE_CHANGES.SEQ, seq)
                 .set(
@@ -209,7 +288,11 @@ class JooqDeletionRepository(
         }
     }
 
-    private fun recordSharedPinRemoval(chatId: ChatId, removed: Condition, seq: Long) {
+    private fun recordSharedPinRemoval(
+        chatId: ChatId,
+        removed: Condition,
+        seq: Long,
+    ) {
         db.update(CHATS).set(CHATS.PINS_SEQ, seq)
             .where(CHATS.ID.eq(chatId.value))
             .andExists(
@@ -218,7 +301,10 @@ class JooqDeletionRepository(
             .execute()
     }
 
-    override fun repairClosedPurge(chatId: ChatId, through: Long) {
+    override fun repairClosedPurge(
+        chatId: ChatId,
+        through: Long,
+    ) {
         db.update(CHATS).set(CHATS.CLEARED_THROUGH_SEQUENCE, DSL.greatest(CHATS.CLEARED_THROUGH_SEQUENCE, DSL.`val`(through)))
             .where(CHATS.ID.eq(chatId.value), CHATS.DELETED_AT.isNotNull, CHATS.CLEARED_THROUGH_SEQUENCE.lt(through)).execute()
         db.insertInto(HISTORY_PURGE_JOBS, HISTORY_PURGE_JOBS.CHAT_ID, HISTORY_PURGE_JOBS.THROUGH_SEQUENCE)
@@ -234,7 +320,13 @@ class JooqDeletionRepository(
         Unit
     }
 
-    override fun clearGlobal(chatId: ChatId, userId: UserId, through: Long, close: Boolean, seq: Long) {
+    override fun clearGlobal(
+        chatId: ChatId,
+        userId: UserId,
+        through: Long,
+        close: Boolean,
+        seq: Long,
+    ) {
         val now = OffsetDateTime.now(clock)
         recordSharedPinRemoval(chatId, MESSAGE_PINS.SEQUENCE.le(through), seq)
         db.update(CHATS).set(CHATS.CLEARED_THROUGH_SEQUENCE, DSL.greatest(CHATS.CLEARED_THROUGH_SEQUENCE, DSL.`val`(through)))
@@ -256,7 +348,9 @@ class JooqDeletionRepository(
             .raisePurgeThrough(through).execute()
     }
 
-    private fun InsertOnDuplicateStep<HistoryPurgeJobsRecord>.raisePurgeThrough(through: Long) =
+    private fun InsertOnDuplicateStep<HistoryPurgeJobsRecord>.raisePurgeThrough(
+        through: Long,
+    ) =
         onConflict(HISTORY_PURGE_JOBS.CHAT_ID).doUpdate()
             .set(HISTORY_PURGE_JOBS.THROUGH_SEQUENCE, DSL.greatest(HISTORY_PURGE_JOBS.THROUGH_SEQUENCE, DSL.`val`(through)))
 
@@ -292,7 +386,10 @@ class JooqDeletionRepository(
     }
 }
 
-private fun DeletionOperationsRecord.toModel(purgedThroughSequence: Long, purgedRows: Long): StoredDeletion {
+private fun DeletionOperationsRecord.toModel(
+    purgedThroughSequence: Long,
+    purgedRows: Long,
+): StoredDeletion {
     val scope = DeletionScope.valueOf(scope!!)
     val target = DeletionTarget.valueOf(target!!)
     val prefix = scope == DeletionScope.EVERYONE && target != DeletionTarget.MESSAGES

@@ -37,7 +37,7 @@ class JooqUserRepository(
                 User(id = UserId(row.id!!), username = row.username!!, passwordHash = row.passwordHash!!)
             }
 
-    override fun lockPasswordHash(userId: UserId): String? =
+    override fun findPasswordHashForUpdate(userId: UserId): String? =
         db.select(USERS.PASSWORD_HASH)
             .from(USERS)
             .where(USERS.ID.eq(userId.value))

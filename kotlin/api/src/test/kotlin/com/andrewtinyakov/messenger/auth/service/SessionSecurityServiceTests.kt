@@ -2,6 +2,7 @@ package com.andrewtinyakov.messenger.auth.service
 
 import com.andrewtinyakov.messenger.auth.model.AuthenticatedSession
 import com.andrewtinyakov.messenger.auth.model.SessionCredentials
+import com.andrewtinyakov.messenger.auth.repository.UserRepository
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.LOGIN_THROTTLES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSENGER_OUTBOX_EVENTS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.SESSIONS
@@ -35,10 +36,12 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 @TestPropertySource(
@@ -57,6 +60,10 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
     @Autowired private lateinit var sessionManagementService: SessionManagementService
 
     @Autowired private lateinit var passwordChangeService: PasswordChangeService
+
+    @Autowired private lateinit var userRepository: UserRepository
+
+    @Autowired private lateinit var tx: TransactionTemplate
 
     @MockitoSpyBean private lateinit var passwordEncoder: PasswordEncoder
 
@@ -146,7 +153,7 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         val victim = register()
 
         val failure = assertThrows(ApiException::class.java) {
-            sessionManagementService.revokeSession(owner.session.userId, victim.session.sessionId)
+            sessionManagementService.revokeSession(owner.session, victim.session.sessionId)
         }
 
         assertEquals(HttpStatus.NOT_FOUND, failure.status)
@@ -160,13 +167,13 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         val current = authenticationService.register(username, "long-demo-password")
         val other = authenticationService.login(username, "long-demo-password")
 
-        sessionManagementService.revokeSession(current.session.userId, other.session.sessionId)
+        sessionManagementService.revokeSession(current.session, other.session.sessionId)
 
         assertNull(authenticationService.sessionIfActive(other.token))
         assertNotNull(authenticationService.sessionIfActive(current.token))
         assertEquals(1, revocations(other.session.sessionId.value))
         assertEquals(0, revocations(current.session.sessionId.value))
-        assertThrows(ApiException::class.java) { sessionManagementService.revokeSession(current.session.userId, other.session.sessionId) }
+        assertThrows(ApiException::class.java) { sessionManagementService.revokeSession(current.session, other.session.sessionId) }
         assertEquals(1, revocations(other.session.sessionId.value))
     }
 
@@ -177,7 +184,7 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         val others = List(3) { authenticationService.login(username, "long-demo-password") }
         val stranger = register()
 
-        assertEquals(3, sessionManagementService.revokeOtherSessions(current.session.userId, current.session.sessionId))
+        assertEquals(3, sessionManagementService.revokeOtherSessions(current.session))
 
         assertNotNull(authenticationService.sessionIfActive(current.token))
         assertNotNull(authenticationService.sessionIfActive(stranger.token))
@@ -187,7 +194,7 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         }
         assertEquals(0, revocations(current.session.sessionId.value))
         assertEquals(0, revocations(stranger.session.sessionId.value))
-        assertEquals(0, sessionManagementService.revokeOtherSessions(current.session.userId, current.session.sessionId))
+        assertEquals(0, sessionManagementService.revokeOtherSessions(current.session))
     }
 
     @Test
@@ -211,8 +218,7 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         )
 
         assertEquals(1, change.revokedOtherSessions)
-        val retired = checkNotNull(authenticationService.sessionIfActive(current.token))
-        assertTrue(Duration.between(java.time.Instant.now(), retired.expiresAt) <= Duration.ofSeconds(60))
+        assertNull(authenticationService.sessionIfActive(current.token))
         assertNull(authenticationService.sessionIfActive(other.token))
         val rotated = authenticationService.authenticatedSession(change.credentials.token)
         assertEquals(current.session.deviceId, rotated.deviceId)
@@ -222,6 +228,82 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         assertThrows(ApiException::class.java) { authenticationService.login(username, "long-demo-password") }
         assertEquals(current.session.userId, authenticationService.login(username, "new-demo-password").session.userId)
         assertEquals(0, throttleRows(username))
+    }
+
+    @Test
+    fun `a security request admitted with the predecessor session cannot revoke the replacement`() {
+        val username = "stale_${newId().lowercase().take(16)}"
+        val current = authenticationService.register(username, "long-demo-password")
+        val change = passwordChangeService.changePassword(
+            current.session.userId,
+            current.session.sessionId,
+            "long-demo-password",
+            "new-demo-password",
+        )
+        val replacement = change.credentials.session
+
+        val single = assertThrows(ApiException::class.java) {
+            sessionManagementService.revokeSession(current.session, replacement.sessionId)
+        }
+        val bulk = assertThrows(ApiException::class.java) { sessionManagementService.revokeOtherSessions(current.session) }
+
+        assertEquals(HttpStatus.UNAUTHORIZED, single.status)
+        assertEquals(HttpStatus.UNAUTHORIZED, bulk.status)
+        assertEquals(replacement.sessionId, authenticationService.authenticatedSession(change.credentials.token).sessionId)
+        assertEquals(0, revocations(replacement.sessionId.value))
+    }
+
+    @Test
+    fun `a security request waiting on the account lock fails once the rotation commits`() {
+        val username = "serial_${newId().lowercase().take(16)}"
+        val current = authenticationService.register(username, "long-demo-password")
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val rotation = concurrently {
+            tx.execute {
+                checkNotNull(userRepository.findPasswordHashForUpdate(current.session.userId))
+                locked.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                passwordChangeService.changePassword(
+                    current.session.userId,
+                    current.session.sessionId,
+                    "long-demo-password",
+                    "new-demo-password",
+                )
+            }
+        }
+        check(locked.await(10, TimeUnit.SECONDS))
+        val stale = concurrently {
+            assertThrows(ApiException::class.java) { sessionManagementService.revokeOtherSessions(current.session) }
+        }
+
+        assertThrows(TimeoutException::class.java) { stale.get(500, TimeUnit.MILLISECONDS) }
+        release.countDown()
+        val replacement = checkNotNull(rotation.get(30, TimeUnit.SECONDS)).credentials
+
+        assertEquals(HttpStatus.UNAUTHORIZED, stale.get(30, TimeUnit.SECONDS).status)
+        assertEquals(replacement.session.sessionId, authenticationService.authenticatedSession(replacement.token).sessionId)
+        assertEquals(0, revocations(replacement.session.sessionId.value))
+    }
+
+    @Test
+    fun `password change rejects a predecessor revoked before the rotation commits`() {
+        val username = "revoked_${newId().lowercase().take(16)}"
+        val current = authenticationService.register(username, "long-demo-password")
+        val other = authenticationService.login(username, "long-demo-password")
+        sessionManagementService.revokeOtherSessions(other.session)
+
+        val failure = assertThrows(ApiException::class.java) {
+            passwordChangeService.changePassword(
+                current.session.userId,
+                current.session.sessionId,
+                "long-demo-password",
+                "new-demo-password",
+            )
+        }
+
+        assertEquals(HttpStatus.UNAUTHORIZED, failure.status)
+        assertEquals(current.session.userId, authenticationService.login(username, "long-demo-password").session.userId)
     }
 
     @Test

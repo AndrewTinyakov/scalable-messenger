@@ -1,6 +1,5 @@
 package com.andrewtinyakov.messenger.auth.service
 
-import com.andrewtinyakov.messenger.auth.config.AuthProperties
 import com.andrewtinyakov.messenger.auth.messaging.SessionOutbox
 import com.andrewtinyakov.messenger.auth.model.DeviceLabel
 import com.andrewtinyakov.messenger.auth.model.LoginAttempt
@@ -21,7 +20,6 @@ import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
-import java.time.OffsetDateTime
 
 @Service
 class PasswordChangeService(
@@ -33,7 +31,6 @@ class PasswordChangeService(
     private val sessionIssuanceService: SessionIssuanceService,
     private val tx: TransactionTemplate,
     private val clock: Clock,
-    private val properties: AuthProperties,
 ) {
     fun changePassword(
         userId: UserId,
@@ -63,14 +60,10 @@ class PasswordChangeService(
             if (!userRepository.replacePasswordHash(userId = user.id, expectedHash = user.passwordHash, newHash = newHash)) {
                 conflict(ApiErrorCode.PASSWORD_CHANGED, "Your password was changed elsewhere. Try again.")
             }
+            val current = sessionRepository.deleteUserSession(userId = user.id, sessionId = currentSessionId)
+                ?.takeIf { it.expiresAt > clock.instant() }
+                ?: unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")
             val others = sessionRepository.deleteOtherUserSessions(userId = user.id, keptSessionId = currentSessionId)
-            val now = OffsetDateTime.now(clock)
-            val current = sessionRepository.retireUserSession(
-                userId = user.id,
-                sessionId = currentSessionId,
-                now = now,
-                until = now.plus(properties.retiredSessionGrace),
-            ) ?: unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")
             sessionOutbox.enqueueRevoked(userId = user.id, sessionIds = others + currentSessionId)
             PasswordChange(
                 credentials = sessionIssuanceService.issue(
@@ -81,7 +74,7 @@ class PasswordChangeService(
                 revokedOtherSessions = others.size,
             )
         }
-        loginThrottleService.clear(username = user.username, clientIp = clientIp)
+        loginThrottleService.clearAfterSuccess(username = user.username, clientIp = clientIp)
         return change
     }
 }

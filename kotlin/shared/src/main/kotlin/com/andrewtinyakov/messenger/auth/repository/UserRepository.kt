@@ -11,7 +11,7 @@ interface UserRepository {
 
     fun findUser(userId: UserId): User?
 
-    fun lockPasswordHash(userId: UserId): String?
+    fun findPasswordHashForUpdate(userId: UserId): String?
 
     fun replacePasswordHash(userId: UserId, expectedHash: String, newHash: String): Boolean
 

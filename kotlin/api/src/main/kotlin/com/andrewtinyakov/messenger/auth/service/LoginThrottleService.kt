@@ -39,7 +39,13 @@ class LoginThrottleService(
         LoginAttempt.Allowed
     }
 
-    fun clear(username: String, clientIp: String?) = repository.deleteThrottle(key = throttleKey(username = username, clientIp = clientIp))
+    fun clearAfterSuccess(username: String, clientIp: String?) {
+        try {
+            repository.deleteThrottle(key = throttleKey(username = username, clientIp = clientIp))
+        } catch (error: RuntimeException) {
+            logger.warn("Login throttle cleanup failed after a successful authentication", error)
+        }
+    }
 
     fun deleteStaleThrottles() {
         try {

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, type Dispatch, type SetStateAction } from 'react'
 import type { Chat } from '../entities/chat/model'
 import type { ForwardSource, PendingSend } from '../entities/message/model'
-import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
+import type { SavedSend, SendPersistence, SendRequests } from '../entities/message/sendRequests'
 import { isNetworkOnline } from '../shared/lib/network'
 
 interface Options {
   pending: PendingSend[]
+  pendingPersistence: SendPersistence
   requests: SendRequests
   catchUp(chatId: string): Promise<void>
   refreshChats(full?: boolean, invalidated?: boolean): Promise<Chat[]>
@@ -16,6 +17,7 @@ interface Options {
 }
 export function useMessengerSends({
   pending,
+  pendingPersistence,
   requests,
   catchUp,
   refreshChats,
@@ -58,6 +60,7 @@ export function useMessengerSends({
 
   useEffect(() => {
     if (
+      pendingPersistence !== 'memory' &&
       !pending.some(
         (send) =>
           send.status === 'sending' || send.status === 'retryable' || send.status === 'queued',
@@ -71,7 +74,7 @@ export function useMessengerSends({
     }
     timer = window.setTimeout(poll, (24 + Math.random() * 12) * 1000)
     return () => window.clearTimeout(timer)
-  }, [pending, reconcilePending])
+  }, [pending, pendingPersistence, reconcilePending])
 
   const sendMessage = useCallback(
     (chatId: string, body: string, replyToMessageId?: string, forward?: ForwardSource) => {

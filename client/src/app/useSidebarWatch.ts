@@ -18,6 +18,7 @@ type WatchAttempt = {
 
 interface Options {
   connectionGeneration: number
+  revision?: number
   connected: boolean
   userId: string
   selectedChat?: Chat
@@ -67,7 +68,7 @@ export function useSidebarWatch(options: Options) {
       clearTimeout(timer)
       attempt.current = null
     }
-  }, [key, options.connected, options.connectionGeneration])
+  }, [key, options.connected, options.connectionGeneration, options.revision])
   const onWatchError = useCallback((requestId: string, code: string): boolean => {
     const rejected = attempt.current
     if (!rejected || rejected.requestId !== requestId) return false

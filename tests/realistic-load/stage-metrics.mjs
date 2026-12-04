@@ -2,6 +2,7 @@ const queryConcurrency = 6;
 const maximumSeries = 256;
 const scrapeStep = '5s';
 const groupAuthorizationBudget = 'messenger_ws_group_authorization_budget_seconds';
+const authorizationSlotHold = 'messenger_ws_authorization_slot_hold_seconds';
 
 const histograms = {
   messenger_ws_command_queue_wait_seconds: 'kind',
@@ -11,6 +12,8 @@ const histograms = {
   messenger_ws_send_admission_seconds: 'result',
   messenger_ws_group_authorization_seconds: 'result',
   [groupAuthorizationBudget]: 'kind,phase',
+  [authorizationSlotHold]: 'path',
+  messenger_ws_latest_authorization_slot_wait_seconds: 'result',
   messenger_ws_publish_seconds: 'result',
   messenger_ws_publish_capacity_wait_seconds: 'result',
   messenger_ws_publish_queue_wait_seconds: 'result',
@@ -65,6 +68,10 @@ function sum(labels, expression) {
   return `sum${labels ? ` by (${labels})` : ''} (${expression})`;
 }
 
+function seconds(window) {
+  return Number.parseInt(window, 10) / 1000;
+}
+
 function queries(window) {
   const hist = Object.entries(histograms).flatMap(([metric, labels]) => [
     [metric + '.count', sum(labels, `increase(${selector(metric + '_count')}[${window}])`)],
@@ -76,9 +83,11 @@ function queries(window) {
   ]);
   return [
     ...hist,
+    [authorizationSlotHold + '.releasedSlotSecondsPerSecond', `${sum('path', `increase(${authorizationSlotHold}_sum[${window}])`)} / ${seconds(window)}`],
     ...Object.entries(counters).map(([metric, labels]) => [metric + '.increase', sum(labels, `increase(${selector(metric)}[${window}])`)]),
     ...Object.entries(peaks).map(([metric, aggregate]) => [metric + '.peak',
       `max_over_time((${aggregate} (${selector(metric)}))[${window}:${scrapeStep}])`]),
+    ['messenger_ws_authorization_slots_held.peak', `max by (path) (max_over_time(messenger_ws_authorization_slots_held[${window}]))`],
     ['scrapeHealth.minimum', `min by (job) (min_over_time(up{job=~"ws|api|rabbitmq-queues|command-processor|outbox-publisher"}[${window}]))`],
     ['outboxBacklogSampleHealth.minimum', `min(min_over_time(messenger_outbox_backlog_sample_healthy[${window}]))`],
   ];

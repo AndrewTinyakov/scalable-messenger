@@ -40,7 +40,7 @@ type Server struct {
 	watchers         PresenceWatchers
 	watchLimiter     WatchLimiter
 	subscribeLimiter SubscriptionLimiter
-	groupAuthSlots   chan struct{}
+	authSlots        *authorizationSlots
 	rooms            RoomCoordinator
 	registry         *prometheus.Registry
 	metrics          *monitoring.Metrics
@@ -173,7 +173,7 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 		watchLimiter:     dependencies.WatchLimiter,
 		subscribeLimiter: dependencies.SubscriptionLimiter,
 		rooms:            dependencies.Rooms,
-		groupAuthSlots:   make(chan struct{}, cfg.MaxGroupAuths),
+		authSlots:        newAuthorizationSlots(cfg.MaxGroupAuths, metrics),
 		registry:         registry,
 		metrics:          metrics,
 		ctx:              ctx,

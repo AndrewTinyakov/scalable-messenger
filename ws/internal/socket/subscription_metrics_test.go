@@ -9,6 +9,7 @@ import (
 
 	dto "github.com/prometheus/client_model/go"
 
+	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/protocol"
 	"messenger/ws/internal/roomname"
 )
@@ -33,7 +34,7 @@ func TestSubscribeManyRefusalMetrics(t *testing.T) {
 			authorizer := &pendingBatchAuthorizer{}
 			connection := newRaceConnection(t, rooms, nil, func(server *Server) {
 				server.groupAuth = authorizer
-				server.groupAuthSlots = make(chan struct{}, 1)
+				server.authSlots = newAuthorizationSlots(1, server.metrics)
 				if test.reason == "user_limit" {
 					server.subscribeLimiter = &rejectingSubscribeLimiter{}
 				}
@@ -42,12 +43,11 @@ func TestSubscribeManyRefusalMetrics(t *testing.T) {
 				}
 			})
 			holdSlot := func() {
-				select {
-				case connection.server.groupAuthSlots <- struct{}{}:
-					t.Cleanup(func() { <-connection.server.groupAuthSlots })
-				default:
+				release, acquired := connection.server.authSlots.trySubscription(monitoring.AuthorizationPathSubscribe)
+				if !acquired {
 					t.Fatal("expected an available group authorization slot")
 				}
+				t.Cleanup(release)
 			}
 			if test.reason == "auth_slots" {
 				holdSlot()

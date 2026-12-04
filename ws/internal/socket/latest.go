@@ -143,14 +143,13 @@ func (p *latestCoordinator) Authorize(request latest.AuthRequest) {
 func (p *latestCoordinator) authorize(request latest.AuthRequest) {
 	ctx, cancel := context.WithTimeout(request.Subscriber.Context(), p.server.config.APITimeout)
 	defer cancel()
-	select {
-	case p.server.groupAuthSlots <- struct{}{}:
-	case <-ctx.Done():
-		p.engine.CompleteAuthorization(request.ID, nil, ctx.Err(), time.Now())
+	release, err := p.server.authSlots.awaitLatest(ctx)
+	if err != nil {
+		p.engine.CompleteAuthorization(request.ID, nil, err, time.Now())
 		return
 	}
 	authorized, err := p.authorizer.AuthorizeChannels(ctx, request.Subscriber.SessionID(), request.Channels)
-	<-p.server.groupAuthSlots
+	release()
 	if errors.Is(err, grpcauth.ErrUnauthorized) {
 		err = latest.ErrDenied
 	}

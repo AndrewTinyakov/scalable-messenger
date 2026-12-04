@@ -81,3 +81,47 @@ test('stage metrics preserve subscription refusal reasons and RPC budget phases'
     { labels: { kind: 'subscribe_many', phase: 'final' }, value: 2.6 },
   ]);
 });
+
+test('stage metrics report authorization slot occupancy by path and sidebar slot waits', async t => {
+  const hold = 'messenger_ws_authorization_slot_hold_seconds';
+  const wait = 'messenger_ws_latest_authorization_slot_wait_seconds';
+  const held = 'messenger_ws_authorization_slots_held';
+  const rows = {
+    [`sum by (path) (increase(${hold}_sum[10000ms])) / 10`]: [
+      [{ path: 'latest' }, '9.5'],
+      [{ path: 'subscribe_many_final' }, '1.25'],
+    ],
+    [`histogram_quantile(0.99, sum by (le,path) (increase(${hold}_bucket[10000ms])))`]: [
+      [{ path: 'latest' }, '0.8'],
+    ],
+    [`sum by (result) (increase(${wait}_count[10000ms]))`]: [
+      [{ result: 'acquired' }, '40'],
+      [{ result: 'expired' }, '3'],
+    ],
+    [`max by (path) (max_over_time(${held}[10000ms]))`]: [
+      [{ path: 'latest' }, '12'],
+      [{ path: 'subscribe' }, '4'],
+    ],
+  };
+  t.mock.method(globalThis, 'fetch', async url => {
+    const query = new URL(url).searchParams.get('query');
+    const result = (rows[query] ?? []).map(([metric, value]) => ({ metric, value: [0, value] }));
+    return Response.json({ status: 'success', data: { result } });
+  });
+
+  const report = { trafficStartedAt: 100_000, durationMs: 10_000, users: 20, metrics: {} };
+  const { stages: [{ metrics }] } = await collectStageMetrics('http://localhost:9090', report);
+  assert.deepEqual(metrics[hold + '.releasedSlotSecondsPerSecond'].series, [
+    { labels: { path: 'latest' }, value: 9.5 },
+    { labels: { path: 'subscribe_many_final' }, value: 1.25 },
+  ]);
+  assert.deepEqual(metrics[hold + '.p99'].series, [{ labels: { path: 'latest' }, value: 0.8 }]);
+  assert.deepEqual(metrics[wait + '.count'].series, [
+    { labels: { result: 'acquired' }, value: 40 },
+    { labels: { result: 'expired' }, value: 3 },
+  ]);
+  assert.deepEqual(metrics[held + '.peak'].series, [
+    { labels: { path: 'latest' }, value: 12 },
+    { labels: { path: 'subscribe' }, value: 4 },
+  ]);
+});

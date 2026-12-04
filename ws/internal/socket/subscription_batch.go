@@ -138,17 +138,14 @@ func (subscriptions *chatSubscriptions) authorizeSingleSubscription(base context
 	}
 	authorization.release = cancel
 	authorization.joinCtx = ctx
-	if subscriptions.groupAuthSlots != nil {
-		select {
-		case subscriptions.groupAuthSlots <- struct{}{}:
-			authorization.release = func() {
-				<-subscriptions.groupAuthSlots
-				cancel()
-			}
-		default:
-			subscriptions.metrics.RecordSubscriptionRefusal(monitoring.SubscriptionRefusedAuthSlots)
-			return authorization, errRateLimited
-		}
+	releaseSlot, acquired := subscriptions.authSlots.trySubscription(monitoring.AuthorizationPathSubscribe)
+	if !acquired {
+		subscriptions.metrics.RecordSubscriptionRefusal(monitoring.SubscriptionRefusedAuthSlots)
+		return authorization, errRateLimited
+	}
+	authorization.release = func() {
+		releaseSlot()
+		cancel()
 	}
 	subscriptions.observeGroupAuthorizationBudget(ctx, protocol.FrameSubscribe, monitoring.GroupAuthorizationInitial)
 	started := time.Now()
@@ -174,21 +171,19 @@ func (subscriptions *chatSubscriptions) authorizeSubscriptionBatch(base context.
 	if len(groupIDs) == 0 {
 		return authorization, nil
 	}
-	if subscriptions.groupAuthSlots != nil {
-		select {
-		case subscriptions.groupAuthSlots <- struct{}{}:
-			defer func() { <-subscriptions.groupAuthSlots }()
-		case <-subscriptions.connection.ctx.Done():
-			return authorization, subscriptions.connection.ctx.Err()
-		default:
-			refusal := monitoring.SubscriptionRefusedAuthSlots
-			if phase == monitoring.GroupAuthorizationFinal {
-				refusal = monitoring.SubscriptionRefusedFinalAuthSlots
-			}
-			subscriptions.metrics.RecordSubscriptionRefusal(refusal)
-			return authorization, errRateLimited
-		}
+	if err := subscriptions.connection.ctx.Err(); err != nil {
+		return authorization, err
 	}
+	path, refusal := monitoring.AuthorizationPathSubscribeManyInitial, monitoring.SubscriptionRefusedAuthSlots
+	if phase == monitoring.GroupAuthorizationFinal {
+		path, refusal = monitoring.AuthorizationPathSubscribeManyFinal, monitoring.SubscriptionRefusedFinalAuthSlots
+	}
+	releaseSlot, acquired := subscriptions.authSlots.trySubscription(path)
+	if !acquired {
+		subscriptions.metrics.RecordSubscriptionRefusal(refusal)
+		return authorization, errRateLimited
+	}
+	defer releaseSlot()
 	ctx, cancel, err := subscriptions.groupAuthorizationContext(base)
 	if err != nil {
 		authorization.denied = append(authorization.denied, groupIDs...)

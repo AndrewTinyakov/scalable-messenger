@@ -409,6 +409,59 @@ describe('send queues across tabs', () => {
     expect(other.requests.list().map((send) => send.body)).toEqual(['after the primary read'])
   })
 
+  it('keeps post-read sends already adopted when the delayed removal arrives', async () => {
+    const { tab } = device()
+    const reader = tab('b', { isConnected: () => false })
+    const source = tab('a', { isConnected: () => false })
+    await settle()
+    source.requests.start(chatId, 'before the read')
+    const readAt = Date.parse(source.requests.list()[0].createdAt) + 1
+    source.requests.start(chatId, 'after the read')
+    source.requests.close()
+    await settle()
+    expect(reader.requests.list().map((send) => send.body)).toEqual([
+      'before the read',
+      'after the read',
+    ])
+    reader.requests.forget(chatId, undefined, readAt)
+    expect(reader.requests.list().map((send) => send.body)).toEqual(['after the read'])
+    reader.requests.forget(chatId)
+    expect(reader.requests.list()).toEqual([])
+  })
+
+  it('stores both transferred and new work when storage recovers just before close', async () => {
+    const { tab, values } = device()
+    let full = true
+    const storage = memoryStorage(values)
+    const source = tab('a', { isConnected: () => false })
+    await settle()
+    source.requests.start(chatId, 'source send')
+    const adopter = tab('b', {
+      isConnected: () => false,
+      storage: {
+        ...storage,
+        setItem: (name, value) => {
+          if (full) throw new DOMException('full', 'QuotaExceededError')
+          storage.setItem(name, value)
+        },
+      },
+    })
+    await settle()
+    source.requests.close()
+    await settle()
+    adopter.requests.start(otherChatId, 'new send')
+    full = false
+    adopter.requests.close()
+    expect(storedSends(values, key('b')).map((send) => send.body)).toEqual([
+      'source send',
+      'new send',
+    ])
+    const reopened = tab('c', { isConnected: () => false })
+    await settle()
+    expect(reopened.requests.list().map((send) => send.body)).toEqual(['source send', 'new send'])
+    expect(values.has(key('a'))).toBe(false)
+  })
+
   it('checks a retiring adopter before restoring a source it could not clear', async () => {
     const { tab, values, locks } = device()
     const storage = memoryStorage(values)

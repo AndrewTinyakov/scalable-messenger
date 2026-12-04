@@ -5,6 +5,7 @@ import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.jooq.impl.SQLDataType.VARCHAR
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -45,6 +46,8 @@ class ReadTransactionsTests : MessengerIntegrationTest() {
             TransactionSynchronizationManager.isActualTransactionActive() to setting("transaction_isolation")
         }
         assertEquals(false to "read committed", joined)
+        val transactionIds = reads.primaryStatement { List(2) { sql.fetchValue(postgresFunction("pg_current_xact_id", VARCHAR))!! } }
+        assertNotEquals(transactionIds[0], transactionIds[1])
 
         val failure =
             assertThrows(IllegalStateException::class.java) { tx.execute { reads.primaryStatement { setting("transaction_isolation") } } }

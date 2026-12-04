@@ -4,6 +4,7 @@ import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.deletion.model.DeletionScope
 import com.andrewtinyakov.messenger.deletion.service.DeletionService
+import com.andrewtinyakov.messenger.infrastructure.database.EntryPointResolver
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGE_CHANGES
@@ -22,6 +23,7 @@ import com.andrewtinyakov.messenger.read.service.ReadService
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.id.newId
 import com.andrewtinyakov.messenger.shared.web.ApiException
+import io.micrometer.core.instrument.MeterRegistry
 import org.jooq.TableField
 import org.jooq.impl.DSL
 import org.jooq.impl.SQLDataType
@@ -52,6 +54,8 @@ class ChatSequenceTests
         private val sendStatus: MessageSendStatusService,
         private val mapper: ObjectMapper,
         private val history: MessageHistoryService,
+        private val registry: MeterRegistry,
+        private val entryPoints: EntryPointResolver,
     ) : MessengerIntegrationTest() {
         private val eventChatId = DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "chatId")
         private val eventType = DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "type")
@@ -233,6 +237,25 @@ class ChatSequenceTests
                 }.status,
             )
             assertEquals("2", chatState.state(ChatId(chat), UserId(owner), minSeq = null).lastSeq)
+        }
+
+        @Test
+        fun `a primary state lookup runs one query without a transaction`() {
+            val owner = user("seq-statement-owner")
+            val member = user("seq-statement-member")
+            val chat = group(owner, member)
+            send(owner, chat, "one")
+            val entryPoint = entryPoints.current()
+
+            fun recorded(name: String): Long =
+                registry.find(name).tags("entrypoint_kind", entryPoint.kind, "entrypoint", entryPoint.name).timers().sumOf { it.count() }
+            val transactions = recorded("messenger.database.transaction")
+            val queries = recorded("messenger.database.query")
+
+            assertEquals("1", chatState.state(ChatId(chat), UserId(member), minSeq = 1L, minMemberSeq = 0L).lastSeq)
+
+            assertEquals(transactions, recorded("messenger.database.transaction"))
+            assertEquals(queries + 1, recorded("messenger.database.query"))
         }
 
         @Test

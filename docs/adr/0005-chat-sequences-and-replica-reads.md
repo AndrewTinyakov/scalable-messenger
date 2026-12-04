@@ -36,9 +36,9 @@ A chat sequence reveals how many shared events a viewer cannot see, for example 
 - a once-per-second `pg_stat_replication` check shows the replica too far behind;
 - the replica fails.
 
-The service owns freshness. A client sends the highest chat sequence it holds as `minSeq`. `/state` accepts a replica result only when the replica's chat head is at least that high, and otherwise reads the primary once. Every replica read is counted by outcome: served, rejected, unavailable or failed.
+The service owns freshness. A client sends the highest chat sequence it holds as `minSeq` and its member sequence as `minMemberSeq`. `/state` accepts a replica result only when the replica's chat head and member sequence are at least that high, and otherwise reads the primary once. Every replica read is counted by outcome: served, rejected, unavailable or failed.
 
-`primaryStatement { }` runs its block on the primary outside any transaction, so a single statement auto-commits. One statement already reads from one snapshot, so `/state` reads the primary this way: the membership join and every counter come from the same snapshot, and the request holds its pooled and PgBouncer connections only for that statement. Dropping `BEGIN` and `COMMIT` also saves the commit round trip. Reads of several statements that must agree use `primary(snapshot = true) { }`. `primaryStatement` refuses to run inside a transaction, which also keeps it off the replica route.
+`primaryStatement { }` runs its block on the primary outside any Spring transaction, so each statement runs in PostgreSQL's implicit transaction without an explicit `BEGIN` or `COMMIT`. One statement reads from one snapshot, so `/state` reads the primary this way: the membership join and every counter come from the same snapshot, and the request holds its pooled and PgBouncer connections only for that statement, without the commit round trip. Reads of several statements that must agree use `primary(snapshot = true) { }`. `primaryStatement` refuses to run inside a Spring transaction. It reaches the primary because the replica route is set only for the duration of a `replica { }` read, which clears it before the service falls back.
 
 These reads stay on the primary, because they must reflect current state:
 - gateway authorization;

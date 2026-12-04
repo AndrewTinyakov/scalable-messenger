@@ -4,6 +4,7 @@ import com.andrewtinyakov.messenger.auth.model.User
 import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.auth.model.UserSummary
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.UsersRecord
 import org.jooq.DSLContext
 import org.jooq.Record2
 import org.springframework.stereotype.Repository
@@ -30,20 +31,14 @@ class JooqUserRepository(
     ): User? =
         db.selectFrom(USERS)
             .where(USERS.USERNAME.eq(username))
-            .fetchOne()
-            ?.let { row ->
-                User(id = UserId(row.id!!), username = row.username!!, passwordHash = row.passwordHash!!)
-            }
+            .fetchOne()?.toModel()
 
     override fun findUser(
         userId: UserId,
     ): User? =
         db.selectFrom(USERS)
             .where(USERS.ID.eq(userId.value))
-            .fetchOne()
-            ?.let { row ->
-                User(id = UserId(row.id!!), username = row.username!!, passwordHash = row.passwordHash!!)
-            }
+            .fetchOne()?.toModel()
 
     override fun lockPasswordHash(
         userId: UserId,
@@ -71,7 +66,7 @@ class JooqUserRepository(
             .from(USERS)
             .where(USERS.ID.eq(userId.value))
             .fetchOne {
-                it.toUserSummary()
+                it.toModel()
             }
 
     override fun findSummaries(
@@ -90,7 +85,7 @@ class JooqUserRepository(
                 ),
             )
             .fetch {
-                it.toUserSummary()
+                it.toModel()
             }
     }
 
@@ -110,7 +105,7 @@ class JooqUserRepository(
             .orderBy(USERS.USERNAME)
             .limit(SEARCH_RESULT_LIMIT)
             .fetch {
-                it.toUserSummary()
+                it.toModel()
             }
 
     override fun allocateEventSequences(
@@ -152,8 +147,11 @@ class JooqUserRepository(
     }
 }
 
-private fun Record2<String?, String?>.toUserSummary(): UserSummary =
+private fun Record2<String?, String?>.toModel(): UserSummary =
     UserSummary(
         id = UserId(get(USERS.ID)!!),
         username = get(USERS.USERNAME)!!,
     )
+
+private fun UsersRecord.toModel(): User =
+    User(id = UserId(id!!), username = username!!, passwordHash = passwordHash!!)

@@ -28,10 +28,12 @@ class ChatPreferenceFields(
 
     fun read(
         row: Record,
-    ): ChatPreferences = ChatPreferences(
-        pinnedRank = row.get(pinnedRank)?.toInt(),
-        mutedUntil = row.get(mutedUntil),
-        mutedForever = row.get(mutedForever) == true,
-        markedUnread = row.get(markedUnread) == true,
+    ): ChatPreferences = row.toModel()
+
+    private fun Record.toModel(): ChatPreferences = ChatPreferences(
+        pinnedRank = get(pinnedRank)?.toInt(),
+        mutedUntil = get(mutedUntil),
+        mutedForever = get(mutedForever) == true,
+        markedUnread = get(markedUnread) == true,
     )
 }

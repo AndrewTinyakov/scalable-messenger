@@ -11,6 +11,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.PENDING_READ_NOTIFICATIONS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.ChatKind
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.ChatReadProgressRecord
 import com.andrewtinyakov.messenger.infrastructure.database.postgresFunction
 import com.andrewtinyakov.messenger.infrastructure.redis.RoomAddress
 import com.andrewtinyakov.messenger.message.model.MessageId
@@ -23,6 +24,8 @@ import com.andrewtinyakov.messenger.read.model.ReadProgress
 import com.andrewtinyakov.messenger.read.model.ReadSummary
 import com.andrewtinyakov.messenger.shared.web.notFound
 import org.jooq.DSLContext
+import org.jooq.Field
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.jooq.impl.SQLDataType.BOOLEAN
 import org.jooq.impl.SQLDataType.INTEGER
@@ -75,9 +78,9 @@ class JooqReadRepository(
             CHAT_READ_PROGRESS.CHAT_ID.eq(chatId.value),
             CHAT_READ_PROGRESS.USER_ID.eq(userId.value),
             member(chatId, userId),
-        ).forUpdate().fetchOne() ?: notFound()
-        if (sequence <= previous.throughSequence!!) {
-            return ReadAdvance(ReadProgress(previous.throughSequence!!, previous.readAt), false)
+        ).forUpdate().fetchOne()?.toModel() ?: notFound()
+        if (sequence <= previous.throughSequence) {
+            return ReadAdvance(previous, false)
         }
         val lockedAt = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS)
         val acceptedAt = previous.readAt?.takeIf {
@@ -90,7 +93,7 @@ class JooqReadRepository(
         if (updated != 1) {
             notFound()
         }
-        val days = creationDays(chatId, previous.throughSequence!!, sequence, acceptedAt)
+        val days = creationDays(chatId, previous.throughSequence, sequence, acceptedAt)
         val inserts = days.map { day ->
             db.insertInto(CHAT_READ_RANGES).set(CHAT_READ_RANGES.CHAT_ID, chatId.value)
                 .set(CHAT_READ_RANGES.USER_ID, userId.value).set(CHAT_READ_RANGES.CREATION_DAY, day)
@@ -147,11 +150,11 @@ class JooqReadRepository(
                 CHAT_READ_PROGRESS.USER_ID.ne(userId.value),
                 CHAT_READ_PROGRESS.ACTIVE_MEMBERSHIP.isTrue,
             ).orderBy(CHAT_READ_PROGRESS.THROUGH_SEQUENCE.desc()).limit(1)
-        return db.select(DSL.coalesce(own.asField<Long>(), DSL.inline(0L)), DSL.coalesce(other.asField<Long>(), DSL.inline(0L)))
+        val ownReadThrough = DSL.coalesce(own.asField<Long>(), DSL.inline(0L))
+        val otherReadThrough = DSL.coalesce(other.asField<Long>(), DSL.inline(0L))
+        return db.select(ownReadThrough, otherReadThrough)
             .where(member(chatId, userId))
-            .fetchOne {
-                ReadSummary(it.value1(), it.value2())
-            }
+            .fetchOne()?.toModel(ownReadThrough, otherReadThrough)
     }
 
     override fun messageTarget(
@@ -165,9 +168,7 @@ class JooqReadRepository(
             MESSAGES.SENDER_ID.eq(userId.value),
             visibleMessage(chatId, userId, MESSAGES.SEQUENCE),
         )
-            .fetchOne {
-                MessageReadTarget(it.value1()!!, it.value2()!!, it.value3() != null)
-            }
+            .fetchOne()?.toModel()
 
     override fun readers(
         chatId: ChatId,
@@ -187,7 +188,8 @@ class JooqReadRepository(
                 )
                 .orderBy(CHAT_READ_RANGES.THROUGH_SEQUENCE).limit(1),
         ).`as`("read_interval")
-        return db.select(CHAT_READ_PROGRESS.USER_ID, USERS.USERNAME, interval.field(CHAT_READ_RANGES.READ_AT))
+        val readAt = interval.field(CHAT_READ_RANGES.READ_AT)!!
+        return db.select(CHAT_READ_PROGRESS.USER_ID, USERS.USERNAME, readAt)
             .from(CHAT_READ_PROGRESS).join(USERS).on(USERS.ID.eq(CHAT_READ_PROGRESS.USER_ID))
             .join(
                 CHAT_MEMBERS,
@@ -202,7 +204,7 @@ class JooqReadRepository(
                 } ?: DSL.trueCondition(),
             ).orderBy(CHAT_READ_PROGRESS.USER_ID).limit(limit)
             .fetch {
-                MessageReader(UserId(it.value1()!!), it.value2()!!, it.value3()!!)
+                it.toModel(readAt)
             }
     }
 
@@ -235,8 +237,9 @@ class JooqReadRepository(
             return emptyList()
         }
         return db.select(CHAT_MEMBERS.USER_ID).from(CHAT_MEMBERS).where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value)).limit(2)
-            .fetch {
-                RoomAddress.user(UserId(it.value1()!!))
+            .fetch(CHAT_MEMBERS.USER_ID)
+            .map {
+                RoomAddress.user(UserId(it!!))
             }
     }
 
@@ -363,4 +366,18 @@ class JooqReadRepository(
     ): List<OffsetDateTime> =
         db.select(CHAT_READ_RANGES.EXPIRES_AT).from(CHAT_READ_RANGES).where(CHAT_READ_RANGES.EXPIRES_AT.le(now))
             .orderBy(CHAT_READ_RANGES.EXPIRES_AT).limit(ReadCleanup.BACKLOG_SAMPLE_CAP + 1).fetch(CHAT_READ_RANGES.EXPIRES_AT)
+
+    private fun ChatReadProgressRecord.toModel(): ReadProgress = ReadProgress(throughSequence!!, readAt)
+
+    private fun Record.toModel(
+        ownReadThrough: Field<Long>,
+        otherReadThrough: Field<Long>,
+    ): ReadSummary = ReadSummary(get(ownReadThrough), get(otherReadThrough))
+
+    private fun Record.toModel(): MessageReadTarget =
+        MessageReadTarget(get(MESSAGES.SEQUENCE)!!, get(MESSAGES.CREATED_AT)!!, get(MESSAGES.DELETED_AT) != null)
+
+    private fun Record.toModel(
+        readAt: Field<OffsetDateTime>,
+    ): MessageReader = MessageReader(UserId(get(CHAT_READ_PROGRESS.USER_ID)!!), get(USERS.USERNAME)!!, get(readAt)!!)
 }

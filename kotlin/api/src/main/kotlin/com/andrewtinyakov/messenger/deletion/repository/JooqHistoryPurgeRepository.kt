@@ -60,9 +60,9 @@ class JooqHistoryPurgeRepository(
         candidates: Result<Record2<String, Long>>,
     ): Int {
         val ids = candidates.map {
-            it.value1()!!
+            it.get(MESSAGES.ID)!!
         }
-        candidates.lastOrNull()?.value2()
+        candidates.lastOrNull()?.get(MESSAGES.SEQUENCE)
             ?.let { progress ->
                 raisePurgedThrough(chatId, progress)
             }

@@ -92,7 +92,7 @@ class JooqMessageRepository(
             .where(
                 SEND_REQUESTS.SENDER_ID.eq(senderId.value),
                 SEND_REQUESTS.REQUEST_ID.eq(requestId.value),
-            ).fetchOne()?.toSendResult()
+            ).fetchOne()?.toModel()
 
     override fun findSendResults(
         senderId: UserId,
@@ -111,7 +111,7 @@ class JooqMessageRepository(
                 ),
             )
             .fetch {
-                it.toSendResult()
+                it.toModel()
             }
     }
 
@@ -136,7 +136,7 @@ class JooqMessageRepository(
                 ),
             )
             .fetch {
-                it.toSendResult()
+                it.toModel()
             }
     }
 
@@ -361,7 +361,7 @@ class JooqMessageRepository(
             forwardedFromUserId = forwardedFromUserId?.let(::UserId),
         )
 
-    private fun SendRequestsRecord.toSendResult(): SendResult =
+    private fun SendRequestsRecord.toModel(): SendResult =
         SendResult(
             senderId = UserId(senderId!!),
             requestId = RequestId(requestId!!),

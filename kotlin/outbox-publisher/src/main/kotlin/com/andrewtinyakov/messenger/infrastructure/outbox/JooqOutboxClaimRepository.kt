@@ -6,6 +6,8 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.rec
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
 import org.jooq.CommonTableExpression
 import org.jooq.DSLContext
+import org.jooq.Field
+import org.jooq.Record
 import org.jooq.Record1
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -134,12 +136,18 @@ class JooqOutboxClaimRepository(
     }
 
     override fun backlog(): OutboxBacklog {
-        val row = db.select(DSL.count(), DSL.min(MESSENGER_OUTBOX_EVENTS.CREATED_AT))
+        val pending = DSL.count()
+        val oldestCreatedAt = DSL.min(MESSENGER_OUTBOX_EVENTS.CREATED_AT)
+        return db.select(pending, oldestCreatedAt)
             .from(MESSENGER_OUTBOX_EVENTS)
             .where(MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT.isNull)
-            .fetchSingle()
-        return OutboxBacklog(pending = row.value1().toLong(), oldestCreatedAt = row.value2())
+            .fetchSingle().toModel(pending, oldestCreatedAt)
     }
+
+    private fun Record.toModel(
+        pending: Field<Int>,
+        oldestCreatedAt: Field<OffsetDateTime>,
+    ): OutboxBacklog = OutboxBacklog(pending = get(pending).toLong(), oldestCreatedAt = get(oldestCreatedAt))
 }
 
 private fun MessengerOutboxEventsRecord.toModel(): OutboxMessage =

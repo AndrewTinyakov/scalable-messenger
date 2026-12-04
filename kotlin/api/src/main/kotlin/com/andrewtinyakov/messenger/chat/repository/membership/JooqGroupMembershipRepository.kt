@@ -7,6 +7,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHA
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
 import org.jooq.DSLContext
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.ChatKind as DbChatKind
@@ -109,7 +110,7 @@ class JooqGroupMembershipRepository(
         )
             .convertFrom { rows ->
                 rows.map {
-                    UserSummary(id = UserId(it.value1()!!), username = it.value2()!!)
+                    it.toModel()
                 }
             }
         return db.select(members)
@@ -157,4 +158,6 @@ class JooqGroupMembershipRepository(
         check(updated.size <= 1)
         return updated.isNotEmpty()
     }
+
+    private fun Record.toModel(): UserSummary = UserSummary(id = UserId(get(USERS.ID)!!), username = get(USERS.USERNAME)!!)
 }

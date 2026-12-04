@@ -11,6 +11,8 @@ import com.andrewtinyakov.messenger.message.model.pin.PinScope
 import com.andrewtinyakov.messenger.message.model.pin.PinnedMessage
 import org.jooq.Condition
 import org.jooq.DSLContext
+import org.jooq.Field
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
@@ -66,11 +68,7 @@ class JooqMessagePinRepository(
     ): Set<PinScope> = db.deleteFrom(MESSAGE_PINS).where(condition)
         .returningResult(MESSAGE_PINS.VIEWER_ID)
         .fetch {
-            if (it.value1() == null) {
-                PinScope.EVERYONE
-            } else {
-                PinScope.SELF
-            }
+            it.toModel()
         }
         .toSet()
 
@@ -94,19 +92,27 @@ class JooqMessagePinRepository(
             .orderBy(MESSAGES.SEQUENCE.desc())
             .limit(limit)
             .fetch {
-                PinnedMessage(
-                    MessageId(it.value1()!!),
-                    it.value2()!!,
-                    if (it.value3() ==
-                        true
-                    ) {
-                        PinScope.EVERYONE
-                    } else {
-                        PinScope.SELF
-                    },
-                )
+                it.toModel(shared)
             }
     }
+
+    private fun Record.toModel(): PinScope = if (get(MESSAGE_PINS.VIEWER_ID) == null) {
+        PinScope.EVERYONE
+    } else {
+        PinScope.SELF
+    }
+
+    private fun Record.toModel(
+        shared: Field<Boolean>,
+    ): PinnedMessage = PinnedMessage(
+        MessageId(get(MESSAGES.ID)!!),
+        get(MESSAGES.SEQUENCE)!!,
+        if (get(shared) == true) {
+            PinScope.EVERYONE
+        } else {
+            PinScope.SELF
+        },
+    )
 
     override fun visibleIds(
         chatId: ChatId,
@@ -117,8 +123,9 @@ class JooqMessagePinRepository(
             .join(MESSAGES).on(MESSAGES.CHAT_ID.eq(MESSAGE_PINS.CHAT_ID), MESSAGES.SEQUENCE.eq(MESSAGE_PINS.SEQUENCE))
             .where(visiblePins(chatId, viewerId))
             .orderBy(MESSAGES.SEQUENCE.desc())
-            .fetch {
-                MessageId(it.value1()!!)
+            .fetch(MESSAGES.ID)
+            .map {
+                MessageId(it!!)
             }
 
     override fun exists(

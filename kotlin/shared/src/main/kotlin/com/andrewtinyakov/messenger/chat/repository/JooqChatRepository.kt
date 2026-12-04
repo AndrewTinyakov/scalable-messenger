@@ -294,7 +294,7 @@ class JooqChatRepository(
             .map(::UserId)
 }
 
-fun ChatsRecord.toModel(): Chat =
+private fun ChatsRecord.toModel(): Chat =
     Chat(
         id = ChatId(id!!),
         kind = ChatKind.valueOf(kind!!.name),

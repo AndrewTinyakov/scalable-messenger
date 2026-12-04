@@ -36,7 +36,12 @@ fun main(
         !isGeneratedJooqClass(repository, classDirectories.getValue(it), it)
     }
         .map { finding ->
-            val sourcePath = sourcePath(repository, sourceDirectories.getValue(finding.caller.owner), finding)
+            val sourcePath = sourcePath(
+                repository,
+                sourceDirectories.getValue(finding.caller.owner),
+                finding.caller.owner,
+                finding.sourceFile,
+            )
             "$sourcePath:${finding.line}: ${finding.caller.name} calls forbidden SQL API ${finding.target.owner}.${finding.target.name}"
         }.distinct().sorted()
     check(findings.isEmpty()) {
@@ -44,13 +49,13 @@ fun main(
     }
 }
 
-private fun sourcePath(
+internal fun sourcePath(
     repository: File,
     outputs: List<File>,
-    finding: JooqPlainSqlViolation,
+    owner: String,
+    sourceFile: String?,
 ): String {
-    val owner = finding.caller.owner
-    val file = finding.sourceFile ?: return "$owner.class"
+    val file = sourceFile ?: return "$owner.class"
     val packagePath = owner.substringBeforeLast('/', "")
     val source = outputs.asSequence()
         .map { classes ->

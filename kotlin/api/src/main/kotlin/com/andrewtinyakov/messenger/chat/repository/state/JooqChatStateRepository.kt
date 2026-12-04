@@ -10,6 +10,8 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHA
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
 import com.andrewtinyakov.messenger.message.repository.mutationSeq
 import org.jooq.DSLContext
+import org.jooq.Field
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
@@ -30,40 +32,49 @@ class JooqChatStateRepository(
                 CHAT_READ_PROGRESS.ACTIVE_MEMBERSHIP.isTrue,
             )
             .orderBy(CHAT_READ_PROGRESS.THROUGH_SEQUENCE.desc()).limit(1)
+        val mutationSeq = mutationSeq(chatId)
+        val hidden = DSL.field(hidden(CHAT_MEMBERS))
+        val ownReadThrough = DSL.coalesce(own.asField<Long>(), DSL.inline(0L))
+        val otherReadThrough = DSL.coalesce(other.asField<Long>(), DSL.inline(0L))
         return db.select(
             CHATS.NEXT_SEQUENCE,
             CHATS.PINS_SEQ,
             CHATS.MUTATION_FLOOR,
-            mutationSeq(chatId),
+            mutationSeq,
             CHAT_MEMBERS.MEMBER_SEQ,
             CHAT_MEMBERS.VISIBILITY_SEQ,
             CHAT_MEMBERS.PINS_SEQ,
             CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE,
             CHATS.CLEARED_THROUGH_SEQUENCE,
-            DSL.field(hidden(CHAT_MEMBERS)),
-            DSL.coalesce(own.asField<Long>(), DSL.inline(0L)),
-            DSL.coalesce(other.asField<Long>(), DSL.inline(0L)),
+            hidden,
+            ownReadThrough,
+            otherReadThrough,
             USERS.EVENT_SEQ,
         ).from(CHATS)
             .join(CHAT_MEMBERS).on(CHAT_MEMBERS.CHAT_ID.eq(CHATS.ID))
             .join(USERS).on(USERS.ID.eq(CHAT_MEMBERS.USER_ID))
             .where(CHATS.ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(userId.value), CHATS.DELETED_AT.isNull)
-            .fetchOne {
-                ChatState(
-                    lastSeq = it.value1()!! - 1,
-                    pinsSeq = it.value2()!!,
-                    mutationFloor = it.value3()!!,
-                    mutationSeq = it.value4()!!,
-                    memberSeq = it.value5()!!,
-                    visibilitySeq = it.value6()!!,
-                    memberPinsSeq = it.value7()!!,
-                    clearedThroughSequence = it.value8()!!,
-                    globalClearedThroughSequence = it.value9()!!,
-                    hidden = it.value10() == true,
-                    ownReadThrough = it.value11()!!,
-                    otherReadThrough = it.value12()!!,
-                    userSeq = it.value13()!!,
-                )
-            }
+            .fetchOne()?.toModel(mutationSeq, hidden, ownReadThrough, otherReadThrough)
     }
+
+    private fun Record.toModel(
+        mutationSeq: Field<Long>,
+        hidden: Field<Boolean>,
+        ownReadThrough: Field<Long>,
+        otherReadThrough: Field<Long>,
+    ): ChatState = ChatState(
+        lastSeq = get(CHATS.NEXT_SEQUENCE)!! - 1,
+        pinsSeq = get(CHATS.PINS_SEQ)!!,
+        mutationFloor = get(CHATS.MUTATION_FLOOR)!!,
+        mutationSeq = get(mutationSeq)!!,
+        memberSeq = get(CHAT_MEMBERS.MEMBER_SEQ)!!,
+        visibilitySeq = get(CHAT_MEMBERS.VISIBILITY_SEQ)!!,
+        memberPinsSeq = get(CHAT_MEMBERS.PINS_SEQ)!!,
+        clearedThroughSequence = get(CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE)!!,
+        globalClearedThroughSequence = get(CHATS.CLEARED_THROUGH_SEQUENCE)!!,
+        hidden = get(hidden) == true,
+        ownReadThrough = get(ownReadThrough)!!,
+        otherReadThrough = get(otherReadThrough)!!,
+        userSeq = get(USERS.EVENT_SEQ)!!,
+    )
 }

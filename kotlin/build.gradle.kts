@@ -51,7 +51,7 @@ tasks.register("verifyKotlin") {
         },
     )
     dependsOn(":command-processor:classes", ":api:test", ":outbox-publisher:test")
-    dependsOn("checkKotlinComments", "checkJooqPlainSql", "architectureTest")
+    dependsOn("checkKotlinComments", "checkJooqPlainSql", "checkJooqRepositoryMappings", "architectureTest")
 }
 
 tasks.cyclonedxDirectBom {
@@ -174,6 +174,15 @@ val checkJooqPlainSql = tasks.register<JavaExec>("checkJooqPlainSql") {
     dependsOn(tasks.test)
 }
 
+val checkJooqRepositoryMappings = tasks.register<JavaExec>("checkJooqRepositoryMappings") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Require named jOOQ column reads and private repository row mappers"
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    mainClass.set("com.andrewtinyakov.messenger.checks.CheckJooqRepositoryMappingsKt")
+    classpath = sourceSets.main.get().runtimeClasspath
+    dependsOn(tasks.test)
+}
+
 gradle.projectsEvaluated {
     val applicationSourceSets = subprojects.flatMap { project ->
         project.extensions.getByType<SourceSetContainer>()
@@ -214,6 +223,19 @@ gradle.projectsEvaluated {
         doFirst {
             args = listOf(jooqArtifacts.singleFile.absolutePath, rootDir.parentFile.absolutePath) +
                 firstPartyClasses.files.filter {
+                    it.isDirectory
+                }
+                    .map {
+                        it.absolutePath
+                    }
+        }
+    }
+
+    checkJooqRepositoryMappings.configure {
+        inputs.files(jooqArtifacts, productionClasses)
+        doFirst {
+            args = listOf(jooqArtifacts.singleFile.absolutePath, rootDir.parentFile.absolutePath) +
+                productionClasses.files.filter {
                     it.isDirectory
                 }
                     .map {

@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.SESSIONS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.SessionsRecord
 import org.jooq.DSLContext
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
@@ -43,7 +44,7 @@ class JooqSessionRepository(
     ): AuthenticatedSession? =
         db.selectFrom(SESSIONS)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.EXPIRES_AT.gt(now))
-            .fetchOne()?.toSession()
+            .fetchOne()?.toModel()
 
     override fun findSessions(
         sessionIds: Collection<SessionId>,
@@ -59,7 +60,7 @@ class JooqSessionRepository(
                 SESSIONS.EXPIRES_AT.gt(now),
             )
             .fetch {
-                it.toSession()
+                it.toModel()
             }
 
     override fun findUserSessions(
@@ -71,13 +72,8 @@ class JooqSessionRepository(
             .where(SESSIONS.USER_ID.eq(userId.value), SESSIONS.EXPIRES_AT.gt(now))
             .orderBy(SESSIONS.LAST_USED_AT.desc(), SESSIONS.CREATED_AT.desc(), SESSIONS.TOKEN_HASH)
             .limit(limit)
-            .fetch { record ->
-                SessionSummary(
-                    sessionId = SessionId(record.tokenHash!!.trim()),
-                    deviceLabel = DeviceLabel(record.deviceLabel!!),
-                    createdAt = record.createdAt!!.toInstant(),
-                    lastUsedAt = record.lastUsedAt!!.toInstant(),
-                )
+            .fetch {
+                toModel(it)
             }
 
     override fun renewSession(
@@ -95,7 +91,7 @@ class JooqSessionRepository(
                 SESSIONS.EXPIRES_AT.gt(now),
             )
             .returning()
-            .fetchOne()?.toSession()
+            .fetchOne()?.toModel()
 
     override fun deleteSession(
         sessionId: SessionId,
@@ -103,7 +99,7 @@ class JooqSessionRepository(
         db.deleteFrom(SESSIONS)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value))
             .returning()
-            .fetchOne()?.toSession()
+            .fetchOne()?.toModel()
 
     override fun retireUserSession(
         userId: UserId,
@@ -116,7 +112,7 @@ class JooqSessionRepository(
             .set(SESSIONS.LAST_USED_AT, now)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.USER_ID.eq(userId.value), SESSIONS.EXPIRES_AT.gt(now))
             .returning()
-            .fetchOne()?.toSession()
+            .fetchOne()?.toModel()
 
     override fun deleteUserSession(
         userId: UserId,
@@ -125,7 +121,7 @@ class JooqSessionRepository(
         db.deleteFrom(SESSIONS)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.USER_ID.eq(userId.value))
             .returning()
-            .fetchOne()?.toSession()
+            .fetchOne()?.toModel()
 
     override fun deleteOtherUserSessions(
         userId: UserId,
@@ -156,7 +152,7 @@ class JooqSessionRepository(
             )
             .execute()
 
-    private fun SessionsRecord.toSession(): AuthenticatedSession = AuthenticatedSession(
+    private fun SessionsRecord.toModel(): AuthenticatedSession = AuthenticatedSession(
         userId = UserId(userId!!),
         deviceId = DeviceId(deviceId!!),
         sessionId = SessionId(tokenHash!!.trim()),
@@ -164,3 +160,12 @@ class JooqSessionRepository(
         lastUsedAt = lastUsedAt!!.toInstant(),
     )
 }
+
+private fun toModel(
+    record: SessionsRecord,
+): SessionSummary = SessionSummary(
+    sessionId = SessionId(record.tokenHash!!.trim()),
+    deviceLabel = DeviceLabel(record.deviceLabel!!),
+    createdAt = record.createdAt!!.toInstant(),
+    lastUsedAt = record.lastUsedAt!!.toInstant(),
+)

@@ -30,6 +30,7 @@ import com.andrewtinyakov.messenger.message.repository.visibleMessage
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.InsertOnDuplicateStep
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.Clock
@@ -91,12 +92,7 @@ class JooqDeletionRepository(
                 },
             )
             .fetch {
-                DeletionMessage(
-                    id = MessageId(it.get(MESSAGES.ID)!!),
-                    sequence = it.get(MESSAGES.SEQUENCE)!!,
-                    senderId = UserId(it.get(MESSAGES.SENDER_ID)!!),
-                    messageVersion = it.get(MESSAGES.MESSAGE_VERSION)!!,
-                )
+                toModel(it)
             }
     }
 
@@ -108,17 +104,19 @@ class JooqDeletionRepository(
             .from(CHATS).join(CHAT_MEMBERS).on(CHAT_MEMBERS.CHAT_ID.eq(CHATS.ID))
             .where(CHATS.ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(userId.value))
             .forNoKeyUpdate().of(CHATS)
-            .fetchOne {
-                val chat = it.into(CHATS)
-                DeletionChat(
-                    kind = ChatKind.valueOf(chat.kind!!.name),
-                    ownerId = chat.ownerId?.let(::UserId),
-                    lastSequence = chat.nextSequence!! - 1,
-                    visibilitySeq = it.get(CHAT_MEMBERS.VISIBILITY_SEQ)!!,
-                    purgedRows = chat.purgedRows!!,
-                    deleted = chat.deletedAt != null,
-                )
-            }
+            .fetchOne()?.toModel()
+
+    private fun Record.toModel(): DeletionChat {
+        val chat = into(CHATS)
+        return DeletionChat(
+            kind = ChatKind.valueOf(chat.kind!!.name),
+            ownerId = chat.ownerId?.let(::UserId),
+            lastSequence = chat.nextSequence!! - 1,
+            visibilitySeq = get(CHAT_MEMBERS.VISIBILITY_SEQ)!!,
+            purgedRows = chat.purgedRows!!,
+            deleted = chat.deletedAt != null,
+        )
+    }
 
     override fun hideMessages(
         chatId: ChatId,
@@ -415,3 +413,12 @@ private fun DeletionOperationsRecord.toModel(
         },
     )
 }
+
+private fun toModel(
+    row: Record,
+): DeletionMessage = DeletionMessage(
+    id = MessageId(row.get(MESSAGES.ID)!!),
+    sequence = row.get(MESSAGES.SEQUENCE)!!,
+    senderId = UserId(row.get(MESSAGES.SENDER_ID)!!),
+    messageVersion = row.get(MESSAGES.MESSAGE_VERSION)!!,
+)

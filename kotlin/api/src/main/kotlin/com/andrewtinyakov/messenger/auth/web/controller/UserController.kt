@@ -25,5 +25,8 @@ class UserController(
     @GetMapping
     fun search(
         @RequestParam(defaultValue = "") query: String,
-    ): List<UserResponse> = userSearchService.search(query).map { it.toResponse() }
+    ): List<UserResponse> = userSearchService.search(query)
+        .map {
+            it.toResponse()
+        }
 }

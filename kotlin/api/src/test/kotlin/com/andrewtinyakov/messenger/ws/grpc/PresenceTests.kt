@@ -55,16 +55,33 @@ class PresenceTests
             val member = credentials()
             val removed = credentials()
             val stranger = credentials()
-            val chat = chats.createGroup(viewer.session.userId, "Presence", listOf(member, removed).map { it.session.userId })
+            val chat = chats.createGroup(
+                viewer.session.userId,
+                "Presence",
+                listOf(member, removed)
+                    .map {
+                        it.session.userId
+                    },
+            )
             memberships.removeMember(ChatId(chat.id), viewer.session.userId, removed.session.userId)
             val missing = newId()
-            val subjects = listOf(missing) + listOf(member, removed, viewer, stranger).map { it.session.userId.value }
+            val subjects = listOf(missing) + listOf(member, removed, viewer, stranger)
+                .map {
+                    it.session.userId.value
+                }
             val session = viewer.session.sessionId.value
             val seenAt = Instant.now().truncatedTo(ChronoUnit.MILLIS)
             record(member.session.userId.value to seenAt, stranger.session.userId.value to seenAt)
 
-            val visible = withSingleQuery { visibility(session, subjects) }
-            assertEquals(subjects, visible.map { it.userId })
+            val visible = withSingleQuery {
+                visibility(session, subjects)
+            }
+            assertEquals(
+                subjects,
+                visible.map {
+                    it.userId
+                },
+            )
 
             assertEquals(
                 listOf(
@@ -74,17 +91,28 @@ class PresenceTests
                     PresenceLevel.PRESENCE_LEVEL_FULL,
                     PresenceLevel.PRESENCE_LEVEL_NONE,
                 ),
-                visible.map { it.level },
+                visible.map {
+                    it.level
+                },
             )
-            assertEquals(listOf(0L, seenAt.toEpochMilli(), 0L, 0L, 0L), visible.map { it.lastSeenUnixMs })
-            val missingSubject = withSingleQuery { visibility(session, listOf(missing)) }.single()
+            assertEquals(
+                listOf(0L, seenAt.toEpochMilli(), 0L, 0L, 0L),
+                visible.map {
+                    it.lastSeenUnixMs
+                },
+            )
+            val missingSubject = withSingleQuery {
+                visibility(session, listOf(missing))
+            }.single()
             assertEquals(missing, missingSubject.userId)
             assertEquals(PresenceLevel.PRESENCE_LEVEL_NONE, missingSubject.level)
             deletion.deleteChat(ChatId(chat.id), viewer.session.userId, RequestId(chat.id), DeletionScope.EVERYONE)
             val formerChat = visibility(session, listOf(viewer.session.userId.value, member.session.userId.value))
             assertEquals(
                 listOf(PresenceLevel.PRESENCE_LEVEL_FULL, PresenceLevel.PRESENCE_LEVEL_NONE),
-                formerChat.map { it.level },
+                formerChat.map {
+                    it.level
+                },
             )
         }
 
@@ -98,14 +126,22 @@ class PresenceTests
                 .where(SESSIONS.TOKEN_HASH.eq(expired.session.sessionId.value)).execute()
             authentication.logout(viewer.token)
 
-            assertStatus(Status.Code.UNAUTHENTICATED) { visibilityCall("invalid", subjects, it) }
-            assertStatus(Status.Code.UNAUTHENTICATED) { onlineCountCall("invalid", chat.id, 2, it) }
+            assertStatus(Status.Code.UNAUTHENTICATED) {
+                visibilityCall("invalid", subjects, it)
+            }
+            assertStatus(Status.Code.UNAUTHENTICATED) {
+                onlineCountCall("invalid", chat.id, 2, it)
+            }
             for (session in listOf("0".repeat(64), expired.session.sessionId.value, viewer.session.sessionId.value)) {
                 withSingleQuery {
-                    assertStatus(Status.Code.UNAUTHENTICATED) { visibilityCall(session, subjects, it) }
+                    assertStatus(Status.Code.UNAUTHENTICATED) {
+                        visibilityCall(session, subjects, it)
+                    }
                 }
                 withSingleQuery {
-                    assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(session, chat.id, 2, it) }
+                    assertStatus(Status.Code.PERMISSION_DENIED) {
+                        onlineCountCall(session, chat.id, 2, it)
+                    }
                 }
             }
         }
@@ -113,10 +149,22 @@ class PresenceTests
         @Test
         fun `visibility requires bounded distinct subjects`() {
             val active = credentials().session.sessionId.value
-            assertStatus(Status.Code.INVALID_ARGUMENT) { visibilityCall(active, emptyList(), it) }
-            assertStatus(Status.Code.INVALID_ARGUMENT) { visibilityCall(active, List(501) { newId() }, it) }
+            assertStatus(Status.Code.INVALID_ARGUMENT) {
+                visibilityCall(active, emptyList(), it)
+            }
+            assertStatus(Status.Code.INVALID_ARGUMENT) {
+                visibilityCall(
+                    active,
+                    List(501) {
+                        newId()
+                    },
+                    it,
+                )
+            }
             val repeated = newId()
-            assertStatus(Status.Code.INVALID_ARGUMENT) { visibilityCall(active, listOf(repeated, repeated), it) }
+            assertStatus(Status.Code.INVALID_ARGUMENT) {
+                visibilityCall(active, listOf(repeated, repeated), it)
+            }
         }
 
         @Test
@@ -139,7 +187,12 @@ class PresenceTests
 
         @Test
         fun `last seen waits for group creation locks in user order instead of deadlocking`() {
-            val users = List(2) { credentials().session.userId }.sortedBy { it.value }
+            val users = List(2) {
+                credentials().session.userId
+            }
+                .sortedBy {
+                    it.value
+                }
             db.update(USERS).set(USERS.LAST_SEEN_AT, OffsetDateTime.now()).where(USERS.ID.eq(users.first().value)).execute()
             val firstLocked = CountDownLatch(1)
             val lastSeenStarted = CountDownLatch(1)
@@ -156,7 +209,12 @@ class PresenceTests
             val seen = Instant.now().truncatedTo(ChronoUnit.MILLIS)
             val lastSeen = concurrently {
                 lastSeenStarted.countDown()
-                record(*users.reversed().map { it.value to seen }.toTypedArray())
+                record(
+                    *users.reversed()
+                        .map {
+                            it.value to seen
+                        }.toTypedArray(),
+                )
             }
 
             assertEquals(users.toSet(), groupLocks.get(10, TimeUnit.SECONDS))
@@ -166,34 +224,62 @@ class PresenceTests
         @Test
         fun `online count members lists small groups and only counts large ones`() {
             val owner = credentials()
-            val members = List(3) { credentials() }
-            val chat = chats.createGroup(owner.session.userId, "Count", members.map { it.session.userId })
+            val members = List(3) {
+                credentials()
+            }
+            val chat = chats.createGroup(
+                owner.session.userId,
+                "Count",
+                members.map {
+                    it.session.userId
+                },
+            )
             val session = members.first().session.sessionId.value
 
             for (limit in listOf(4, 5)) {
-                val small = withSingleQuery { onlineCount(session, chat.id, limit) }
+                val small = withSingleQuery {
+                    onlineCount(session, chat.id, limit)
+                }
                 assertEquals(4, small.memberCount)
-                assertEquals((members + owner).map { it.session.userId.value }.sorted(), small.memberIdsList)
+                assertEquals(
+                    (members + owner).map {
+                        it.session.userId.value
+                    }.sorted(),
+                    small.memberIdsList,
+                )
             }
 
             for (limit in listOf(2, 3)) {
-                val large = withSingleQuery { onlineCount(session, chat.id, limit) }
+                val large = withSingleQuery {
+                    onlineCount(session, chat.id, limit)
+                }
                 assertEquals(4, large.memberCount)
                 assertEquals(emptyList<String>(), large.memberIdsList)
             }
 
             memberships.removeMember(ChatId(chat.id), owner.session.userId, members.first().session.userId)
             withSingleQuery {
-                assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(session, chat.id, 10, it) }
+                assertStatus(Status.Code.PERMISSION_DENIED) {
+                    onlineCountCall(session, chat.id, 10, it)
+                }
             }
             val remaining = onlineCount(owner.session.sessionId.value, chat.id, 3)
             assertEquals(3, remaining.memberCount)
-            assertEquals((members.drop(1) + owner).map { it.session.userId.value }.sorted(), remaining.memberIdsList)
-            assertStatus(Status.Code.INVALID_ARGUMENT) { onlineCountCall(session, chat.id, 201, it) }
+            assertEquals(
+                (members.drop(1) + owner).map {
+                    it.session.userId.value
+                }.sorted(),
+                remaining.memberIdsList,
+            )
+            assertStatus(Status.Code.INVALID_ARGUMENT) {
+                onlineCountCall(session, chat.id, 201, it)
+            }
 
             deletion.deleteChat(ChatId(chat.id), owner.session.userId, RequestId(chat.id), DeletionScope.EVERYONE)
             withSingleQuery {
-                assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(owner.session.sessionId.value, chat.id, 10, it) }
+                assertStatus(Status.Code.PERMISSION_DENIED) {
+                    onlineCountCall(owner.session.sessionId.value, chat.id, 10, it)
+                }
             }
         }
 
@@ -211,15 +297,21 @@ class PresenceTests
 
             assertEquals(PresenceLevel.PRESENCE_LEVEL_FULL, visibility(session, listOf(peerId)).single().level)
             withSingleQuery {
-                assertStatus(Status.Code.PERMISSION_DENIED) { onlineCountCall(session, directChat, 200, it) }
+                assertStatus(Status.Code.PERMISSION_DENIED) {
+                    onlineCountCall(session, directChat, 200, it)
+                }
             }
         }
 
-        private fun <T> withSingleQuery(action: () -> T): T {
+        private fun <T> withSingleQuery(
+            action: () -> T,
+        ): T {
             var count = 0
             val owner = Thread.currentThread()
             val listener = object : ExecuteListener {
-                override fun executeStart(ctx: ExecuteContext) {
+                override fun executeStart(
+                    ctx: ExecuteContext,
+                ) {
                     if (Thread.currentThread() == owner) {
                         count++
                     }
@@ -239,8 +331,14 @@ class PresenceTests
 
         private fun credentials() = authentication.register("presence_${newId().lowercase()}", "test-password")
 
-        private fun visibility(session: String, users: List<String>) =
-            RecordingObserver<PresenceVisibilityResponse>().also { visibilityCall(session, users, it) }
+        private fun visibility(
+            session: String,
+            users: List<String>,
+        ) =
+            RecordingObserver<PresenceVisibilityResponse>()
+                .also {
+                    visibilityCall(session, users, it)
+                }
                 .require().subjectsList
 
         private fun visibilityCall(
@@ -252,10 +350,15 @@ class PresenceTests
             observer,
         )
 
-        private fun onlineCount(session: String, chat: String, limit: Int) =
-            RecordingObserver<OnlineCountMembersResponse>().also {
-                onlineCountCall(session, chat, limit, it)
-            }.require()
+        private fun onlineCount(
+            session: String,
+            chat: String,
+            limit: Int,
+        ) =
+            RecordingObserver<OnlineCountMembersResponse>()
+                .also {
+                    onlineCountCall(session, chat, limit, it)
+                }.require()
 
         private fun onlineCountCall(
             session: String,
@@ -267,18 +370,28 @@ class PresenceTests
             observer,
         )
 
-        private fun record(vararg entries: Pair<String, Instant>) {
-            RecordingObserver<RecordLastSeenResponse>().also {
-                authorization.recordLastSeen(lastSeenRequest(*entries), it)
-            }.require()
+        private fun record(
+            vararg entries: Pair<String, Instant>,
+        ) {
+            RecordingObserver<RecordLastSeenResponse>()
+                .also {
+                    authorization.recordLastSeen(lastSeenRequest(*entries), it)
+                }.require()
         }
 
-        private fun lastSeenRequest(vararg entries: Pair<String, Instant>): RecordLastSeenRequest =
+        private fun lastSeenRequest(
+            vararg entries: Pair<String, Instant>,
+        ): RecordLastSeenRequest =
             RecordLastSeenRequest.newBuilder().addAllEntries(
-                entries.map { (user, seen) -> LastSeen.newBuilder().setUserId(user).setSeenUnixMs(seen.toEpochMilli()).build() },
+                entries.map { (user, seen) ->
+                    LastSeen.newBuilder().setUserId(user).setSeenUnixMs(seen.toEpochMilli()).build()
+                },
             ).build()
 
-        private fun <T> assertStatus(code: Status.Code, call: (StreamObserver<T>) -> Unit) {
+        private fun <T> assertStatus(
+            code: Status.Code,
+            call: (StreamObserver<T>) -> Unit,
+        ) {
             val reply = RecordingObserver<T>()
             call(reply)
             assertEquals(code, Status.fromThrowable(reply.error).code)

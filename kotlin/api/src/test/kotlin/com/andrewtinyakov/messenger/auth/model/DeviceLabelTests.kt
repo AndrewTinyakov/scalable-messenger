@@ -29,7 +29,9 @@ class DeviceLabelTests {
             "Firefox/133.0" to "Firefox",
         )
 
-        cases.forEach { (userAgent, label) -> assertEquals(label, DeviceLabel.fromUserAgent(userAgent).value, userAgent) }
+        cases.forEach { (userAgent, label) ->
+            assertEquals(label, DeviceLabel.fromUserAgent(userAgent).value, userAgent)
+        }
     }
 
     @Test

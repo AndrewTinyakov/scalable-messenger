@@ -14,7 +14,9 @@ internal data class ChatCursor(
         Base64.getUrlEncoder().withoutPadding().encodeToString("$activityAt|${chatId.value}".toByteArray(StandardCharsets.UTF_8))
 
     companion object {
-        fun decode(value: String): ChatCursor? {
+        fun decode(
+            value: String,
+        ): ChatCursor? {
             if (value.length > MAX_ENCODED_LENGTH) {
                 return null
             }

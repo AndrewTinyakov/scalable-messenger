@@ -12,12 +12,21 @@ import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
 
-fun main(args: Array<String>) {
-    check(args.isNotEmpty()) { "No Kotlin sources to scan" }
-    val violations = KotlinIfBraces().use { checker ->
-        args.flatMap { path -> checker.violations(path, File(path).readText()) }
+fun main(
+    args: Array<String>,
+) {
+    check(args.isNotEmpty()) {
+        "No Kotlin sources to scan"
     }
-    check(violations.isEmpty()) { violations.joinToString("\n", prefix = "Missing Kotlin branch braces:\n") }
+    val violations = KotlinIfBraces()
+        .use { checker ->
+            args.flatMap { path ->
+                checker.violations(path, File(path).readText())
+            }
+        }
+    check(violations.isEmpty()) {
+        violations.joinToString("\n", prefix = "Missing Kotlin branch braces:\n")
+    }
 }
 
 internal class KotlinIfBraces : AutoCloseable {
@@ -28,7 +37,10 @@ internal class KotlinIfBraces : AutoCloseable {
         KotlinCoreEnvironment.createForProduction(disposable, CompilerConfiguration(), EnvironmentConfigFiles.JVM_CONFIG_FILES)
     private val factory = KtPsiFactory(environment.project, markGenerated = false)
 
-    fun violations(path: String, source: String): List<String> {
+    fun violations(
+        path: String,
+        source: String,
+    ): List<String> {
         val text = StringUtil.convertLineSeparators(source)
         val file = factory.createFile(File(path).name, text)
         return buildList {
@@ -47,7 +59,12 @@ internal class KotlinIfBraces : AutoCloseable {
 
     override fun close() = Disposer.dispose(disposable)
 
-    private fun violation(path: String, text: String, offset: Int, keyword: String): String {
+    private fun violation(
+        path: String,
+        text: String,
+        offset: Int,
+        keyword: String,
+    ): String {
         val line = StringUtil.offsetToLineNumber(text, offset) + 1
         val column = offset - text.lastIndexOf('\n', offset - 1)
         return "$path:$line:$column: add braces to the $keyword branch"

@@ -18,17 +18,29 @@ import org.springframework.stereotype.Repository
 class JooqMessagePinRepository(
     private val db: DSLContext,
 ) : MessagePinRepository {
-    override fun lock(chatId: ChatId) =
+    override fun lock(
+        chatId: ChatId,
+    ) =
         Routines.acquireTransactionLock(db.configuration(), "message-pins:${chatId.value}")
 
-    override fun recordSharedChange(chatId: ChatId, seq: Long) {
+    override fun recordSharedChange(
+        chatId: ChatId,
+        seq: Long,
+    ) {
         check(db.update(CHATS).set(CHATS.PINS_SEQ, seq).where(CHATS.ID.eq(chatId.value)).execute() == 1)
     }
 
-    override fun count(chatId: ChatId, viewerId: UserId?): Int =
+    override fun count(
+        chatId: ChatId,
+        viewerId: UserId?,
+    ): Int =
         db.fetchCount(MESSAGE_PINS, MESSAGE_PINS.CHAT_ID.eq(chatId.value).and(scope(viewerId)))
 
-    override fun pin(chatId: ChatId, sequence: Long, viewerId: UserId?): Boolean =
+    override fun pin(
+        chatId: ChatId,
+        sequence: Long,
+        viewerId: UserId?,
+    ): Boolean =
         db.insertInto(MESSAGE_PINS)
             .set(MESSAGE_PINS.CHAT_ID, chatId.value)
             .set(MESSAGE_PINS.SEQUENCE, sequence)
@@ -36,13 +48,22 @@ class JooqMessagePinRepository(
             .onConflictDoNothing()
             .execute() == 1
 
-    override fun unpin(chatId: ChatId, sequence: Long, viewerId: UserId): Set<PinScope> =
+    override fun unpin(
+        chatId: ChatId,
+        sequence: Long,
+        viewerId: UserId,
+    ): Set<PinScope> =
         removedScopes(MESSAGE_PINS.CHAT_ID.eq(chatId.value).and(MESSAGE_PINS.SEQUENCE.eq(sequence)).and(viewable(viewerId)))
 
-    override fun unpinAll(chatId: ChatId, viewerId: UserId): Set<PinScope> =
+    override fun unpinAll(
+        chatId: ChatId,
+        viewerId: UserId,
+    ): Set<PinScope> =
         removedScopes(MESSAGE_PINS.CHAT_ID.eq(chatId.value).and(viewable(viewerId)))
 
-    private fun removedScopes(condition: Condition): Set<PinScope> = db.deleteFrom(MESSAGE_PINS).where(condition)
+    private fun removedScopes(
+        condition: Condition,
+    ): Set<PinScope> = db.deleteFrom(MESSAGE_PINS).where(condition)
         .returningResult(MESSAGE_PINS.VIEWER_ID)
         .fetch {
             if (it.value1() == null) {
@@ -53,13 +74,22 @@ class JooqMessagePinRepository(
         }
         .toSet()
 
-    override fun page(chatId: ChatId, viewerId: UserId, beforeSequence: Long?, limit: Int): List<PinnedMessage> {
+    override fun page(
+        chatId: ChatId,
+        viewerId: UserId,
+        beforeSequence: Long?,
+        limit: Int,
+    ): List<PinnedMessage> {
         val shared = DSL.boolOr(MESSAGE_PINS.VIEWER_ID.isNull)
         return db.select(MESSAGES.ID, MESSAGES.SEQUENCE, shared)
             .from(MESSAGE_PINS)
             .join(MESSAGES).on(MESSAGES.CHAT_ID.eq(MESSAGE_PINS.CHAT_ID), MESSAGES.SEQUENCE.eq(MESSAGE_PINS.SEQUENCE))
             .where(visiblePins(chatId, viewerId))
-            .and(beforeSequence?.let { MESSAGE_PINS.SEQUENCE.lt(it) } ?: DSL.trueCondition())
+            .and(
+                beforeSequence?.let {
+                    MESSAGE_PINS.SEQUENCE.lt(it)
+                } ?: DSL.trueCondition(),
+            )
             .groupBy(MESSAGES.ID, MESSAGES.SEQUENCE)
             .orderBy(MESSAGES.SEQUENCE.desc())
             .limit(limit)
@@ -78,26 +108,44 @@ class JooqMessagePinRepository(
             }
     }
 
-    override fun visibleIds(chatId: ChatId, viewerId: UserId): List<MessageId> =
+    override fun visibleIds(
+        chatId: ChatId,
+        viewerId: UserId,
+    ): List<MessageId> =
         db.selectDistinct(MESSAGES.ID, MESSAGES.SEQUENCE)
             .from(MESSAGE_PINS)
             .join(MESSAGES).on(MESSAGES.CHAT_ID.eq(MESSAGE_PINS.CHAT_ID), MESSAGES.SEQUENCE.eq(MESSAGE_PINS.SEQUENCE))
             .where(visiblePins(chatId, viewerId))
             .orderBy(MESSAGES.SEQUENCE.desc())
-            .fetch { MessageId(it.value1()!!) }
+            .fetch {
+                MessageId(it.value1()!!)
+            }
 
-    override fun exists(chatId: ChatId, sequence: Long, viewerId: UserId?): Boolean =
+    override fun exists(
+        chatId: ChatId,
+        sequence: Long,
+        viewerId: UserId?,
+    ): Boolean =
         db.fetchExists(
             MESSAGE_PINS,
             MESSAGE_PINS.CHAT_ID.eq(chatId.value).and(MESSAGE_PINS.SEQUENCE.eq(sequence)).and(scope(viewerId)),
         )
 
-    private fun visiblePins(chatId: ChatId, viewerId: UserId): Condition = MESSAGE_PINS.CHAT_ID.eq(chatId.value)
+    private fun visiblePins(
+        chatId: ChatId,
+        viewerId: UserId,
+    ): Condition = MESSAGE_PINS.CHAT_ID.eq(chatId.value)
         .and(viewable(viewerId))
         .and(MESSAGES.DELETED_AT.isNull)
         .and(visibleMessage(chatId, viewerId, MESSAGE_PINS.SEQUENCE))
 
-    private fun viewable(viewerId: UserId): Condition = MESSAGE_PINS.VIEWER_ID.isNull.or(MESSAGE_PINS.VIEWER_ID.eq(viewerId.value))
+    private fun viewable(
+        viewerId: UserId,
+    ): Condition = MESSAGE_PINS.VIEWER_ID.isNull.or(MESSAGE_PINS.VIEWER_ID.eq(viewerId.value))
 
-    private fun scope(viewerId: UserId?): Condition = viewerId?.let { MESSAGE_PINS.VIEWER_ID.eq(it.value) } ?: MESSAGE_PINS.VIEWER_ID.isNull
+    private fun scope(
+        viewerId: UserId?,
+    ): Condition = viewerId?.let {
+        MESSAGE_PINS.VIEWER_ID.eq(it.value)
+    } ?: MESSAGE_PINS.VIEWER_ID.isNull
 }

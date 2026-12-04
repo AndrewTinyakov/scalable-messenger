@@ -29,8 +29,16 @@ class SessionCookie(
         mvc.servlet.path
     }
 
-    fun read(request: HttpServletRequest): SessionToken? {
-        val values = request.cookies.orEmpty().filter { it.name == name }.map { it.value }
+    fun read(
+        request: HttpServletRequest,
+    ): SessionToken? {
+        val values = request.cookies.orEmpty()
+            .filter {
+                it.name == name
+            }
+            .map {
+                it.value
+            }
         if (values.isEmpty()) {
             return null
         }
@@ -40,15 +48,24 @@ class SessionCookie(
         return SessionToken(values.single())
     }
 
-    fun issue(response: HttpServletResponse, token: SessionToken) {
+    fun issue(
+        response: HttpServletResponse,
+        token: SessionToken,
+    ) {
         write(response = response, value = token.value, maxAge = LIFETIME)
     }
 
-    fun clear(response: HttpServletResponse) {
+    fun clear(
+        response: HttpServletResponse,
+    ) {
         write(response = response, value = "", maxAge = Duration.ZERO)
     }
 
-    private fun write(response: HttpServletResponse, value: String, maxAge: Duration) {
+    private fun write(
+        response: HttpServletResponse,
+        value: String,
+        maxAge: Duration,
+    ) {
         response.addHeader(
             HttpHeaders.SET_COOKIE,
             ResponseCookie.from(name, value)

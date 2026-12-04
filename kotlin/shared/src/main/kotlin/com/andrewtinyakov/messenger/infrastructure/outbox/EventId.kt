@@ -7,6 +7,8 @@ value class EventId(
     val value: String,
 ) {
     init {
-        require(isValidId(value)) { "Invalid event ID" }
+        require(isValidId(value)) {
+            "Invalid event ID"
+        }
     }
 }

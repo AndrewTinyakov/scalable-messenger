@@ -14,7 +14,10 @@ import java.time.OffsetDateTime
 private const val MAX_DELAY_DOUBLINGS = 30
 private const val MAX_CLIENT_LENGTH = 64
 
-private fun throttleKey(username: String, clientIp: String?): String = "$username@${clientIp.orEmpty().take(MAX_CLIENT_LENGTH)}"
+private fun throttleKey(
+    username: String,
+    clientIp: String?,
+): String = "$username@${clientIp.orEmpty().take(MAX_CLIENT_LENGTH)}"
 
 @Service
 class LoginThrottleService(
@@ -25,7 +28,10 @@ class LoginThrottleService(
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    fun reserveAttempt(username: String, clientIp: String?): LoginAttempt = tx.execute {
+    fun reserveAttempt(
+        username: String,
+        clientIp: String?,
+    ): LoginAttempt = tx.execute {
         val policy = properties.loginThrottle
         val key = throttleKey(username = username, clientIp = clientIp)
         val current = repository.lockThrottle(key = key, now = OffsetDateTime.now(clock))
@@ -45,7 +51,10 @@ class LoginThrottleService(
         LoginAttempt.Allowed
     }
 
-    fun clear(username: String, clientIp: String?) = repository.deleteThrottle(key = throttleKey(username = username, clientIp = clientIp))
+    fun clear(
+        username: String,
+        clientIp: String?,
+    ) = repository.deleteThrottle(key = throttleKey(username = username, clientIp = clientIp))
 
     fun deleteStaleThrottles() {
         try {
@@ -58,12 +67,16 @@ class LoginThrottleService(
         }
     }
 
-    private fun deleteStaleBatch(batchSize: Int): Int {
+    private fun deleteStaleBatch(
+        batchSize: Int,
+    ): Int {
         val now = OffsetDateTime.now(clock)
         return repository.deleteStale(lastAttemptAtOrBefore = now.minus(properties.loginThrottle.resetAfter), now = now, limit = batchSize)
     }
 
-    private fun delayAfter(attempts: Int): Duration {
+    private fun delayAfter(
+        attempts: Int,
+    ): Duration {
         val policy = properties.loginThrottle
         if (attempts < policy.freeAttempts) {
             return Duration.ZERO

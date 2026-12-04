@@ -17,7 +17,9 @@ class HistoryPurgeService(
     private val logger = LoggerFactory.getLogger(javaClass)
 
     fun runBatch(): Int? = metrics.timePurgeBatch {
-        tx.execute { historyPurgeRepository.purge(properties.batchSize) }
+        tx.execute {
+            historyPurgeRepository.purge(properties.batchSize)
+        }
     }
 
     fun purgeDeletedHistory() {

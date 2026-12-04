@@ -24,7 +24,9 @@ class MessageSendOutbox(
     private val outboxRepository: OutboxRepository,
     private val mapper: ObjectMapper,
 ) {
-    fun rooms(chat: Chat): List<String> =
+    fun rooms(
+        chat: Chat,
+    ): List<String> =
         if (chat.kind == ChatKind.GROUP) {
             listOf(RoomAddress.group(chat.id))
         } else {
@@ -53,12 +55,19 @@ class MessageSendOutbox(
                 SendStageRecorder.record(SendStage.EVENT_PREPARED, requestId = request.requestId.value, eventId = event.eventId)
             }
         }
-        return events.map { it.toOutboxMessage(mapper) }
+        return events.map {
+            it.toOutboxMessage(mapper)
+        }
     }
 
-    fun enqueueSaved(events: List<OutboxMessage>) = outboxRepository.enqueue(events)
+    fun enqueueSaved(
+        events: List<OutboxMessage>,
+    ) = outboxRepository.enqueue(events)
 
-    internal fun enqueueRejection(request: SendRequest, reason: SendRejectionReason) {
+    internal fun enqueueRejection(
+        request: SendRequest,
+        reason: SendRejectionReason,
+    ) {
         val event = SendRejectedEventV1.create(
             eventId = newId(),
             room = RoomAddress.user(request.senderId),

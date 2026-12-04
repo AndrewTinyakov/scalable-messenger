@@ -71,6 +71,12 @@ class KotlinIfBracesTests {
         assertEquals(emptyList<String>(), violations("Example.kt", source))
     }
 
-    private fun violations(path: String, source: String): List<String> =
-        KotlinIfBraces().use { it.violations(path, source) }
+    private fun violations(
+        path: String,
+        source: String,
+    ): List<String> =
+        KotlinIfBraces()
+            .use {
+                it.violations(path, source)
+            }
 }

@@ -17,10 +17,18 @@ class DatabaseMetrics(
     private val timers = ConcurrentHashMap<List<String>, Timer>()
 
     init {
-        safely { Gauge.builder("messenger.database.instrumentation.failures", failures, AtomicLong::toDouble).register(registry) }
+        safely {
+            Gauge.builder("messenger.database.instrumentation.failures", failures, AtomicLong::toDouble).register(registry)
+        }
     }
 
-    fun record(name: String, entryPoint: EntryPoint, outcome: String, nanos: Long, phase: String? = null) {
+    fun record(
+        name: String,
+        entryPoint: EntryPoint,
+        outcome: String,
+        nanos: Long,
+        phase: String? = null,
+    ) {
         safely {
             val timer = timers.computeIfAbsent(listOf(name, entryPoint.kind, entryPoint.name, outcome, phase.orEmpty())) {
                 val builder = Timer.builder(name)
@@ -35,11 +43,17 @@ class DatabaseMetrics(
         }
     }
 
-    fun replicaRead(outcome: ReplicaReadOutcome) {
-        safely { registry.counter("messenger.database.replica.reads", "outcome", outcome.metricValue).increment() }
+    fun replicaRead(
+        outcome: ReplicaReadOutcome,
+    ) {
+        safely {
+            registry.counter("messenger.database.replica.reads", "outcome", outcome.metricValue).increment()
+        }
     }
 
-    private inline fun safely(action: () -> Unit) {
+    private inline fun safely(
+        action: () -> Unit,
+    ) {
         try {
             action()
         } catch (_: RuntimeException) {

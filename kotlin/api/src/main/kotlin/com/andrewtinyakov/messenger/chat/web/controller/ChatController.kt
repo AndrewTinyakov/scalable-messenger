@@ -71,7 +71,10 @@ class ChatController(
         session: AuthenticatedSession,
         @Valid @RequestBody request: ChatSummariesRequest,
     ): ChatSummariesResponse = ChatSummariesResponse(
-        chatService.summaries(userId = session.userId, chatIds = request.chatIds.map(ChatId::parse)).map { it.toSummaryResponse() },
+        chatService.summaries(userId = session.userId, chatIds = request.chatIds.map(ChatId::parse))
+            .map {
+                it.toSummaryResponse()
+            },
     )
 
     @GetMapping("/direct/{userId}")
@@ -95,8 +98,12 @@ class ChatController(
     ): ChatStateResponse = chatStateService.state(
         chatId = ChatId.parse(id),
         userId = session.userId,
-        minSeq = minSeq?.let { parseSequence(it) ?: invalidInput("minSeq", "minSeq must be a decimal sequence") },
-        minMemberSeq = minMemberSeq?.let { parseSequence(it) ?: invalidInput("minMemberSeq", "minMemberSeq must be a decimal sequence") },
+        minSeq = minSeq?.let {
+            parseSequence(it) ?: invalidInput("minSeq", "minSeq must be a decimal sequence")
+        },
+        minMemberSeq = minMemberSeq?.let {
+            parseSequence(it) ?: invalidInput("minMemberSeq", "minMemberSeq must be a decimal sequence")
+        },
     )
 
     @PostMapping("/groups")
@@ -117,7 +124,9 @@ class ChatController(
         chatMembershipService.listMembers(
             chatId = ChatId.parse(id),
             viewerId = session.userId,
-            afterUserId = afterUserId?.let { UserId.parse(it) },
+            afterUserId = afterUserId?.let {
+                UserId.parse(it)
+            },
             limit = limit,
         )
 

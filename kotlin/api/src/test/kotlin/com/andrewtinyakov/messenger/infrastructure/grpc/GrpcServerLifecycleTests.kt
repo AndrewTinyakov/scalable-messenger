@@ -30,7 +30,9 @@ class GrpcServerLifecycleTests {
             ObservationRegistry.NOOP,
         )
         assertFalse(server.isRunning)
-        assertThrows(IllegalStateException::class.java) { server.boundPort }
+        assertThrows(IllegalStateException::class.java) {
+            server.boundPort
+        }
         repeat(2) {
             server.start()
             try {
@@ -47,5 +49,7 @@ class GrpcServerLifecycleTests {
         }
     }
 
-    private fun fixture(name: String): File = File(requireNotNull(javaClass.getResource("/grpc-tls/$name")).toURI())
+    private fun fixture(
+        name: String,
+    ): File = File(requireNotNull(javaClass.getResource("/grpc-tls/$name")).toURI())
 }

@@ -71,19 +71,23 @@ class LegacyChatDeletionUpgradeTests
             db.createDatabase(DSL.name(database)).execute()
             var wakeup: OutboxWakeup? = null
             try {
-                val originalUrl = source.connection.use { it.metaData.url }
-                val upgradedSource = PGSimpleDataSource().apply {
-                    setURL("${originalUrl.substringBeforeLast('/')}/$database")
-                    user = environment.getRequiredProperty("spring.datasource.username")
-                    password = environment.getRequiredProperty("spring.datasource.password")
+                val originalUrl = source.connection.use {
+                    it.metaData.url
                 }
+                val upgradedSource = PGSimpleDataSource()
+                    .apply {
+                        setURL("${originalUrl.substringBeforeLast('/')}/$database")
+                        user = environment.getRequiredProperty("spring.datasource.username")
+                        password = environment.getRequiredProperty("spring.datasource.password")
+                    }
                 Flyway.configure().dataSource(upgradedSource).target("6").load().migrate()
                 val upgradedDb = DSL.using(TransactionAwareDataSourceProxy(upgradedSource), SQLDialect.POSTGRES)
                 val owner = newId()
                 val member = newId()
-                listOf(owner, member).forEach { id ->
-                    upgradedDb.insertInto(USERS, USERS.ID, USERS.USERNAME, USERS.PASSWORD_HASH).values(id, id, "x").execute()
-                }
+                listOf(owner, member)
+                    .forEach { id ->
+                        upgradedDb.insertInto(USERS, USERS.ID, USERS.USERNAME, USERS.PASSWORD_HASH).values(id, id, "x").execute()
+                    }
                 val closedGroup = newId()
                 val closedDirect = newId()
                 val active = newId()
@@ -113,11 +117,13 @@ class LegacyChatDeletionUpgradeTests
                     .set(CHATS.OWNER_ID, owner)
                     .set(CHATS.MEMBER_COUNT, 2)
                     .execute()
-                listOf(closedGroup, closedDirect, active).forEach { chat ->
-                    listOf(owner, member).forEach { user ->
-                        upgradedDb.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID).values(chat, user).execute()
+                listOf(closedGroup, closedDirect, active)
+                    .forEach { chat ->
+                        listOf(owner, member)
+                            .forEach { user ->
+                                upgradedDb.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID).values(chat, user).execute()
+                            }
                     }
-                }
                 val body = "legacy retained body"
                 val series = DSL.generateSeries(1, 1001).`as`("series", "i")
                 val sequence = series.field(0, SQLDataType.INTEGER)!!
@@ -179,7 +185,9 @@ class LegacyChatDeletionUpgradeTests
                     .set(SEND_REQUESTS.SEQUENCE, 1L)
                     .execute()
 
-                fun clearedThrough(chat: String): Long? = upgradedDb.select(CHATS.CLEARED_THROUGH_SEQUENCE)
+                fun clearedThrough(
+                    chat: String,
+                ): Long? = upgradedDb.select(CHATS.CLEARED_THROUGH_SEQUENCE)
                     .from(CHATS)
                     .where(CHATS.ID.eq(chat))
                     .fetchSingle()
@@ -219,7 +227,13 @@ class LegacyChatDeletionUpgradeTests
                 val clock = Clock.systemUTC()
                 val messages = JooqMessageRepository(upgradedDb)
                 val chats = JooqChatRepository(upgradedDb)
-                val outbox = JooqOutboxRepository(upgradedDb, OutboxWakeup(upgradedSource).also { wakeup = it })
+                val outbox = JooqOutboxRepository(
+                    upgradedDb,
+                    OutboxWakeup(upgradedSource)
+                        .also {
+                            wakeup = it
+                        },
+                )
                 val sends =
                     MessageSendService(
                         messages,
@@ -281,7 +295,9 @@ class LegacyChatDeletionUpgradeTests
                 assertNull(closedChat.value2())
             } finally {
                 wakeup?.close()
-                source.connection.use { PostgresStatements.execute(it, PostgresStatements.dropDatabase(DSL.name(database))) }
+                source.connection.use {
+                    PostgresStatements.execute(it, PostgresStatements.dropDatabase(DSL.name(database)))
+                }
             }
         }
     }

@@ -19,7 +19,9 @@ class JooqHistoryPurgeRepository(
     private val db: DSLContext,
     private val clock: Clock,
 ) : HistoryPurgeRepository {
-    override fun purge(limit: Int): Int? {
+    override fun purge(
+        limit: Int,
+    ): Int? {
         require(limit in 1..1000)
         val chatId = lockNextPurgeChat() ?: return null
         val through = purgeThrough(chatId)
@@ -37,19 +39,33 @@ class JooqHistoryPurgeRepository(
         db.select(CHATS.ID).from(CHATS).join(HISTORY_PURGE_JOBS).on(HISTORY_PURGE_JOBS.CHAT_ID.eq(CHATS.ID))
             .orderBy(HISTORY_PURGE_JOBS.UPDATED_AT, CHATS.ID).limit(1).forNoKeyUpdate().of(CHATS).skipLocked().fetchOne(CHATS.ID)
 
-    private fun purgeThrough(chatId: String): Long = db.select(
+    private fun purgeThrough(
+        chatId: String,
+    ): Long = db.select(
         HISTORY_PURGE_JOBS.THROUGH_SEQUENCE,
     ).from(HISTORY_PURGE_JOBS).where(HISTORY_PURGE_JOBS.CHAT_ID.eq(chatId)).fetchOne(HISTORY_PURGE_JOBS.THROUGH_SEQUENCE)!!
 
-    private fun purgeCandidates(chatId: String, through: Long, limit: Int): Result<Record2<String, Long>> = db.select(
+    private fun purgeCandidates(
+        chatId: String,
+        through: Long,
+        limit: Int,
+    ): Result<Record2<String, Long>> = db.select(
         MESSAGES.ID,
         MESSAGES.SEQUENCE,
     ).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chatId), MESSAGES.SEQUENCE.le(through))
         .orderBy(MESSAGES.SEQUENCE).limit(limit).fetch()
 
-    private fun removeCandidates(chatId: String, candidates: Result<Record2<String, Long>>): Int {
-        val ids = candidates.map { it.value1()!! }
-        candidates.lastOrNull()?.value2()?.let { progress -> raisePurgedThrough(chatId, progress) }
+    private fun removeCandidates(
+        chatId: String,
+        candidates: Result<Record2<String, Long>>,
+    ): Int {
+        val ids = candidates.map {
+            it.value1()!!
+        }
+        candidates.lastOrNull()?.value2()
+            ?.let { progress ->
+                raisePurgedThrough(chatId, progress)
+            }
         val removed = if (ids.isEmpty()) {
             0
         } else {
@@ -59,7 +75,10 @@ class JooqHistoryPurgeRepository(
         return removed
     }
 
-    private fun raisePurgedThrough(chatId: String, sequence: Long) {
+    private fun raisePurgedThrough(
+        chatId: String,
+        sequence: Long,
+    ) {
         db.update(
             CHATS,
         ).set(
@@ -68,7 +87,11 @@ class JooqHistoryPurgeRepository(
         ).where(CHATS.ID.eq(chatId)).execute()
     }
 
-    private fun removeObsoleteHiddenRanges(chatId: String, through: Long, limit: Int): Int {
+    private fun removeObsoleteHiddenRanges(
+        chatId: String,
+        through: Long,
+        limit: Int,
+    ): Int {
         val obsolete = db.select(HIDDEN_MESSAGE_RANGES.USER_ID, HIDDEN_MESSAGE_RANGES.AFTER_SEQUENCE).from(HIDDEN_MESSAGE_RANGES)
             .where(HIDDEN_MESSAGE_RANGES.CHAT_ID.eq(chatId), HIDDEN_MESSAGE_RANGES.THROUGH_SEQUENCE.le(through))
             .orderBy(
@@ -85,7 +108,10 @@ class JooqHistoryPurgeRepository(
         return obsolete.size
     }
 
-    private fun completeOrDeferPurgeJob(chatId: String, complete: Boolean) {
+    private fun completeOrDeferPurgeJob(
+        chatId: String,
+        complete: Boolean,
+    ) {
         if (complete) {
             db.deleteFrom(HISTORY_PURGE_JOBS).where(HISTORY_PURGE_JOBS.CHAT_ID.eq(chatId)).execute()
         } else {
@@ -94,7 +120,9 @@ class JooqHistoryPurgeRepository(
         }
     }
 
-    override fun cleanupPersonal(limit: Int): Int? {
+    override fun cleanupPersonal(
+        limit: Int,
+    ): Int? {
         require(limit in 1..1000)
         val job =
             db.selectFrom(

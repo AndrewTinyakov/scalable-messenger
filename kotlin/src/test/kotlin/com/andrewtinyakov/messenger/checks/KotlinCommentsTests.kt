@@ -34,5 +34,7 @@ class KotlinCommentsTests {
         assertEquals(emptyList<String>(), comments(source))
     }
 
-    private fun comments(source: String) = kotlinComments("build.gradle.kts", source)
+    private fun comments(
+        source: String,
+    ) = kotlinComments("build.gradle.kts", source)
 }

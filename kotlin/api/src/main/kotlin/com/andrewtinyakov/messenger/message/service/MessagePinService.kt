@@ -31,7 +31,12 @@ class MessagePinService(
     private val messageOutbox: MessageOutbox,
     private val tx: TransactionTemplate,
 ) {
-    fun list(chatId: ChatId, userId: UserId, beforeSequence: Long?, limit: Int): PinnedMessagePageResponse =
+    fun list(
+        chatId: ChatId,
+        userId: UserId,
+        beforeSequence: Long?,
+        limit: Int,
+    ): PinnedMessagePageResponse =
         tx.execute {
             if (!chatRepository.isMember(chatId, userId)) {
                 notFound()
@@ -39,21 +44,46 @@ class MessagePinService(
             val fetched = messagePinRepository.page(chatId, userId, beforeSequence, limit + 1)
             val pinnedIds = messagePinRepository.visibleIds(chatId, userId)
             val page = fetched.take(limit)
-            val loaded = messageRepository.findMessagesByIds(chatId, userId, page.map { it.messageId }).associateBy { it.id }
+            val loaded = messageRepository.findMessagesByIds(
+                chatId,
+                userId,
+                page.map {
+                    it.messageId
+                },
+            )
+                .associateBy {
+                    it.id
+                }
             PinnedMessagePageResponse(
-                pins = page.mapNotNull { pin -> loaded[pin.messageId]?.let { PinnedMessageResponse(it.toResponse(), pin.scope) } },
+                pins = page.mapNotNull { pin ->
+                    loaded[pin.messageId]?.let {
+                        PinnedMessageResponse(it.toResponse(), pin.scope)
+                    }
+                },
                 totalCount = pinnedIds.size,
-                pinnedMessageIds = pinnedIds.map { it.value },
-                nextBeforeSequence = page.lastOrNull()?.takeIf { fetched.size > limit }?.sequence?.toString(),
+                pinnedMessageIds = pinnedIds.map {
+                    it.value
+                },
+                nextBeforeSequence = page.lastOrNull()
+                    ?.takeIf {
+                        fetched.size > limit
+                    }?.sequence?.toString(),
             )
         }
 
-    fun pin(chatId: ChatId, userId: UserId, messageId: MessageId, scope: PinScope) = tx.executeWithoutResult {
+    fun pin(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+        scope: PinScope,
+    ) = tx.executeWithoutResult {
         val (chat, message) = target(chatId, userId, messageId)
         if (scope == PinScope.SELF && chat.kind != ChatKind.DIRECT) {
             invalidInput("scope", "Messages can be pinned only for everyone in groups")
         }
-        val viewer = userId.takeIf { scope == PinScope.SELF }
+        val viewer = userId.takeIf {
+            scope == PinScope.SELF
+        }
         messagePinRepository.lock(chatId)
         if (messagePinRepository.exists(chatId, message.sequence, viewer)) {
             return@executeWithoutResult
@@ -66,19 +96,33 @@ class MessagePinService(
         }
     }
 
-    fun unpin(chatId: ChatId, userId: UserId, messageId: MessageId) = tx.executeWithoutResult {
+    fun unpin(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+    ) = tx.executeWithoutResult {
         val (chat, message) = target(chatId, userId, messageId)
         messagePinRepository.lock(chatId)
         notifyRemoved(chat, userId, messagePinRepository.unpin(chatId, message.sequence, userId))
     }
 
-    fun unpinAll(chatId: ChatId, userId: UserId) = tx.executeWithoutResult {
-        val chat = chatRepository.findByIdForUpdate(chatId)?.takeIf { chatRepository.isMember(chatId, userId) } ?: notFound()
+    fun unpinAll(
+        chatId: ChatId,
+        userId: UserId,
+    ) = tx.executeWithoutResult {
+        val chat = chatRepository.findByIdForUpdate(chatId)
+            ?.takeIf {
+                chatRepository.isMember(chatId, userId)
+            } ?: notFound()
         messagePinRepository.lock(chatId)
         notifyRemoved(chat, userId, messagePinRepository.unpinAll(chatId, userId))
     }
 
-    private fun notifyRemoved(chat: Chat, userId: UserId, removed: Set<PinScope>) {
+    private fun notifyRemoved(
+        chat: Chat,
+        userId: UserId,
+        removed: Set<PinScope>,
+    ) {
         if (PinScope.EVERYONE in removed) {
             announce(chat, userId, personalViewer = null)
         }
@@ -87,7 +131,11 @@ class MessagePinService(
         }
     }
 
-    private fun announce(chat: Chat, userId: UserId, personalViewer: UserId?) {
+    private fun announce(
+        chat: Chat,
+        userId: UserId,
+        personalViewer: UserId?,
+    ) {
         if (personalViewer != null) {
             val memberSeq = chatRepository.allocateMemberSequence(chat.id, personalViewer, MemberChange.PINS) ?: notFound()
             messageOutbox.enqueuePinsChanged(chat, memberSeq, personalViewer)
@@ -98,9 +146,16 @@ class MessagePinService(
         messageOutbox.enqueuePinsChanged(chat, seq, personalViewer = null)
     }
 
-    private fun target(chatId: ChatId, userId: UserId, messageId: MessageId): Pair<Chat, Message> {
+    private fun target(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+    ): Pair<Chat, Message> {
         val chat = chatRepository.findByIdForUpdate(chatId) ?: notFound()
-        val message = messageRepository.findMessage(chatId, userId, messageId)?.takeIf { it.deletedAt == null } ?: notFound()
+        val message = messageRepository.findMessage(chatId, userId, messageId)
+            ?.takeIf {
+                it.deletedAt == null
+            } ?: notFound()
         return chat to message
     }
 }

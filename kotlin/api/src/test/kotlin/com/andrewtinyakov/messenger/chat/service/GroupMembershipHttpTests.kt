@@ -61,12 +61,22 @@ class GroupMembershipHttpTests
                 assertEquals(expected, ids(listed))
                 assertTrue(listed.path("nextCursor").isNull)
                 assertEquals(
-                    expected.map { db.fetchValue(USERS.USERNAME, USERS.ID.eq(it))!! },
-                    listed.path("members").toList().map { it.path("username").stringValue() },
+                    expected.map {
+                        db.fetchValue(USERS.USERNAME, USERS.ID.eq(it))!!
+                    },
+                    listed.path("members").toList()
+                        .map {
+                            it.path("username").stringValue()
+                        },
                 )
                 assertEquals(owner.first, mapper.readTree(request("/$id", viewer.second).body()).path("ownerId").stringValue())
                 val chats = mapper.readTree(request("", viewer.second).body()).path("chats")
-                assertEquals(owner.first, chats.first { it.path("id").stringValue() == id }.path("ownerId").stringValue())
+                assertEquals(
+                    owner.first,
+                    chats.first {
+                        it.path("id").stringValue() == id
+                    }.path("ownerId").stringValue(),
+                )
             }
             val addBody = mapper.writeValueAsString(mapOf("memberIds" to listOf(addition.first)))
             assertEquals(403, request("/$id/members", member.second, "POST", addBody).statusCode())
@@ -85,7 +95,9 @@ class GroupMembershipHttpTests
         @Test
         fun `pagination visits more than fifty members once in increasing user ID order`() {
             val owner = account()
-            val members = (1..120).map { user("page_${newId()}") }
+            val members = (1..120).map {
+                user("page_${newId()}")
+            }
             val chat = chatService.createGroup(UserId(owner.first), "Paged", members.map(::UserId))
             val expected = (members + owner.first).sorted()
             val first = page(chat.id, owner.second)
@@ -156,9 +168,19 @@ class GroupMembershipHttpTests
             val response = request("/summaries", owner.second, "POST", body)
             assertEquals(200, response.statusCode(), response.body())
             val summaries = mapper.readTree(response.body()).path("summaries").toList()
-            assertEquals(listOf(chat.id), summaries.map { it.path("id").stringValue() })
+            assertEquals(
+                listOf(chat.id),
+                summaries.map {
+                    it.path("id").stringValue()
+                },
+            )
             val summary = summaries.single()
-            assertTrue(summary.propertyNames().none { it in setOf("members", "memberCount", "name", "kind") })
+            assertTrue(
+                summary.propertyNames()
+                    .none {
+                        it in setOf("members", "memberCount", "name", "kind")
+                    },
+            )
             val opened = mapper.readTree(request("/${chat.id}", owner.second).body())
             for (field in listOf("lastSequence", "lastMessage", "unreadCount", "unreadCountCapped", "activityAt")) {
                 assertEquals(opened.path(field), summary.path(field), field)
@@ -167,7 +189,9 @@ class GroupMembershipHttpTests
             for (invalid in listOf(
                 emptyList(),
                 listOf(chat.id, chat.id),
-                List(101) { newId() },
+                List(101) {
+                    newId()
+                },
                 listOf("invalid"),
             )) {
                 val rejected = request("/summaries", owner.second, "POST", mapper.writeValueAsString(mapOf("chatIds" to invalid)))
@@ -179,9 +203,18 @@ class GroupMembershipHttpTests
             assertEquals(0, mapper.readTree(revoked.body()).path("summaries").size())
         }
 
-        private fun ids(page: JsonNode): List<String> = page.path("members").toList().map { it.path("id").stringValue() }
+        private fun ids(
+            page: JsonNode,
+        ): List<String> = page.path("members").toList()
+            .map {
+                it.path("id").stringValue()
+            }
 
-        private fun page(chatId: String, cookie: String, query: String = ""): JsonNode {
+        private fun page(
+            chatId: String,
+            cookie: String,
+            query: String = "",
+        ): JsonNode {
             val response = request("/$chatId/members$query", cookie)
             assertEquals(200, response.statusCode(), response.body())
             val page = mapper.readTree(response.body())
@@ -194,10 +227,17 @@ class GroupMembershipHttpTests
             return credentials.user.id.value to "__Host-messenger_session=${credentials.token.value}"
         }
 
-        private fun request(path: String, cookie: String? = null, method: String = "GET", body: String = ""): HttpResponse<String> {
+        private fun request(
+            path: String,
+            cookie: String? = null,
+            method: String = "GET",
+            body: String = "",
+        ): HttpResponse<String> {
             val request = HttpRequest.newBuilder(URI.create("http://localhost:$port/api/v1/chats$path"))
                 .timeout(Duration.ofSeconds(10))
-            cookie?.let { request.header("Cookie", it) }
+            cookie?.let {
+                request.header("Cookie", it)
+            }
             if (method != "GET") {
                 request.header("Content-Type", "application/json")
                     .header("Origin", "http://localhost:5173")

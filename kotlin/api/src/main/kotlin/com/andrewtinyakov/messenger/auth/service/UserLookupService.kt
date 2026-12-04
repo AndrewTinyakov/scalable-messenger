@@ -10,7 +10,9 @@ import org.springframework.stereotype.Service
 class UserLookupService(
     private val userRepository: UserRepository,
 ) {
-    fun get(userId: UserId): UserSummary =
+    fun get(
+        userId: UserId,
+    ): UserSummary =
         userRepository.findSummary(userId = userId)
             ?: userNotFound()
 }

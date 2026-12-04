@@ -21,7 +21,11 @@ import java.time.OffsetDateTime
 class JooqPresenceRepository(
     private val db: DSLContext,
 ) : PresenceRepository {
-    override fun presenceVisibility(sessionId: SessionId, userIds: List<UserId>, now: OffsetDateTime): List<PresenceVisibility>? {
+    override fun presenceVisibility(
+        sessionId: SessionId,
+        userIds: List<UserId>,
+        now: OffsetDateTime,
+    ): List<PresenceVisibility>? {
         val viewer = CHAT_MEMBERS.`as`("viewer")
         val subject = CHAT_MEMBERS.`as`("subject")
         val sharesChat = DSL.exists(
@@ -38,7 +42,9 @@ class JooqPresenceRepository(
         if (rows.isEmpty()) {
             return null
         }
-        val subjects = rows.associateBy { it.get(USERS.ID) }
+        val subjects = rows.associateBy {
+            it.get(USERS.ID)
+        }
         return userIds.map { userId ->
             val row = subjects[userId.value]
             if (row == null || row.get(visible) != true) {
@@ -49,7 +55,12 @@ class JooqPresenceRepository(
         }
     }
 
-    override fun onlineCountMembers(sessionId: SessionId, chatId: ChatId, limit: Int, now: OffsetDateTime): OnlineCountMembers? {
+    override fun onlineCountMembers(
+        sessionId: SessionId,
+        chatId: ChatId,
+        limit: Int,
+        now: OffsetDateTime,
+    ): OnlineCountMembers? {
         val member = CHAT_MEMBERS.`as`("member")
         val boundedMembers = DSL.select(member.USER_ID).from(member)
             .where(member.CHAT_ID.eq(CHATS.ID))
@@ -74,18 +85,37 @@ class JooqPresenceRepository(
         return OnlineCountMembers(row.value1()!!, row.value2()?.map(::UserId).orEmpty())
     }
 
-    override fun recordLastSeen(entries: List<LastSeen>) {
+    override fun recordLastSeen(
+        entries: List<LastSeen>,
+    ) {
         if (entries.isEmpty()) {
             return
         }
-        val latest = entries.groupBy { it.userId }.map { (userId, seen) -> userId to seen.maxOf { it.seenAt } }
-        val values = DSL.values(*latest.map { (userId, seenAt) -> DSL.row(userId.value, seenAt) }.toTypedArray())
+        val latest = entries.groupBy {
+            it.userId
+        }
+            .map { (userId, seen) ->
+                userId to seen.maxOf {
+                    it.seenAt
+                }
+            }
+        val values = DSL.values(
+            *latest.map { (userId, seenAt) ->
+                DSL.row(userId.value, seenAt)
+            }.toTypedArray(),
+        )
             .`as`("seen", "user_id", "seen_at")
         val seenUser = values.field(0, USERS.ID.dataType)!!
         val seenAt = values.field(1, USERS.LAST_SEEN_AT.dataType)!!
         val locked = DSL.name("locked").fields("id").asMaterialized(
             DSL.select(USERS.ID).from(USERS)
-                .where(USERS.ID.`in`(latest.map { (userId) -> userId.value }))
+                .where(
+                    USERS.ID.`in`(
+                        latest.map { (userId) ->
+                            userId.value
+                        },
+                    ),
+                )
                 .orderBy(USERS.ID)
                 .forNoKeyUpdate(),
         )
@@ -97,6 +127,9 @@ class JooqPresenceRepository(
             .execute()
     }
 
-    private fun liveSession(sessionId: SessionId, now: OffsetDateTime) =
+    private fun liveSession(
+        sessionId: SessionId,
+        now: OffsetDateTime,
+    ) =
         SESSIONS.TOKEN_HASH.eq(sessionId.value).and(SESSIONS.EXPIRES_AT.gt(now))
 }

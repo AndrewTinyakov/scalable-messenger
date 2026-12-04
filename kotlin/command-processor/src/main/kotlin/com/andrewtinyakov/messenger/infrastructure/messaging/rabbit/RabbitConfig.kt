@@ -25,23 +25,29 @@ class RabbitConfig {
         connectionFactory: ConnectionFactory,
         properties: RabbitProperties,
         environment: Environment,
-    ): SimpleRabbitListenerContainerFactory = SimpleRabbitListenerContainerFactory().apply {
-        configurer.configure(this, connectionFactory)
-        setTaskExecutor(
-            SimpleAsyncTaskExecutor("send-commands-").apply { setVirtualThreads(Threading.VIRTUAL.isActive(environment)) },
-        )
-        setAcknowledgeMode(AcknowledgeMode.MANUAL)
-        setConsumerBatchEnabled(true)
-        setBatchSize(properties.sendBatchSize)
-        setReceiveTimeout(properties.receiveTimeout.toMillis())
-        setBatchReceiveTimeout(properties.batchReceiveTimeout.toMillis())
-    }
+    ): SimpleRabbitListenerContainerFactory = SimpleRabbitListenerContainerFactory()
+        .apply {
+            configurer.configure(this, connectionFactory)
+            setTaskExecutor(
+                SimpleAsyncTaskExecutor("send-commands-")
+                    .apply {
+                        setVirtualThreads(Threading.VIRTUAL.isActive(environment))
+                    },
+            )
+            setAcknowledgeMode(AcknowledgeMode.MANUAL)
+            setConsumerBatchEnabled(true)
+            setBatchSize(properties.sendBatchSize)
+            setReceiveTimeout(properties.receiveTimeout.toMillis())
+            setBatchReceiveTimeout(properties.batchReceiveTimeout.toMillis())
+        }
 
     @Bean
     fun sendQueueNames(): List<String> = CommandTopology.queues
 
     @Bean
-    fun commandTopology(properties: RabbitProperties): Declarables {
+    fun commandTopology(
+        properties: RabbitProperties,
+    ): Declarables {
         val declarations = buildList<Declarable> {
             add(DirectExchange(CommandTopology.EXCHANGE))
             add(DirectExchange(CommandTopology.DEAD_EXCHANGE))
@@ -74,7 +80,10 @@ class RabbitConfig {
         return Declarables(declarations)
     }
 
-    private fun binding(queue: String, exchange: String) = Binding(
+    private fun binding(
+        queue: String,
+        exchange: String,
+    ) = Binding(
         queue,
         Binding.DestinationType.QUEUE,
         exchange,
@@ -83,7 +92,9 @@ class RabbitConfig {
     )
 }
 
-private fun QueueBuilder.withFailedDeliveryRetry(properties: RabbitProperties): QueueBuilder =
+private fun QueueBuilder.withFailedDeliveryRetry(
+    properties: RabbitProperties,
+): QueueBuilder =
     withArgument("x-delayed-retry-type", "failed")
         .withArgument("x-delayed-retry-min", properties.failedDeliveryRetryMinDelay.toMillis().toInt())
         .withArgument("x-delayed-retry-max", properties.failedDeliveryRetryMaxDelay.toMillis().toInt())

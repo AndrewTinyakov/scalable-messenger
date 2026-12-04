@@ -65,17 +65,19 @@ class DatabaseObservationTests : MessengerIntegrationTest() {
                 .fetchOne(query)
             batched = tx.execute {
                 db.createTemporaryTable(seenStatements).column(statement).onCommitDrop().execute()
-                val inserts = listOf("-- not a comment", "$blockCommentStart not a comment $blockCommentEnd").map { marker ->
-                    db.insertInto(seenStatements, statement)
-                        .select(db.select(currentQuery).where(DSL.inline(marker).ne(DSL.inline(""))))
-                }
+                val inserts = listOf("-- not a comment", "$blockCommentStart not a comment $blockCommentEnd")
+                    .map { marker ->
+                        db.insertInto(seenStatements, statement)
+                            .select(db.select(currentQuery).where(DSL.inline(marker).ne(DSL.inline(""))))
+                    }
                 db.batch(inserts).execute()
                 db.select(statement).from(seenStatements).fetch(statement)
             }
-        }, "sessions-cleanup-3").apply {
-            start()
-            join()
-        }
+        }, "sessions-cleanup-3")
+            .apply {
+                start()
+                join()
+            }
         assertTrue(activity!!.startsWith(tag), activity)
         assertEquals(2, batched.size)
         assertTrue(
@@ -96,7 +98,9 @@ class DatabaseObservationTests : MessengerIntegrationTest() {
         val queriesBefore = count("messenger.database.query", entryPoint, "success")
         tx.execute {
             users.insertUser(User(UserId(newId()), name, "hash"))
-            tx.execute { users.findUserByUsername(name) }
+            tx.execute {
+                users.findUserByUsername(name)
+            }
         }
         assertNotNull(users.findUserByUsername(name))
         assertThrows(IllegalArgumentException::class.java) {
@@ -111,7 +115,12 @@ class DatabaseObservationTests : MessengerIntegrationTest() {
         assertTrue(count("messenger.database.query", entryPoint, "success") >= queriesBefore + 4)
         for (phase in listOf("begin", "active", "commit", "rollback")) {
             val timers = metrics.get("messenger.database.transaction.phase").tags("entrypoint", entryPoint.name, "phase", phase).timers()
-            assertTrue(timers.sumOf { it.count() } > 0, phase)
+            assertTrue(
+                timers.sumOf {
+                    it.count()
+                } > 0,
+                phase,
+            )
         }
     }
 
@@ -121,9 +130,17 @@ class DatabaseObservationTests : MessengerIntegrationTest() {
         val name = "duplicate-${newId()}"
         users.insertUser(User(UserId(newId()), name, "hash"))
         val before = count("messenger.database.query", entryPoint, "failure")
-        assertThrows(DuplicateKeyException::class.java) { users.insertUser(User(UserId(newId()), name, "secret-hash")) }
+        assertThrows(DuplicateKeyException::class.java) {
+            users.insertUser(User(UserId(newId()), name, "secret-hash"))
+        }
         assertEquals(before + 1, count("messenger.database.query", entryPoint, "failure"))
-        assertTrue(metrics.meters.none { meter -> meter.id.tags.any { it.value.contains(name) || it.value.contains("secret-hash") } })
+        assertTrue(
+            metrics.meters.none { meter ->
+                meter.id.tags.any {
+                    it.value.contains(name) || it.value.contains("secret-hash")
+                }
+            },
+        )
     }
 
     @Test
@@ -145,7 +162,9 @@ class DatabaseObservationTests : MessengerIntegrationTest() {
     fun `recording failure cannot change committed data or replace sql failure`() {
         val broken = SimpleMeterRegistry()
         broken.config().meterFilter(object : MeterFilter {
-            override fun accept(id: Meter.Id): MeterFilterReply {
+            override fun accept(
+                id: Meter.Id,
+            ): MeterFilterReply {
                 if (id.name != "messenger.database.instrumentation.failures") {
                     error("recorder unavailable")
                 }
@@ -153,21 +172,33 @@ class DatabaseObservationTests : MessengerIntegrationTest() {
             }
         })
         val recorder = DatabaseMetrics(broken)
-        val manager = JdbcTransactionManager(dataSource).apply { addListener(DatabaseTransactionListener(recorder, entryPoints)) }
+        val manager = JdbcTransactionManager(dataSource)
+            .apply {
+                addListener(DatabaseTransactionListener(recorder, entryPoints))
+            }
         val listener = DatabaseQueryListener(recorder, entryPoints, SqlComment("messenger-api"))
         val observedSql = DSL.using(DefaultConfiguration().set(SQLDialect.POSTGRES).set(dataSource).set(listener))
         val name = "recorder-${newId()}"
-        TransactionTemplate(manager).execute {
-            observedSql.insertInto(USERS, USERS.ID, USERS.USERNAME, USERS.PASSWORD_HASH).values(newId(), name, "hash").execute()
-        }
+        TransactionTemplate(manager)
+            .execute {
+                observedSql.insertInto(USERS, USERS.ID, USERS.USERNAME, USERS.PASSWORD_HASH).values(newId(), name, "hash").execute()
+            }
         assertNotNull(users.findUserByUsername(name))
         val missingTable = DSL.table(DSL.name("missing_observation_table"))
-        val failure = assertThrows(DataAccessException::class.java) { observedSql.selectOne().from(missingTable).fetch() }
-        val sqlFailure = generateSequence<Throwable>(failure) { it.cause }.filterIsInstance<SQLException>().first()
+        val failure = assertThrows(DataAccessException::class.java) {
+            observedSql.selectOne().from(missingTable).fetch()
+        }
+        val sqlFailure = generateSequence<Throwable>(failure) {
+            it.cause
+        }.filterIsInstance<SQLException>().first()
         assertEquals("42P01", sqlFailure.sqlState)
         assertTrue(broken.get("messenger.database.instrumentation.failures").gauge().value() > 0)
     }
 
-    private fun count(name: String, entryPoint: EntryPoint, outcome: String): Long =
+    private fun count(
+        name: String,
+        entryPoint: EntryPoint,
+        outcome: String,
+    ): Long =
         metrics.find(name).tags("entrypoint_kind", entryPoint.kind, "entrypoint", entryPoint.name, "outcome", outcome).timer()?.count() ?: 0
 }

@@ -42,7 +42,13 @@ class MessageHistoryService(
     private val visibleHistoryService: VisibleHistoryService,
     private val reads: ReadTransactions,
 ) {
-    fun messages(chatId: ChatId, userId: UserId, afterSeq: Long?, beforeSeq: Long?, limit: Int): MessageHistoryResponse {
+    fun messages(
+        chatId: ChatId,
+        userId: UserId,
+        afterSeq: Long?,
+        beforeSeq: Long?,
+        limit: Int,
+    ): MessageHistoryResponse {
         require(afterSeq == null || beforeSeq == null)
         val direction = if (afterSeq != null) {
             HistoryDirection.AFTER
@@ -98,7 +104,11 @@ class MessageHistoryService(
         }
     }
 
-    fun resolve(chatId: ChatId, userId: UserId, ids: List<MessageId>): MessageResolveResponse = reads.primary(snapshot = true) {
+    fun resolve(
+        chatId: ChatId,
+        userId: UserId,
+        ids: List<MessageId>,
+    ): MessageResolveResponse = reads.primary(snapshot = true) {
         val state = state(chatId, userId)
         if (ids.size !in 1..Message.MAX_LOOKUP_IDS ||
             ids.distinct().size != ids.size
@@ -108,9 +118,17 @@ class MessageHistoryService(
         state.toResolveResponse(messages = messageRepository.findMessagesByIds(chatId, userId, ids))
     }
 
-    fun visibility(chatId: ChatId, userId: UserId): MessageVisibilityResponse = state(chatId, userId).toVisibilityResponse()
+    fun visibility(
+        chatId: ChatId,
+        userId: UserId,
+    ): MessageVisibilityResponse = state(chatId, userId).toVisibilityResponse()
 
-    fun changes(chatId: ChatId, userId: UserId, after: Long, limit: Int): MessageChangesResponse = metrics.timeChanges {
+    fun changes(
+        chatId: ChatId,
+        userId: UserId,
+        after: Long,
+        limit: Int,
+    ): MessageChangesResponse = metrics.timeChanges {
         reads.primary(snapshot = true) {
             val state = state(chatId, userId)
             requirePageLimit(limit)
@@ -120,14 +138,19 @@ class MessageHistoryService(
             val page = messageChangeRepository.page(chatId, after, state.snapshotSequence, limit)
             val current = findCurrentMessages(chatId, userId, page.changes)
             state.toChangesResponse(
-                changes = page.changes.map { change -> change.toChangeResponse(current[change.messageId]) },
+                changes = page.changes.map { change ->
+                    change.toChangeResponse(current[change.messageId])
+                },
                 nextSeq = page.nextSeq,
                 resetRequired = false,
             )
         }
     }
 
-    private fun requireAnchorReference(messageId: MessageId?, anchorSequence: Long?) {
+    private fun requireAnchorReference(
+        messageId: MessageId?,
+        anchorSequence: Long?,
+    ) {
         if (messageId == null && anchorSequence == null) {
             invalidInput(null, "Provide a messageId or anchorSequence")
         }
@@ -139,14 +162,21 @@ class MessageHistoryService(
         messageId: MessageId?,
         anchorSequence: Long?,
     ): Message? {
-        val requested = messageId?.let { messageRepository.findMessage(chatId, userId, it) }
+        val requested = messageId?.let {
+            messageRepository.findMessage(chatId, userId, it)
+        }
         if (messageId != null && requested == null && anchorSequence == null) {
             notFound()
         }
         return requested
     }
 
-    private fun readNeighbours(chatId: ChatId, userId: UserId, state: VisibilitySnapshot, anchorAt: Long): AnchorNeighbours =
+    private fun readNeighbours(
+        chatId: ChatId,
+        userId: UserId,
+        state: VisibilitySnapshot,
+        anchorAt: Long,
+    ): AnchorNeighbours =
         AnchorNeighbours(
             before = visibleHistoryService.page(
                 chatId = chatId,
@@ -166,7 +196,10 @@ class MessageHistoryService(
             ),
         )
 
-    private fun emptyAround(state: VisibilitySnapshot, neighbours: AnchorNeighbours): MessageAroundResponse = state.toAroundResponse(
+    private fun emptyAround(
+        state: VisibilitySnapshot,
+        neighbours: AnchorNeighbours,
+    ): MessageAroundResponse = state.toAroundResponse(
         anchorMessageId = null,
         messages = emptyList(),
         hasOlder = neighbours.before.hasMore,
@@ -200,7 +233,12 @@ class MessageHistoryService(
         ),
     )
 
-    private fun trimWindow(state: VisibilitySnapshot, anchor: Message, window: AnchorWindow, limit: Int): MessageAroundResponse {
+    private fun trimWindow(
+        state: VisibilitySnapshot,
+        anchor: Message,
+        window: AnchorWindow,
+        limit: Int,
+    ): MessageAroundResponse {
         val older = window.older
         val newer = window.newer
         val newerCount = minOf(newer.messages.size, limit - 1 - minOf(older.messages.size, (limit - 1) / 2))
@@ -226,7 +264,9 @@ class MessageHistoryService(
         )
     }
 
-    private fun resetChanges(state: VisibilitySnapshot): MessageChangesResponse {
+    private fun resetChanges(
+        state: VisibilitySnapshot,
+    ): MessageChangesResponse {
         metrics.changesReset()
         return state.toChangesResponse(
             changes = emptyList(),
@@ -235,10 +275,25 @@ class MessageHistoryService(
         )
     }
 
-    private fun findCurrentMessages(chatId: ChatId, userId: UserId, page: List<MessageChange>): Map<MessageId, Message> =
-        messageRepository.findMessagesByIds(chatId, userId, page.mapNotNull { it.messageId }.distinct()).associateBy { it.id }
+    private fun findCurrentMessages(
+        chatId: ChatId,
+        userId: UserId,
+        page: List<MessageChange>,
+    ): Map<MessageId, Message> =
+        messageRepository.findMessagesByIds(
+            chatId,
+            userId,
+            page.mapNotNull {
+                it.messageId
+            }.distinct(),
+        )
+            .associateBy {
+                it.id
+            }
 
-    private fun MessageChange.toChangeResponse(current: Message?): MessageChangeResponse {
+    private fun MessageChange.toChangeResponse(
+        current: Message?,
+    ): MessageChangeResponse {
         val resolvedKind = if (kind == MessageChangeKind.UPSERT && current == null) {
             MessageChangeKind.REMOVED
         } else {
@@ -258,6 +313,9 @@ class MessageHistoryService(
         )
     }
 
-    private fun state(chatId: ChatId, userId: UserId): VisibilitySnapshot =
+    private fun state(
+        chatId: ChatId,
+        userId: UserId,
+    ): VisibilitySnapshot =
         messageVisibilityRepository.snapshot(chatId, userId) ?: notFound()
 }

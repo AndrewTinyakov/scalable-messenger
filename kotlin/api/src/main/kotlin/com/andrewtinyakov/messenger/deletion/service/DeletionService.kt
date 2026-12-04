@@ -87,8 +87,15 @@ class DeletionService(
         clearThroughLatest(chatId, userId, scope, chat, wholeChat = true)
     }
 
-    fun status(chatId: ChatId, userId: UserId, requestId: RequestId): DeletionResponse =
-        deletionRepository.operation(userId, requestId)?.takeIf { it.chatId == chatId }?.toResponse() ?: notFound()
+    fun status(
+        chatId: ChatId,
+        userId: UserId,
+        requestId: RequestId,
+    ): DeletionResponse =
+        deletionRepository.operation(userId, requestId)
+            ?.takeIf {
+                it.chatId == chatId
+            }?.toResponse() ?: notFound()
 
     private fun accept(
         chatId: ChatId,
@@ -102,7 +109,10 @@ class DeletionService(
         val fingerprint = fingerprint(chatId, scope, target, messageIds)
         val committed = tx.execute {
             deletionRepository.lockRequest(userId, requestId)
-            replayExistingOperation(chatId, userId, requestId, fingerprint)?.let { return@execute it }
+            replayExistingOperation(chatId, userId, requestId, fingerprint)
+                ?.let {
+                    return@execute it
+                }
             val chat = deletionRepository.lockChat(chatId, userId) ?: notFound()
             requireChatDeletionAllowed(chat, userId, scope, target)
             if (chat.deleted) {
@@ -148,9 +158,15 @@ class DeletionService(
         }
     }
 
-    private fun nextChatSequence(chatId: ChatId, userId: UserId): Long = chatRepository.allocateEventSequence(chatId, userId) ?: notFound()
+    private fun nextChatSequence(
+        chatId: ChatId,
+        userId: UserId,
+    ): Long = chatRepository.allocateEventSequence(chatId, userId) ?: notFound()
 
-    private fun nextMemberSequence(chatId: ChatId, userId: UserId): Long =
+    private fun nextMemberSequence(
+        chatId: ChatId,
+        userId: UserId,
+    ): Long =
         chatRepository.allocateMemberSequence(chatId, userId, MemberChange.VISIBILITY) ?: notFound()
 
     private fun fingerprint(
@@ -158,7 +174,11 @@ class DeletionService(
         scope: DeletionScope,
         target: DeletionTarget,
         messageIds: List<MessageId>,
-    ): String = sha256("${chatId.value}|$scope|$target|${messageIds.map { it.value }.sorted().joinToString(",")}")
+    ): String = sha256(
+        "${chatId.value}|$scope|$target|${messageIds.map {
+            it.value
+        }.sorted().joinToString(",")}",
+    )
 
     private fun replayExistingOperation(
         chatId: ChatId,
@@ -215,8 +235,16 @@ class DeletionService(
         return CommittedDeletion(saved(userId, requestId), newlyAccepted = false)
     }
 
-    private fun requireExpectedVersions(targets: List<DeletionMessage>, expectedVersions: Map<MessageId, Long>) {
-        if (expectedVersions.any { (id, version) -> targets.singleOrNull { it.id == id }?.messageVersion != version }) {
+    private fun requireExpectedVersions(
+        targets: List<DeletionMessage>,
+        expectedVersions: Map<MessageId, Long>,
+    ) {
+        if (expectedVersions.any { (id, version) ->
+                targets.singleOrNull {
+                    it.id == id
+                }?.messageVersion != version
+            }
+        ) {
             conflict(ApiErrorCode.VERSION_CHANGED, "Message version changed")
         }
     }
@@ -230,7 +258,9 @@ class DeletionService(
         if (scope == DeletionScope.EVERYONE &&
             chat.kind == ChatKind.GROUP &&
             chat.ownerId != userId &&
-            targets.any { it.senderId != userId }
+            targets.any {
+                it.senderId != userId
+            }
         ) {
             forbiddenDeletion()
         }
@@ -244,7 +274,13 @@ class DeletionService(
         chat: DeletionChat,
         sequences: DeletionSequences,
     ) {
-        val rooms = chatEventAudience.rooms(chatId, chat.kind, personalViewer = userId.takeIf { scope == DeletionScope.SELF })
+        val rooms = chatEventAudience.rooms(
+            chatId,
+            chat.kind,
+            personalViewer = userId.takeIf {
+                scope == DeletionScope.SELF
+            },
+        )
         deletionOutbox.enqueueHistoryChanged(rooms, chatId, scope, sequences)
         if (scope == DeletionScope.EVERYONE &&
             target == DeletionTarget.CHAT
@@ -253,7 +289,10 @@ class DeletionService(
         }
     }
 
-    private fun saved(userId: UserId, requestId: RequestId): StoredDeletion = checkNotNull(deletionRepository.operation(userId, requestId))
+    private fun saved(
+        userId: UserId,
+        requestId: RequestId,
+    ): StoredDeletion = checkNotNull(deletionRepository.operation(userId, requestId))
 
     private fun forbiddenDeletion(): Nothing = forbidden("This deletion is not permitted")
 }

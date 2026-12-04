@@ -9,7 +9,11 @@ import org.jooq.Condition
 import org.jooq.Field
 import org.jooq.impl.DSL
 
-fun visibleMessage(chatId: ChatId, userId: UserId, sequence: Field<Long>): Condition = DSL.exists(
+fun visibleMessage(
+    chatId: ChatId,
+    userId: UserId,
+    sequence: Field<Long>,
+): Condition = DSL.exists(
     DSL.selectOne().from(CHAT_MEMBERS).join(CHATS).on(CHATS.ID.eq(CHAT_MEMBERS.CHAT_ID))
         .where(
             CHAT_MEMBERS.CHAT_ID.eq(chatId.value),

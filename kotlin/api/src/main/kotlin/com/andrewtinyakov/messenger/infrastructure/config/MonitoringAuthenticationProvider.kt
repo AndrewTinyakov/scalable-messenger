@@ -14,14 +14,22 @@ class MonitoringAuthenticationProvider(
 ) : AuthenticationProvider {
     private val expectedUsername = digest(username)
     private val expectedPassword = digest(password)
-    private val authorities = roles.map { SimpleGrantedAuthority("ROLE_$it") }
-
-    init {
-        require(username.isNotBlank() && password.isNotBlank()) { "Monitoring credentials must not be blank" }
-        require(roles.isNotEmpty()) { "Monitoring credentials need at least one role" }
+    private val authorities = roles.map {
+        SimpleGrantedAuthority("ROLE_$it")
     }
 
-    override fun authenticate(authentication: Authentication): Authentication {
+    init {
+        require(username.isNotBlank() && password.isNotBlank()) {
+            "Monitoring credentials must not be blank"
+        }
+        require(roles.isNotEmpty()) {
+            "Monitoring credentials need at least one role"
+        }
+    }
+
+    override fun authenticate(
+        authentication: Authentication,
+    ): Authentication {
         val username = authentication.name.orEmpty()
         val usernameMatches = MessageDigest.isEqual(digest(username), expectedUsername)
         val passwordMatches = MessageDigest.isEqual(digest(authentication.credentials?.toString().orEmpty()), expectedPassword)
@@ -31,9 +39,13 @@ class MonitoringAuthenticationProvider(
         return UsernamePasswordAuthenticationToken.authenticated(username, null, authorities)
     }
 
-    override fun supports(authentication: Class<*>): Boolean = UsernamePasswordAuthenticationToken::class.java.isAssignableFrom(
+    override fun supports(
+        authentication: Class<*>,
+    ): Boolean = UsernamePasswordAuthenticationToken::class.java.isAssignableFrom(
         authentication,
     )
 
-    private fun digest(value: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    private fun digest(
+        value: String,
+    ): ByteArray = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
 }

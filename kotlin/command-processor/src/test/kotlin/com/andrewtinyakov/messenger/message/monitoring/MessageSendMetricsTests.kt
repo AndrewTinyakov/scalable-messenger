@@ -93,16 +93,27 @@ class MessageSendMetricsTests {
 
     @Test
     fun `chat lock acquisition is timed on success and failure`() {
-        assertEquals("locked", metrics.timeChatLock { "locked" })
+        assertEquals(
+            "locked",
+            metrics.timeChatLock {
+                "locked"
+            },
+        )
         assertThrows(IllegalStateException::class.java) {
-            metrics.timeChatLock { throw IllegalStateException("lock failed") }
+            metrics.timeChatLock {
+                throw IllegalStateException("lock failed")
+            }
         }
 
         assertScraped("messenger_send_chat_lock_acquire_seconds_count 2")
     }
 
-    private fun assertScraped(vararg samples: String) {
+    private fun assertScraped(
+        vararg samples: String,
+    ) {
         val scrape = registry.scrape().lineSequence().toSet()
-        samples.forEach { sample -> assertTrue(sample in scrape, "missing $sample") }
+        samples.forEach { sample ->
+            assertTrue(sample in scrape, "missing $sample")
+        }
     }
 }

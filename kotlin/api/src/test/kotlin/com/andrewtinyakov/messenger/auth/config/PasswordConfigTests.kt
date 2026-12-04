@@ -10,7 +10,9 @@ class PasswordConfigTests {
     @Test
     fun `new encoding settings preserve existing PBKDF2 and bcrypt passwords`() {
         val legacy = Pbkdf2PasswordEncoder("", 16, 600_000, Pbkdf2PasswordEncoder.SecretKeyFactoryAlgorithm.PBKDF2WithHmacSHA256)
-            .apply { setEncodeHashAsBase64(true) }
+            .apply {
+                setEncodeHashAsBase64(true)
+            }
         val password = "legacy-password"
         val historical = "{pbkdf2-sha256-600000}${legacy.encode(password)}"
         val bcrypt = BCryptPasswordEncoder().encode(password)

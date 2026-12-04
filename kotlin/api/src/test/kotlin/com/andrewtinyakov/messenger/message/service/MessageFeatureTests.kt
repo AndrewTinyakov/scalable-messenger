@@ -80,7 +80,12 @@ class MessageFeatureTests
             assertEquals("changed again", page.changes.single().message!!.body)
             val rest = history.changes(ChatId(chat), UserId(member), page.nextSeq.toLong(), 1)
             assertEquals("4", rest.nextSeq)
-            assertEquals(listOf("4"), rest.changes.map { it.seq })
+            assertEquals(
+                listOf("4"),
+                rest.changes.map {
+                    it.seq
+                },
+            )
             assertEquals("4", history.messages(ChatId(chat), UserId(member), null, null, 10).snapshotSequence)
             val sequence = DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "seq")
             val events = db.select(sequence).from(MESSENGER_OUTBOX_EVENTS)
@@ -121,21 +126,30 @@ class MessageFeatureTests
             val member = user("edit-race-member")
             val chat = group(owner, member)
             val target = send(owner, chat, "original")
-            val results = listOf("left", "right").map { body ->
-                concurrently {
-                    try {
-                        mutations.edit(ChatId(chat), UserId(owner), MessageId(target.id), body, 1L)
-                        "saved"
-                    } catch (error: ApiException) {
-                        assertEquals(HttpStatus.CONFLICT, error.status)
-                        "conflict"
+            val results = listOf("left", "right")
+                .map { body ->
+                    concurrently {
+                        try {
+                            mutations.edit(ChatId(chat), UserId(owner), MessageId(target.id), body, 1L)
+                            "saved"
+                        } catch (error: ApiException) {
+                            assertEquals(HttpStatus.CONFLICT, error.status)
+                            "conflict"
+                        }
                     }
                 }
-            }.map { it.get(10, TimeUnit.SECONDS) }.sorted()
+                .map {
+                    it.get(10, TimeUnit.SECONDS)
+                }.sorted()
             assertEquals(listOf("conflict", "saved"), results)
             val changes = history.changes(ChatId(chat), UserId(member), 0L, 100)
             assertEquals("2", changes.lastSeq)
-            assertEquals(listOf("2"), changes.changes.map { it.seq })
+            assertEquals(
+                listOf("2"),
+                changes.changes.map {
+                    it.seq
+                },
+            )
         }
 
         @Test
@@ -191,7 +205,12 @@ class MessageFeatureTests
             val reply = history.messages(ChatId(chat), UserId(member), null, null, 10).messages.last()
             val deleted = mutations.delete(ChatId(chat), UserId(member), MessageId(reply.id), 1L)
             assertEquals("", deleted.body)
-            assertEquals(listOf(target.id), history.messages(ChatId(chat), UserId(member), null, null, 10).messages.map { it.id })
+            assertEquals(
+                listOf(target.id),
+                history.messages(ChatId(chat), UserId(member), null, null, 10).messages.map {
+                    it.id
+                },
+            )
             assertEquals(
                 target.id,
                 history.around(ChatId(chat), UserId(member), MessageId(reply.id), reply.sequence.toLong(), 1).anchorMessageId,
@@ -238,7 +257,12 @@ class MessageFeatureTests
                 SendRejectionReason.INVALID_REPLY_TARGET,
                 messageSendStatusService.status(UserId(member), RequestId(bad.requestId)).reason,
             )
-            assertEquals(listOf("1", "2", "3"), history.messages(ChatId(chat), UserId(member), null, null, 10).messages.map { it.sequence })
+            assertEquals(
+                listOf("1", "2", "3"),
+                history.messages(ChatId(chat), UserId(member), null, null, 10).messages.map {
+                    it.sequence
+                },
+            )
             assertEquals(target.id, history.messages(ChatId(chat), UserId(member), null, null, 10).messages.last().replyToMessageId)
             db.update(MESSAGES).set(MESSAGES.REPLY_TO_MESSAGE_ID, foreign.id).where(MESSAGES.ID.eq(target.id)).execute()
             assertEquals(null, history.resolve(ChatId(chat), UserId(member), listOf(MessageId(target.id))).messages.single().replyBody)
@@ -263,18 +287,40 @@ class MessageFeatureTests
             val member = user("around-member")
             val outsider = user("around-outsider")
             val chat = group(owner, member)
-            val rows = (1..7).map { send(owner, chat, "message $it") }
+            val rows = (1..7).map {
+                send(owner, chat, "message $it")
+            }
             val center = history.around(ChatId(chat), UserId(member), MessageId(rows[3].id), null, 5)
-            assertEquals(listOf("2", "3", "4", "5", "6"), center.messages.map { it.sequence })
+            assertEquals(
+                listOf("2", "3", "4", "5", "6"),
+                center.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals(true, center.hasOlder)
             assertEquals(true, center.hasNewer)
             val first = history.around(ChatId(chat), UserId(member), MessageId(rows.first().id), null, 5)
-            assertEquals(listOf("1", "2", "3", "4", "5"), first.messages.map { it.sequence })
+            assertEquals(
+                listOf("1", "2", "3", "4", "5"),
+                first.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals(false, first.hasOlder)
             val last = history.around(ChatId(chat), UserId(member), MessageId(rows.last().id), null, 5)
-            assertEquals(listOf("3", "4", "5", "6", "7"), last.messages.map { it.sequence })
+            assertEquals(
+                listOf("3", "4", "5", "6", "7"),
+                last.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals(false, last.hasNewer)
-            assertEquals(listOf("6", "7"), history.messages(ChatId(chat), UserId(member), 5L, null, 10).messages.map { it.sequence })
+            assertEquals(
+                listOf("6", "7"),
+                history.messages(ChatId(chat), UserId(member), 5L, null, 10).messages.map {
+                    it.sequence
+                },
+            )
             assertEquals(
                 HttpStatus.NOT_FOUND,
                 assertThrows(ApiException::class.java) {
@@ -282,7 +328,9 @@ class MessageFeatureTests
                 }.status,
             )
             val other = group(owner, member)
-            assertThrows(ApiException::class.java) { history.around(ChatId(other), UserId(member), MessageId(rows[3].id), null, 5) }
+            assertThrows(ApiException::class.java) {
+                history.around(ChatId(other), UserId(member), MessageId(rows[3].id), null, 5)
+            }
         }
 
         @Test
@@ -342,10 +390,22 @@ class MessageFeatureTests
                 { mutations.delete(ChatId(chat), UserId(owner), MessageId(target.id), 1L) },
             )
             val results = attempts.map { action ->
-                concurrently { runCatching(action) }
-            }.map { it.get(10, TimeUnit.SECONDS) }
-            val saved = results.filter { it.isSuccess }.single().getOrThrow()
-            val rejected = assertInstanceOf(ApiException::class.java, results.filter { it.isFailure }.single().exceptionOrNull())
+                concurrently {
+                    runCatching(action)
+                }
+            }
+                .map {
+                    it.get(10, TimeUnit.SECONDS)
+                }
+            val saved = results.filter {
+                it.isSuccess
+            }.single().getOrThrow()
+            val rejected = assertInstanceOf(
+                ApiException::class.java,
+                results.filter {
+                    it.isFailure
+                }.single().exceptionOrNull(),
+            )
             val deleted = saved.deletedAt != null
             assertEquals(
                 if (deleted) {
@@ -396,7 +456,9 @@ class MessageFeatureTests
                 db.alterTable(MESSENGER_OUTBOX_EVENTS).dropConstraint(DSL.name(constraint)).execute()
             }
             deletion.deleteChat(ChatId(chat), UserId(owner), RequestId(chat), DeletionScope.EVERYONE)
-            assertThrows(ApiException::class.java) { chats.get(ChatId(chat), UserId(member)) }
+            assertThrows(ApiException::class.java) {
+                chats.get(ChatId(chat), UserId(member))
+            }
         }
 
         @Test
@@ -408,7 +470,9 @@ class MessageFeatureTests
             val old = messageSendStatusService.status(UserId(sender), RequestId(first.requestId)).chatId!!
             deletion.deleteChat(ChatId(old), UserId(recipient), RequestId(old), DeletionScope.EVERYONE)
             deletion.deleteChat(ChatId(old), UserId(sender), RequestId(old), DeletionScope.EVERYONE)
-            assertThrows(ApiException::class.java) { history.messages(ChatId(old), UserId(sender), null, null, 10) }
+            assertThrows(ApiException::class.java) {
+                history.messages(ChatId(old), UserId(sender), null, null, 10)
+            }
             assertEquals(CommandResult.DUPLICATE, sends.process(first))
             assertEquals(old, messageSendStatusService.status(UserId(sender), RequestId(first.requestId)).chatId)
             val second = command(sender, newId(), "new conversation", recipient = recipient)
@@ -455,18 +519,29 @@ class MessageFeatureTests
             )
             assertEquals(emptyList<Any>(), chats.list(UserId(member), null, 100).chats)
             assertFalse(chatRepository.isMember(ChatId(chat), UserId(member)))
-            assertThrows(ApiException::class.java) { mutations.delete(ChatId(chat), UserId(member), MessageId(target.id), 1L) }
-            assertThrows(ApiException::class.java) { chats.get(ChatId(chat), UserId(member)) }
+            assertThrows(ApiException::class.java) {
+                mutations.delete(ChatId(chat), UserId(member), MessageId(target.id), 1L)
+            }
+            assertThrows(ApiException::class.java) {
+                chats.get(ChatId(chat), UserId(member))
+            }
             assertEquals(
                 1,
                 db.fetchCount(MESSENGER_OUTBOX_EVENTS, outboxEventType.eq("chat_deleted").and(outboxChatId.eq(chat))),
             )
         }
 
-        private fun group(owner: String, member: String): String =
+        private fun group(
+            owner: String,
+            member: String,
+        ): String =
             chats.createGroup(UserId(owner), "Message features", listOf(member).map(::UserId)).id
 
-        private fun send(owner: String, chat: String, body: String): MessageResponse {
+        private fun send(
+            owner: String,
+            chat: String,
+            body: String,
+        ): MessageResponse {
             val request = newId()
             sends.process(command(owner, request, body, chat = chat))
             val id = messageSendStatusService.status(UserId(owner), RequestId(request)).messageId!!

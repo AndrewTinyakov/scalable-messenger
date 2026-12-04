@@ -14,15 +14,21 @@ internal enum class SendTransactionCompletion(
     ;
 
     companion object {
-        fun from(status: Int): SendTransactionCompletion = when (status) {
+        fun from(
+            status: Int,
+        ): SendTransactionCompletion = when (status) {
             TransactionSynchronization.STATUS_COMMITTED -> COMMITTED
             TransactionSynchronization.STATUS_ROLLED_BACK -> ROLLED_BACK
             else -> UNKNOWN
         }
 
-        fun onCompletion(action: (SendTransactionCompletion) -> Unit) {
+        fun onCompletion(
+            action: (SendTransactionCompletion) -> Unit,
+        ) {
             TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
-                override fun afterCompletion(status: Int) = action(from(status))
+                override fun afterCompletion(
+                    status: Int,
+                ) = action(from(status))
             })
         }
     }

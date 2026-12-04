@@ -52,7 +52,9 @@ class ReplicaReadsTests {
 
     @BeforeEach
     fun createTable() {
-        tx.execute { db.createTableIfNotExists(probeTable).column(probeId).constraints(DSL.primaryKey(probeId)).execute() }
+        tx.execute {
+            db.createTableIfNotExists(probeTable).column(probeId).constraints(DSL.primaryKey(probeId)).execute()
+        }
         awaitHealthy()
     }
 
@@ -63,18 +65,42 @@ class ReplicaReadsTests {
 
     @Test
     fun `replica reads run on the standby and primary reads on the primary`() {
-        assertEquals(true, reads.replica(snapshot = true) { recovering() })
-        assertEquals(false, reads.primary { recovering() })
-        assertEquals(false, reads.primaryStatement { recovering() })
+        assertEquals(
+            true,
+            reads.replica(snapshot = true) {
+                recovering()
+            },
+        )
+        assertEquals(
+            false,
+            reads.primary {
+                recovering()
+            },
+        )
+        assertEquals(
+            false,
+            reads.primaryStatement {
+                recovering()
+            },
+        )
     }
 
     @Test
     fun `a stale replica result falls back to the primary`() {
         replicaAdmin("pg_wal_replay_pause")
-        tx.execute { db.insertInto(probeTable, probeId).values(1).execute() }
+        tx.execute {
+            db.insertInto(probeTable, probeId).values(1).execute()
+        }
 
-        val fromReplica = reads.replica { probe(1).takeIf { it } }
-        val result = fromReplica ?: reads.primaryStatement { probe(1) }
+        val fromReplica = reads.replica {
+            probe(1)
+                .takeIf {
+                    it
+                }
+        }
+        val result = fromReplica ?: reads.primaryStatement {
+            probe(1)
+        }
 
         assertNull(fromReplica)
         assertTrue(result)
@@ -90,62 +116,80 @@ class ReplicaReadsTests {
         lag.check()
 
         assertFalse(lag.healthy)
-        assertNull(reads.replica { recovering() })
+        assertNull(
+            reads.replica {
+                recovering()
+            },
+        )
     }
 
     private fun recovering(): Boolean = db.fetchValue(postgresFunction("pg_is_in_recovery", BOOLEAN))!!
 
-    private fun probe(id: Int): Boolean = db.fetchExists(db.selectOne().from(probeTable).where(probeId.eq(id)))
+    private fun probe(
+        id: Int,
+    ): Boolean = db.fetchExists(db.selectOne().from(probeTable).where(probeId.eq(id)))
 
     private fun awaitHealthy() {
         val tableExists = DSL.field(postgresFunction("to_regclass", OTHER, DSL.`val`(probeTable.name)).isNotNull)
         val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
         while (true) {
             lag.check()
-            if (lag.healthy && reads.replica { db.fetchValue(tableExists) } == true) {
+            if (lag.healthy && reads.replica {
+                    db.fetchValue(tableExists)
+                } == true
+            ) {
                 return
             }
-            check(System.nanoTime() < deadline) { "Replica did not catch up" }
+            check(System.nanoTime() < deadline) {
+                "Replica did not catch up"
+            }
             Thread.sleep(100)
         }
     }
 
-    private fun replicaAdmin(function: String) {
-        DriverManager.getConnection(replicaUrl(), USER, PASSWORD).use { connection ->
-            DSL.using(connection, SQLDialect.POSTGRES).select(postgresFunction(function, OTHER)).execute()
-        }
+    private fun replicaAdmin(
+        function: String,
+    ) {
+        DriverManager.getConnection(replicaUrl(), USER, PASSWORD)
+            .use { connection ->
+                DSL.using(connection, SQLDialect.POSTGRES).select(postgresFunction(function, OTHER)).execute()
+            }
     }
 
     companion object {
         private const val USER = "messenger"
         private const val PASSWORD = "messenger"
-        private val primary = PostgreSQLContainer<Nothing>("postgres:19-alpine").apply {
-            withDatabaseName("messenger")
-            withUsername(USER)
-            withPassword(PASSWORD)
-            withCommand("postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=4", "-c", "fsync=off")
-            withCopyToContainer(
-                Transferable.of("echo 'host replication all all trust' >> \"\$PGDATA/pg_hba.conf\"\n"),
-                "/docker-entrypoint-initdb.d/replication.sh",
-            )
-            start()
-        }
+        private val primary = PostgreSQLContainer<Nothing>("postgres:19-alpine")
+            .apply {
+                withDatabaseName("messenger")
+                withUsername(USER)
+                withPassword(PASSWORD)
+                withCommand("postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=4", "-c", "fsync=off")
+                withCopyToContainer(
+                    Transferable.of("echo 'host replication all all trust' >> \"\$PGDATA/pg_hba.conf\"\n"),
+                    "/docker-entrypoint-initdb.d/replication.sh",
+                )
+                start()
+            }
 
-        private val replica = GenericContainer<Nothing>("postgres:19-alpine").apply {
-            withExposedPorts(5432)
-            withEnv("PGPASSWORD", PASSWORD)
-            val script =
-                """
-                set -e
-                install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/replica
-                gosu postgres pg_basebackup -d 'host=${primaryAddress()} user=$USER application_name=replica' -D /var/lib/postgresql/replica -R -X stream
-                exec gosu postgres postgres -D /var/lib/postgresql/replica -c hot_standby=on -c listen_addresses='*'
-                """.trimIndent()
-            withCreateContainerCmdModifier { it.withEntrypoint("sh", "-c", script) }
-            waitingFor(Wait.forLogMessage(".*ready to accept read-only connections.*", 1).withStartupTimeout(Duration.ofMinutes(2)))
-            dependsOn(primary)
-            start()
-        }
+        private val replica = GenericContainer<Nothing>("postgres:19-alpine")
+            .apply {
+                withExposedPorts(5432)
+                withEnv("PGPASSWORD", PASSWORD)
+                val script =
+                    """
+                    set -e
+                    install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/replica
+                    gosu postgres pg_basebackup -d 'host=${primaryAddress()} user=$USER application_name=replica' -D /var/lib/postgresql/replica -R -X stream
+                    exec gosu postgres postgres -D /var/lib/postgresql/replica -c hot_standby=on -c listen_addresses='*'
+                    """.trimIndent()
+                withCreateContainerCmdModifier {
+                    it.withEntrypoint("sh", "-c", script)
+                }
+                waitingFor(Wait.forLogMessage(".*ready to accept read-only connections.*", 1).withStartupTimeout(Duration.ofMinutes(2)))
+                dependsOn(primary)
+                start()
+            }
 
         private fun primaryAddress(): String = primary.containerInfo.networkSettings.networks.values.first().ipAddress!!
 
@@ -153,7 +197,9 @@ class ReplicaReadsTests {
 
         @JvmStatic
         @DynamicPropertySource
-        fun properties(registry: DynamicPropertyRegistry) {
+        fun properties(
+            registry: DynamicPropertyRegistry,
+        ) {
             registry.add("spring.datasource.url", primary::getJdbcUrl)
             registry.add("spring.datasource.username", primary::getUsername)
             registry.add("spring.datasource.password", primary::getPassword)

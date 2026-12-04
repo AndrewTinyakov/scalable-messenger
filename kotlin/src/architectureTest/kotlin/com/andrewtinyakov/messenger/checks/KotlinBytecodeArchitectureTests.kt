@@ -41,19 +41,34 @@ class KotlinBytecodeArchitectureTests {
         )
     }
 
-    private fun serviceViolations(classes: List<JavaClass>): List<String> = classes.filter { clazz ->
+    private fun serviceViolations(
+        classes: List<JavaClass>,
+    ): List<String> = classes.filter { clazz ->
         inLayer(clazz.packageParts, "service") && clazz.isTopLevelClass && !clazz.isInterface && clazz.isClassDeclaration &&
             (!clazz.simpleName.endsWith("Service") || serviceAnnotations.none(clazz::isAnnotatedWith))
-    }.map { it.name }.sorted()
+    }
+        .map {
+            it.name
+        }.sorted()
 
-    private fun schedulingViolations(classes: List<JavaClass>): List<String> = classes.filterNot { clazz ->
+    private fun schedulingViolations(
+        classes: List<JavaClass>,
+    ): List<String> = classes.filterNot { clazz ->
         inLayer(clazz.packageParts, "scheduling") && clazz.simpleName.endsWith("Scheduler") &&
             clazz.isClassDeclaration && !clazz.isInterface
-    }.flatMap { clazz ->
-        clazz.methods.filter { method -> scheduledAnnotations.any(method::isAnnotatedWith) }.map { "${clazz.name}.${it.name}" }
-    }.sorted()
+    }
+        .flatMap { clazz ->
+            clazz.methods.filter { method ->
+                scheduledAnnotations.any(method::isAnnotatedWith)
+            }
+                .map {
+                    "${clazz.name}.${it.name}"
+                }
+        }.sorted()
 
-    private fun transactionViolations(classes: List<JavaClass>): List<String> = classes.flatMap { clazz ->
+    private fun transactionViolations(
+        classes: List<JavaClass>,
+    ): List<String> = classes.flatMap { clazz ->
         buildList {
             if (transactionalAnnotations.any(clazz::isAnnotatedWith)) {
                 add(clazz.name)
@@ -66,10 +81,19 @@ class KotlinBytecodeArchitectureTests {
         }
     }.sorted()
 
-    private fun dependencyViolations(classes: List<JavaClass>): List<String> = classes.flatMap { clazz ->
+    private fun dependencyViolations(
+        classes: List<JavaClass>,
+    ): List<String> = classes.flatMap { clazz ->
         val parts = clazz.packageParts
-        clazz.directDependenciesFromSelf.map { it.targetClass.name }.filter { isForbiddenDependency(parts, it) }
-            .map { "${clazz.name} -> $it" }.distinct()
+        clazz.directDependenciesFromSelf.map {
+            it.targetClass.name
+        }
+            .filter {
+                isForbiddenDependency(parts, it)
+            }
+            .map {
+                "${clazz.name} -> $it"
+            }.distinct()
     }.sorted()
 
     private val JavaClass.packageParts: List<String>
@@ -78,13 +102,17 @@ class KotlinBytecodeArchitectureTests {
     private val JavaClass.isClassDeclaration: Boolean
         get() = !isAnnotatedWith("kotlin.Metadata") || getAnnotationOfType("kotlin.Metadata").get("k").orElse(1) == 1
 
-    private fun classes(property: String): List<JavaClass> {
+    private fun classes(
+        property: String,
+    ): List<JavaClass> {
         val directories = System.getProperty(property).split(File.pathSeparator).map(::File).filter(File::isDirectory)
         ArchConfiguration.get().setResolveMissingDependenciesFromClassPath(false)
         return ClassFileImporter().importPaths(directories.map(File::toPath)).toList()
     }
 
-    private fun assertNone(violations: List<String>) = assertEquals(emptyList<String>(), violations, violations.joinToString("\n"))
+    private fun assertNone(
+        violations: List<String>,
+    ) = assertEquals(emptyList<String>(), violations, violations.joinToString("\n"))
 
     private companion object {
         val serviceAnnotations = setOf("org.springframework.stereotype.Service", "org.springframework.stereotype.Component")

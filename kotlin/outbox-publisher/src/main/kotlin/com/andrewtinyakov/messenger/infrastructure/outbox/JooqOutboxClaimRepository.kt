@@ -40,7 +40,10 @@ class JooqOutboxClaimRepository(
                 .forUpdate()
                 .skipLocked(),
         )
-        return lease(picked, owner, leaseUntil).sortedWith(compareBy({ it.createdAt }, { it.id })).map { it.toModel() }
+        return lease(picked, owner, leaseUntil).sortedWith(compareBy({ it.createdAt }, { it.id }))
+            .map {
+                it.toModel()
+            }
     }
 
     override fun claimGroupTail(
@@ -82,7 +85,13 @@ class JooqOutboxClaimRepository(
                     unavailableEarlier.not(),
                 ).orderBy(MESSENGER_OUTBOX_EVENTS.PUBLICATION_ORDER).limit(limit).forUpdate(),
         )
-        return lease(picked, owner, minOf(leaseUntil, head.leaseUntil!!)).sortedBy { it.publicationOrder }.map { it.toModel() }
+        return lease(picked, owner, minOf(leaseUntil, head.leaseUntil!!))
+            .sortedBy {
+                it.publicationOrder
+            }
+            .map {
+                it.toModel()
+            }
     }
 
     private fun lease(
@@ -106,7 +115,10 @@ class JooqOutboxClaimRepository(
             )
             .fetch()
 
-    override fun complete(ids: Collection<EventId>, owner: String) {
+    override fun complete(
+        ids: Collection<EventId>,
+        owner: String,
+    ) {
         if (ids.isEmpty()) {
             return
         }
@@ -116,7 +128,9 @@ class JooqOutboxClaimRepository(
                 MESSENGER_OUTBOX_EVENTS.LEASE_OWNER.eq(owner),
                 MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT.isNull,
             ).execute()
-        check(updated == ids.size) { "Expected to complete ${ids.size} outbox events, completed $updated" }
+        check(updated == ids.size) {
+            "Expected to complete ${ids.size} outbox events, completed $updated"
+        }
     }
 
     override fun backlog(): OutboxBacklog {

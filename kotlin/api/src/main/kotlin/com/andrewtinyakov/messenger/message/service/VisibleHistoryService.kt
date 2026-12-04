@@ -19,7 +19,14 @@ class VisibleHistoryService(
     private val messageVisibilityRepository: MessageVisibilityRepository,
     private val metrics: MessageMetrics,
 ) {
-    fun page(chatId: ChatId, userId: UserId, state: VisibilitySnapshot, cursor: Long?, ascending: Boolean, limit: Int): VisiblePage =
+    fun page(
+        chatId: ChatId,
+        userId: UserId,
+        state: VisibilitySnapshot,
+        cursor: Long?,
+        ascending: Boolean,
+        limit: Int,
+    ): VisiblePage =
         if (ascending) {
             after(chatId, userId, state, cursor ?: 0, limit)
         } else {
@@ -32,7 +39,13 @@ class VisibleHistoryService(
             )
         }
 
-    private fun after(chatId: ChatId, userId: UserId, state: VisibilitySnapshot, after: Long, limit: Int): VisiblePage {
+    private fun after(
+        chatId: ChatId,
+        userId: UserId,
+        state: VisibilitySnapshot,
+        after: Long,
+        limit: Int,
+    ): VisiblePage {
         val snapshotSequence = state.snapshotSequence
         val start = minOf(after, snapshotSequence)
         var cursor = maxOf(start, state.floor)
@@ -62,7 +75,13 @@ class VisibleHistoryService(
         return VisiblePage(rows, cursor, cursor < snapshotSequence, start, cursor)
     }
 
-    private fun before(chatId: ChatId, userId: UserId, state: VisibilitySnapshot, before: Long, limit: Int): VisiblePage {
+    private fun before(
+        chatId: ChatId,
+        userId: UserId,
+        state: VisibilitySnapshot,
+        before: Long,
+        limit: Int,
+    ): VisiblePage {
         val through = minOf(before - 1, state.snapshotSequence)
         var cursor = through
         val rows = mutableListOf<Message>()

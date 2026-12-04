@@ -65,7 +65,9 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         val credentials = register()
         val fresh = authenticationService.authenticatedSession(credentials.token)
 
-        val skipped = statements { assertNull(sessionRenewalService.renewIfDue(fresh)) }
+        val skipped = statements {
+            assertNull(sessionRenewalService.renewIfDue(fresh))
+        }
         assertEquals(emptyList<String>(), skipped)
 
         val nearlyDue = OffsetDateTime.now().minusHours(23)
@@ -74,7 +76,12 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
             .set(SESSIONS.EXPIRES_AT, nearlyDue.plusDays(30))
             .where(SESSIONS.TOKEN_HASH.eq(fresh.sessionId.value)).execute()
         val recent = authenticationService.authenticatedSession(credentials.token)
-        assertEquals(emptyList<String>(), statements { assertNull(sessionRenewalService.renewIfDue(recent)) })
+        assertEquals(
+            emptyList<String>(),
+            statements {
+                assertNull(sessionRenewalService.renewIfDue(recent))
+            },
+        )
 
         val lastUsed = OffsetDateTime.now().minusHours(25)
         val expiresAt = lastUsed.plusDays(30)
@@ -85,7 +92,9 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         val stale = authenticationService.authenticatedSession(credentials.token)
         val before = OffsetDateTime.now()
         var renewed: AuthenticatedSession? = null
-        val writes = statements { renewed = sessionRenewalService.renewIfDue(stale) }
+        val writes = statements {
+            renewed = sessionRenewalService.renewIfDue(stale)
+        }
         val after = OffsetDateTime.now()
 
         assertEquals(1, writes.size)
@@ -97,7 +106,12 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         assertEquals(extended.expiresAt, authenticationService.authenticatedSession(credentials.token).expiresAt)
 
         assertNull(sessionRenewalService.renewIfDue(stale))
-        assertEquals(emptyList<String>(), statements { assertNull(sessionRenewalService.renewIfDue(extended)) })
+        assertEquals(
+            emptyList<String>(),
+            statements {
+                assertNull(sessionRenewalService.renewIfDue(extended))
+            },
+        )
     }
 
     @Test
@@ -134,10 +148,29 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
 
         val sessions = sessionManagementService.listSessions(first.session.userId)
 
-        assertEquals(setOf(first.session.sessionId, second.session.sessionId), sessions.map { it.sessionId }.toSet())
-        assertEquals("Chrome on macOS", sessions.single { it.sessionId == first.session.sessionId }.deviceLabel.value)
-        assertEquals("Safari on iOS", sessions.single { it.sessionId == second.session.sessionId }.deviceLabel.value)
-        assertFalse(sessions.any { it.sessionId == stranger.session.sessionId })
+        assertEquals(
+            setOf(first.session.sessionId, second.session.sessionId),
+            sessions.map {
+                it.sessionId
+            }.toSet(),
+        )
+        assertEquals(
+            "Chrome on macOS",
+            sessions.single {
+                it.sessionId == first.session.sessionId
+            }.deviceLabel.value,
+        )
+        assertEquals(
+            "Safari on iOS",
+            sessions.single {
+                it.sessionId == second.session.sessionId
+            }.deviceLabel.value,
+        )
+        assertFalse(
+            sessions.any {
+                it.sessionId == stranger.session.sessionId
+            },
+        )
     }
 
     @Test
@@ -166,7 +199,9 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         assertNotNull(authenticationService.sessionIfActive(current.token))
         assertEquals(1, revocations(other.session.sessionId.value))
         assertEquals(0, revocations(current.session.sessionId.value))
-        assertThrows(ApiException::class.java) { sessionManagementService.revokeSession(current.session.userId, other.session.sessionId) }
+        assertThrows(ApiException::class.java) {
+            sessionManagementService.revokeSession(current.session.userId, other.session.sessionId)
+        }
         assertEquals(1, revocations(other.session.sessionId.value))
     }
 
@@ -174,7 +209,9 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
     fun `revoking other sessions keeps the current one and leaves other users untouched`() {
         val username = "others_${newId().lowercase()}"
         val current = authenticationService.register(username, "long-demo-password")
-        val others = List(3) { authenticationService.login(username, "long-demo-password") }
+        val others = List(3) {
+            authenticationService.login(username, "long-demo-password")
+        }
         val stranger = register()
 
         assertEquals(3, sessionManagementService.revokeOtherSessions(current.session.userId, current.session.sessionId))
@@ -219,7 +256,9 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         assertTrue(rotated.sessionId != current.session.sessionId)
         assertEquals(1, revocations(other.session.sessionId.value))
         assertEquals(1, revocations(current.session.sessionId.value))
-        assertThrows(ApiException::class.java) { authenticationService.login(username, "long-demo-password") }
+        assertThrows(ApiException::class.java) {
+            authenticationService.login(username, "long-demo-password")
+        }
         assertEquals(current.session.userId, authenticationService.login(username, "new-demo-password").session.userId)
         assertEquals(0, throttleRows(username))
     }
@@ -292,10 +331,20 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
 
         for (username in listOf(existing, unknown)) {
             clearInvocations(passwordEncoder)
-            val outcomes = List(5) { attemptLogin(username, "wrong-password") }
-            val retryAfter = assertThrows(ApiException::class.java) { authenticationService.login(username, "wrong-password") }.retryAfter
+            val outcomes = List(5) {
+                attemptLogin(username, "wrong-password")
+            }
+            val retryAfter = assertThrows(ApiException::class.java) {
+                authenticationService.login(username, "wrong-password")
+            }.retryAfter
 
-            assertEquals(listOf(401, 401, 401, 429, 429), outcomes.map { it.status.value() }, username)
+            assertEquals(
+                listOf(401, 401, 401, 429, 429),
+                outcomes.map {
+                    it.status.value()
+                },
+                username,
+            )
             assertEquals(ApiErrorCode.INVALID_CREDENTIALS, outcomes.first().code)
             assertEquals(ApiErrorCode.TOO_MANY_ATTEMPTS, outcomes.last().code)
             assertEquals(outcomes.last().message, outcomes[3].message)
@@ -303,7 +352,9 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
             verify(passwordEncoder, times(3)).matches(any(), anyString())
         }
 
-        val blockedCorrect = assertThrows(ApiException::class.java) { authenticationService.login(existing, "long-demo-password") }
+        val blockedCorrect = assertThrows(ApiException::class.java) {
+            authenticationService.login(existing, "long-demo-password")
+        }
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, blockedCorrect.status)
     }
 
@@ -312,11 +363,15 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         val username = "reset_${newId().lowercase().take(16)}"
         authenticationService.register(username, "long-demo-password")
 
-        repeat(2) { assertEquals(401, attemptLogin(username, "wrong-password").status.value()) }
+        repeat(2) {
+            assertEquals(401, attemptLogin(username, "wrong-password").status.value())
+        }
         authenticationService.login(username, "long-demo-password")
         assertEquals(0, throttleRows(username))
 
-        repeat(3) { assertEquals(401, attemptLogin(username, "wrong-password").status.value()) }
+        repeat(3) {
+            assertEquals(401, attemptLogin(username, "wrong-password").status.value())
+        }
         assertEquals(
             3,
             db.select(LOGIN_THROTTLES.ATTEMPT_COUNT).from(LOGIN_THROTTLES)
@@ -364,10 +419,24 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
             }
         }
         start.countDown()
-        val statuses = attempts.map { it.get(60, TimeUnit.SECONDS) }
+        val statuses = attempts.map {
+            it.get(60, TimeUnit.SECONDS)
+        }
 
-        assertEquals(3, statuses.count { it == 401 }, statuses.toString())
-        assertEquals(5, statuses.count { it == 429 }, statuses.toString())
+        assertEquals(
+            3,
+            statuses.count {
+                it == 401
+            },
+            statuses.toString(),
+        )
+        assertEquals(
+            5,
+            statuses.count {
+                it == 429
+            },
+            statuses.toString(),
+        )
     }
 
     @Test
@@ -384,7 +453,9 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         assertFalse(passwordEncoder.upgradeEncoding(upgraded))
         authenticationService.login(username, "legacy-password")
         assertEquals(upgraded, passwordHash(userId))
-        assertThrows(ApiException::class.java) { authenticationService.login(username, "wrong-password") }
+        assertThrows(ApiException::class.java) {
+            authenticationService.login(username, "wrong-password")
+        }
         assertEquals(upgraded, passwordHash(userId))
     }
 
@@ -425,32 +496,49 @@ class SessionSecurityServiceTests : MessengerIntegrationTest() {
         "long-demo-password",
     )
 
-    private fun attemptLogin(username: String, password: String): ApiException =
-        assertThrows(ApiException::class.java) { authenticationService.login(username, password) }
+    private fun attemptLogin(
+        username: String,
+        password: String,
+    ): ApiException =
+        assertThrows(ApiException::class.java) {
+            authenticationService.login(username, password)
+        }
 
-    private fun blockedFor(username: String): Duration = Duration.between(
+    private fun blockedFor(
+        username: String,
+    ): Duration = Duration.between(
         OffsetDateTime.now(),
         db.select(LOGIN_THROTTLES.BLOCKED_UNTIL).from(LOGIN_THROTTLES)
             .where(LOGIN_THROTTLES.THROTTLE_KEY.eq("$username@")).fetchSingle().value1(),
     )
 
-    private fun throttleRows(username: String): Int =
+    private fun throttleRows(
+        username: String,
+    ): Int =
         db.fetchCount(LOGIN_THROTTLES, LOGIN_THROTTLES.THROTTLE_KEY.eq("$username@"))
 
-    private fun passwordHash(userId: String): String =
+    private fun passwordHash(
+        userId: String,
+    ): String =
         db.select(USERS.PASSWORD_HASH).from(USERS).where(USERS.ID.eq(userId)).fetchSingle().value1()
 
-    private fun revocations(sessionId: String): Int = db.fetchCount(
+    private fun revocations(
+        sessionId: String,
+    ): Int = db.fetchCount(
         MESSENGER_OUTBOX_EVENTS,
         DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "type").eq("session_revoked"),
         DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "sessionId").eq(sessionId),
     )
 
-    private fun statements(action: () -> Unit): List<String> {
+    private fun statements(
+        action: () -> Unit,
+    ): List<String> {
         val statements = mutableListOf<String>()
         val owner = Thread.currentThread()
         val listener = object : ExecuteListener {
-            override fun executeStart(ctx: ExecuteContext) {
+            override fun executeStart(
+                ctx: ExecuteContext,
+            ) {
                 if (Thread.currentThread() == owner) {
                     statements.add(requireNotNull(ctx.sql()).substringAfter("*/ "))
                 }

@@ -103,21 +103,27 @@ class GrpcTransportTests : MessengerIntegrationTest() {
     @Test
     fun `client certificate is required by TLS`() {
         withClient(identity = null) { client ->
-            assertRpcStatus(Status.Code.UNAVAILABLE) { client.validateSession(unknownSession()) }
+            assertRpcStatus(Status.Code.UNAVAILABLE) {
+                client.validateSession(unknownSession())
+            }
         }
     }
 
     @Test
     fun `client certificate must chain to the configured CA`() {
         withClient(identity = "untrusted") { client ->
-            assertRpcStatus(Status.Code.UNAVAILABLE) { client.validateSession(unknownSession()) }
+            assertRpcStatus(Status.Code.UNAVAILABLE) {
+                client.validateSession(unknownSession())
+            }
         }
     }
 
     @Test
     fun `trusted client certificate must contain the allowed URI identity`() {
         withClient(identity = "disallowed") { client ->
-            assertRpcStatus(Status.Code.PERMISSION_DENIED) { client.validateSession(unknownSession()) }
+            assertRpcStatus(Status.Code.PERMISSION_DENIED) {
+                client.validateSession(unknownSession())
+            }
             assertRpcStatus(Status.Code.PERMISSION_DENIED) {
                 client.authorizeGroup(AuthorizeGroupRequest.newBuilder().setSessionId("0".repeat(64)).setChatId("invalid").build())
             }
@@ -130,14 +136,18 @@ class GrpcTransportTests : MessengerIntegrationTest() {
     @Test
     fun `client rejects a server outside its trusted CA`() {
         withClient(ca = "other-ca.pem") { client ->
-            assertRpcStatus(Status.Code.UNAVAILABLE) { client.validateSession(unknownSession()) }
+            assertRpcStatus(Status.Code.UNAVAILABLE) {
+                client.validateSession(unknownSession())
+            }
         }
     }
 
     @Test
     fun `client rejects a server with a different DNS identity`() {
         withClient(authority = "wrong-api-grpc") { client ->
-            assertRpcStatus(Status.Code.UNAVAILABLE) { client.validateSession(unknownSession()) }
+            assertRpcStatus(Status.Code.UNAVAILABLE) {
+                client.validateSession(unknownSession())
+            }
         }
     }
 
@@ -147,11 +157,17 @@ class GrpcTransportTests : MessengerIntegrationTest() {
         val request = ValidateSessionRequest.newBuilder().setSessionId(credentials.session.sessionId.value).build()
         withClient { client ->
             for (invalid in listOf("", "A".repeat(64), "a".repeat(63), "a".repeat(65), "g".repeat(64), credentials.token.value)) {
-                assertRpcStatus(Status.Code.UNAUTHENTICATED) { client.validateSession(request.toBuilder().setSessionId(invalid).build()) }
+                assertRpcStatus(Status.Code.UNAUTHENTICATED) {
+                    client.validateSession(request.toBuilder().setSessionId(invalid).build())
+                }
             }
-            assertRpcStatus(Status.Code.UNAUTHENTICATED) { client.validateSession(unknownSession()) }
+            assertRpcStatus(Status.Code.UNAUTHENTICATED) {
+                client.validateSession(unknownSession())
+            }
             authenticationService.logout(credentials.token)
-            assertRpcStatus(Status.Code.UNAUTHENTICATED) { client.validateSession(request) }
+            assertRpcStatus(Status.Code.UNAUTHENTICATED) {
+                client.validateSession(request)
+            }
             assertRpcStatus(Status.Code.UNAUTHENTICATED) {
                 client.authorizeGroup(
                     AuthorizeGroupRequest.newBuilder().setSessionId(credentials.session.sessionId.value).setChatId(newId()).build(),
@@ -176,7 +192,10 @@ class GrpcTransportTests : MessengerIntegrationTest() {
         authenticationService.logout(loggedOut.token)
         db.update(SESSIONS).set(SESSIONS.EXPIRES_AT, OffsetDateTime.now().minusSeconds(1))
             .where(SESSIONS.TOKEN_HASH.eq(expired.session.sessionId.value)).execute()
-        val ids = listOf(live, loggedOut, expired).map { it.session.sessionId.value } + "0".repeat(64)
+        val ids = listOf(live, loggedOut, expired)
+            .map {
+                it.session.sessionId.value
+            } + "0".repeat(64)
 
         withClient { client ->
             val response = client.validateSessions(ValidateSessionsRequest.newBuilder().addAllSessionIds(ids).build())
@@ -184,7 +203,14 @@ class GrpcTransportTests : MessengerIntegrationTest() {
             assertEquals(live.session.sessionId.value, session.sessionId)
             assertEquals(live.session.userId.value, session.userId)
             assertEquals(live.session.expiresAt.epochSecond, session.expiresAtUnixSeconds)
-            for (invalid in listOf(emptyList(), listOf(ids[0], ids[0]), listOf("A".repeat(64)), List(101) { "%064x".format(it) })) {
+            for (invalid in listOf(
+                emptyList(),
+                listOf(ids[0], ids[0]),
+                listOf("A".repeat(64)),
+                List(101) {
+                    "%064x".format(it)
+                },
+            )) {
                 assertRpcStatus(Status.Code.INVALID_ARGUMENT) {
                     client.validateSessions(ValidateSessionsRequest.newBuilder().addAllSessionIds(invalid).build())
                 }
@@ -229,18 +255,34 @@ class GrpcTransportTests : MessengerIntegrationTest() {
         withClient { client ->
             assertEquals("group:${joined.id}", client.authorizeGroup(single).room)
             assertEquals(listOf(joined.id), client.authorizeGroups(batch).authorizedChatIdsList)
-            assertRpcStatus(Status.Code.PERMISSION_DENIED) { client.authorizeGroup(single.toBuilder().setChatId(unjoined.id).build()) }
-            assertRpcStatus(Status.Code.INVALID_ARGUMENT) { client.authorizeGroup(single.toBuilder().setChatId("invalid").build()) }
-            assertRpcStatus(Status.Code.INVALID_ARGUMENT) { client.authorizeGroups(batch.toBuilder().clearChatIds().build()) }
-            assertRpcStatus(Status.Code.INVALID_ARGUMENT) { client.authorizeGroups(batch.toBuilder().addChatIds(joined.id).build()) }
+            assertRpcStatus(Status.Code.PERMISSION_DENIED) {
+                client.authorizeGroup(single.toBuilder().setChatId(unjoined.id).build())
+            }
+            assertRpcStatus(Status.Code.INVALID_ARGUMENT) {
+                client.authorizeGroup(single.toBuilder().setChatId("invalid").build())
+            }
+            assertRpcStatus(Status.Code.INVALID_ARGUMENT) {
+                client.authorizeGroups(batch.toBuilder().clearChatIds().build())
+            }
+            assertRpcStatus(Status.Code.INVALID_ARGUMENT) {
+                client.authorizeGroups(batch.toBuilder().addChatIds(joined.id).build())
+            }
             assertRpcStatus(Status.Code.INVALID_ARGUMENT) {
                 client.authorizeGroups(batch.toBuilder().clearChatIds().addChatIds("invalid").build())
             }
             assertRpcStatus(Status.Code.INVALID_ARGUMENT) {
-                client.authorizeGroups(batch.toBuilder().clearChatIds().addAllChatIds(List(11) { newId() }).build())
+                client.authorizeGroups(
+                    batch.toBuilder().clearChatIds().addAllChatIds(
+                        List(11) {
+                            newId()
+                        },
+                    ).build(),
+                )
             }
             chatMembershipService.removeMember(ChatId(joined.id), owner.session.userId, member.session.userId)
-            assertRpcStatus(Status.Code.PERMISSION_DENIED) { client.authorizeGroup(single) }
+            assertRpcStatus(Status.Code.PERMISSION_DENIED) {
+                client.authorizeGroup(single)
+            }
             assertEquals(emptyList<String>(), client.authorizeGroups(batch).authorizedChatIdsList)
             chatService.addMembers(
                 chatId = ChatId(unjoined.id),
@@ -275,7 +317,10 @@ class GrpcTransportTests : MessengerIntegrationTest() {
 
     private fun unknownSession(): ValidateSessionRequest = ValidateSessionRequest.newBuilder().setSessionId("0".repeat(64)).build()
 
-    private fun assertRpcStatus(expected: Status.Code, action: () -> Unit) {
+    private fun assertRpcStatus(
+        expected: Status.Code,
+        action: () -> Unit,
+    ) {
         assertEquals(expected, assertThrows(StatusRuntimeException::class.java, action).status.code)
     }
 
@@ -301,8 +346,15 @@ class GrpcTransportTests : MessengerIntegrationTest() {
         }
     }
 
-    private fun fixture(name: String): File = File(requireNotNull(javaClass.getResource("/grpc-tls/$name")).toURI())
+    private fun fixture(
+        name: String,
+    ): File = File(requireNotNull(javaClass.getResource("/grpc-tls/$name")).toURI())
 
-    private fun rpcQueryCount(method: String): Long =
-        metrics.find("messenger.database.query").tags("entrypoint_kind", "rpc", "entrypoint", method).timers().sumOf { it.count() }
+    private fun rpcQueryCount(
+        method: String,
+    ): Long =
+        metrics.find("messenger.database.query").tags("entrypoint_kind", "rpc", "entrypoint", method).timers()
+            .sumOf {
+                it.count()
+            }
 }

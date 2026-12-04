@@ -44,7 +44,10 @@ class JooqMessageRepository(
                 CHATS.DELETED_AT.isNull,
                 MESSAGES.SEQUENCE.gt(CHATS.CLEARED_THROUGH_SEQUENCE),
             )
-            .fetchInto(MESSAGES).map { it.toModel() }
+            .fetchInto(MESSAGES)
+            .map {
+                it.toModel()
+            }
     }
 
     override fun findMessagesInSpan(
@@ -70,31 +73,56 @@ class JooqMessageRepository(
                     MESSAGES.SEQUENCE.desc()
                 },
             ).limit(limit)
-            .fetch().let { hydrate(it, userId) }
+            .fetch()
+            .let {
+                hydrate(it, userId)
+            }
 
-    override fun lockSend(senderId: UserId, requestId: RequestId) =
+    override fun lockSend(
+        senderId: UserId,
+        requestId: RequestId,
+    ) =
         Routines.acquireTransactionLock(db.configuration(), "send:${senderId.value}:${requestId.value}")
 
-    override fun findSendResult(senderId: UserId, requestId: RequestId): SendResult? =
+    override fun findSendResult(
+        senderId: UserId,
+        requestId: RequestId,
+    ): SendResult? =
         db.selectFrom(SEND_REQUESTS)
             .where(
                 SEND_REQUESTS.SENDER_ID.eq(senderId.value),
                 SEND_REQUESTS.REQUEST_ID.eq(requestId.value),
             ).fetchOne()?.toSendResult()
 
-    override fun findSendResults(senderId: UserId, requestIds: List<RequestId>): List<SendResult> {
+    override fun findSendResults(
+        senderId: UserId,
+        requestIds: List<RequestId>,
+    ): List<SendResult> {
         if (requestIds.isEmpty()) {
             return emptyList()
         }
         return db.selectFrom(SEND_REQUESTS)
-            .where(SEND_REQUESTS.SENDER_ID.eq(senderId.value), SEND_REQUESTS.REQUEST_ID.`in`(requestIds.map { it.value }))
-            .fetch { it.toSendResult() }
+            .where(
+                SEND_REQUESTS.SENDER_ID.eq(senderId.value),
+                SEND_REQUESTS.REQUEST_ID.`in`(
+                    requestIds.map {
+                        it.value
+                    },
+                ),
+            )
+            .fetch {
+                it.toSendResult()
+            }
     }
 
-    override fun insertSendResult(result: SendResult) =
+    override fun insertSendResult(
+        result: SendResult,
+    ) =
         check(sendResultsInsert(listOf(result)).execute() == 1)
 
-    override fun findSendResults(requests: Map<UserId, List<RequestId>>): List<SendResult> {
+    override fun findSendResults(
+        requests: Map<UserId, List<RequestId>>,
+    ): List<SendResult> {
         if (requests.isEmpty()) {
             return emptyList()
         }
@@ -107,10 +135,14 @@ class JooqMessageRepository(
                     },
                 ),
             )
-            .fetch { it.toSendResult() }
+            .fetch {
+                it.toSendResult()
+            }
     }
 
-    private fun sendResultsInsert(results: List<SendResult>) = results.fold(
+    private fun sendResultsInsert(
+        results: List<SendResult>,
+    ) = results.fold(
         db.insertInto(
             SEND_REQUESTS,
             SEND_REQUESTS.SENDER_ID,
@@ -133,18 +165,27 @@ class JooqMessageRepository(
             DbSendResultStatus.valueOf(result.status.name),
             result.messageId?.value,
             result.sequence,
-            result.reason?.let { DbSendRejectionReason.valueOf(it.name) },
+            result.reason?.let {
+                DbSendRejectionReason.valueOf(it.name)
+            },
         )
     }
 
-    override fun insertSavedMessage(message: Message, result: SendResult) =
+    override fun insertSavedMessage(
+        message: Message,
+        result: SendResult,
+    ) =
         insertSavedMessages(listOf(SavedMessage(message, result)))
 
-    override fun insertSavedMessages(messages: List<SavedMessage>) {
+    override fun insertSavedMessages(
+        messages: List<SavedMessage>,
+    ) {
         if (messages.isEmpty()) {
             return
         }
-        require(messages.size <= SendBatch.MAX_SIZE) { "Saved message batch must contain at most ${SendBatch.MAX_SIZE} messages" }
+        require(messages.size <= SendBatch.MAX_SIZE) {
+            "Saved message batch must contain at most ${SendBatch.MAX_SIZE} messages"
+        }
         val messageInsert = db.insertInto(
             MESSAGES,
             MESSAGES.ID,
@@ -168,8 +209,17 @@ class JooqMessageRepository(
                 message.forwardedFromUserId?.value,
             )
         }
-        val resultInsert = sendResultsInsert(messages.map { it.result })
-        check(db.batch(messageInsert, resultInsert).execute().all { it == messages.size })
+        val resultInsert = sendResultsInsert(
+            messages.map {
+                it.result
+            },
+        )
+        check(
+            db.batch(messageInsert, resultInsert).execute()
+                .all {
+                    it == messages.size
+                },
+        )
     }
 
     override fun findMessagesAfter(
@@ -186,7 +236,10 @@ class JooqMessageRepository(
             )
             .orderBy(MESSAGES.SEQUENCE)
             .limit(limit)
-            .fetch().let { hydrate(it, userId) }
+            .fetch()
+            .let {
+                hydrate(it, userId)
+            }
 
     override fun findMessagesBefore(
         chatId: ChatId,
@@ -196,33 +249,80 @@ class JooqMessageRepository(
     ): List<Message> =
         db.selectFrom(MESSAGES)
             .where(MESSAGES.CHAT_ID.eq(chatId.value), visibleToMember(chatId = chatId, userId = userId))
-            .and(beforeSequence?.let { MESSAGES.SEQUENCE.lt(it) } ?: DSL.trueCondition())
+            .and(
+                beforeSequence?.let {
+                    MESSAGES.SEQUENCE.lt(it)
+                } ?: DSL.trueCondition(),
+            )
             .orderBy(MESSAGES.SEQUENCE.desc())
             .limit(limit)
-            .fetch().let { hydrate(it, userId) }
+            .fetch()
+            .let {
+                hydrate(it, userId)
+            }
 
-    private fun visibleToMember(chatId: ChatId, userId: UserId) = visibleMessage(chatId, userId, MESSAGES.SEQUENCE)
+    private fun visibleToMember(
+        chatId: ChatId,
+        userId: UserId,
+    ) = visibleMessage(chatId, userId, MESSAGES.SEQUENCE)
 
-    override fun findMessagesByIds(chatId: ChatId, userId: UserId, messageIds: List<MessageId>): List<Message> {
+    override fun findMessagesByIds(
+        chatId: ChatId,
+        userId: UserId,
+        messageIds: List<MessageId>,
+    ): List<Message> {
         require(messageIds.size <= Message.MAX_LOOKUP_IDS)
         if (messageIds.isEmpty()) {
             return emptyList()
         }
         return db.selectFrom(MESSAGES)
-            .where(MESSAGES.CHAT_ID.eq(chatId.value), MESSAGES.ID.`in`(messageIds.map { it.value }), visibleToMember(chatId, userId))
-            .fetch().let { hydrate(it, userId) }
+            .where(
+                MESSAGES.CHAT_ID.eq(chatId.value),
+                MESSAGES.ID.`in`(
+                    messageIds.map {
+                        it.value
+                    },
+                ),
+                visibleToMember(chatId, userId),
+            )
+            .fetch()
+            .let {
+                hydrate(it, userId)
+            }
     }
 
-    override fun findMessage(chatId: ChatId, userId: UserId, messageId: MessageId): Message? =
+    override fun findMessage(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+    ): Message? =
         db.selectFrom(MESSAGES)
             .where(MESSAGES.CHAT_ID.eq(chatId.value), MESSAGES.ID.eq(messageId.value), visibleToMember(chatId, userId))
-            .fetch().let { hydrate(it, userId) }.singleOrNull()
+            .fetch()
+            .let {
+                hydrate(it, userId)
+            }.singleOrNull()
 
-    override fun findReply(chatId: ChatId, userId: UserId, messageId: MessageId): Message? =
-        findMessage(chatId, userId, messageId)?.takeIf { it.deletedAt == null }
+    override fun findReply(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+    ): Message? =
+        findMessage(chatId, userId, messageId)
+            ?.takeIf {
+                it.deletedAt == null
+            }
 
-    private fun hydrate(rows: List<MessagesRecord>, userId: UserId): List<Message> {
-        val targets = rows.filter { it.deletedAt == null }.mapNotNull { it.replyToMessageId }.distinct()
+    private fun hydrate(
+        rows: List<MessagesRecord>,
+        userId: UserId,
+    ): List<Message> {
+        val targets = rows.filter {
+            it.deletedAt == null
+        }
+            .mapNotNull {
+                it.replyToMessageId
+            }.distinct()
         val replies = if (targets.isEmpty()) {
             emptyMap()
         } else {
@@ -231,7 +331,8 @@ class JooqMessageRepository(
                     MESSAGES.ID.`in`(targets),
                     MESSAGES.CHAT_ID.eq(rows.first().chatId),
                     visibleMessage(ChatId(rows.first().chatId!!), userId, MESSAGES.SEQUENCE),
-                ).fetch().associateBy {
+                ).fetch()
+                .associateBy {
                     it.id
                 }
         }
@@ -270,6 +371,8 @@ class JooqMessageRepository(
             status = SendResultStatus.valueOf(status!!.name),
             messageId = messageId?.let(::MessageId),
             sequence = sequence,
-            reason = reason?.let { SendRejectionReason.valueOf(it.name) },
+            reason = reason?.let {
+                SendRejectionReason.valueOf(it.name)
+            },
         )
 }

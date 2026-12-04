@@ -19,7 +19,10 @@ class ChatOutbox(
     private val outboxRepository: OutboxRepository,
     private val mapper: ObjectMapper,
 ) {
-    fun chatCreatedMessages(chatId: ChatId, userSeqs: Map<UserId, Long>): List<OutboxMessage> =
+    fun chatCreatedMessages(
+        chatId: ChatId,
+        userSeqs: Map<UserId, Long>,
+    ): List<OutboxMessage> =
         userSeqs.map { (userId, userSeq) ->
             ChatCreatedEventV1.create(
                 eventId = newId(),
@@ -30,7 +33,11 @@ class ChatOutbox(
             ).toOutboxMessage(mapper)
         }
 
-    fun enqueueMembersAdded(chatId: ChatId, userSeqs: Map<UserId, Long>, seq: Long) {
+    fun enqueueMembersAdded(
+        chatId: ChatId,
+        userSeqs: Map<UserId, Long>,
+        seq: Long,
+    ) {
         val membershipChanged = MembershipChangedEventV1.create(
             eventId = newId(),
             room = RoomAddress.group(chatId),
@@ -40,7 +47,12 @@ class ChatOutbox(
         outboxRepository.enqueue(chatCreatedMessages(chatId, userSeqs) + membershipChanged.toOutboxMessage(mapper))
     }
 
-    fun enqueueMemberRemoved(chatId: ChatId, memberId: UserId, seq: Long, userSeq: Long) {
+    fun enqueueMemberRemoved(
+        chatId: ChatId,
+        memberId: UserId,
+        seq: Long,
+        userSeq: Long,
+    ) {
         outboxRepository.enqueue(
             listOf(
                 removal(RoomAddress.user(memberId), chatId, memberId, userSeq = userSeq.toString()),
@@ -49,7 +61,11 @@ class ChatOutbox(
         )
     }
 
-    fun enqueueMemberPreferencesChanged(userId: UserId, chatId: ChatId, memberSeq: Long) {
+    fun enqueueMemberPreferencesChanged(
+        userId: UserId,
+        chatId: ChatId,
+        memberSeq: Long,
+    ) {
         outboxRepository.enqueue(
             ChatPreferencesChangedEventV1.create(
                 eventId = newId(),
@@ -60,7 +76,11 @@ class ChatOutbox(
         )
     }
 
-    fun enqueuePinOrderChanged(userId: UserId, chatIds: List<ChatId>, firstUserSeq: Long) {
+    fun enqueuePinOrderChanged(
+        userId: UserId,
+        chatIds: List<ChatId>,
+        firstUserSeq: Long,
+    ) {
         outboxRepository.enqueue(
             chatIds.mapIndexed { index, chatId ->
                 ChatPreferencesChangedEventV1.create(
@@ -73,7 +93,13 @@ class ChatOutbox(
         )
     }
 
-    private fun removal(room: String, chatId: ChatId, memberId: UserId, seq: String? = null, userSeq: String? = null) =
+    private fun removal(
+        room: String,
+        chatId: ChatId,
+        memberId: UserId,
+        seq: String? = null,
+        userSeq: String? = null,
+    ) =
         MemberRemovedEventV1.create(
             eventId = newId(),
             room = room,

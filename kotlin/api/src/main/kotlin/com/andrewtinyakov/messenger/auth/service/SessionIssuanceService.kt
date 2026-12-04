@@ -26,7 +26,11 @@ class SessionIssuanceService(
 ) {
     private val random = SecureRandom()
 
-    fun issue(user: User, requestedDeviceId: DeviceId?, deviceLabel: DeviceLabel): SessionCredentials {
+    fun issue(
+        user: User,
+        requestedDeviceId: DeviceId?,
+        deviceLabel: DeviceLabel,
+    ): SessionCredentials {
         val deviceId = requestedDeviceId ?: DeviceId(UUID.randomUUID().toString())
         val bytes = ByteArray(SESSION_TOKEN_BYTES).also(random::nextBytes)
         val token = SessionToken(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes))

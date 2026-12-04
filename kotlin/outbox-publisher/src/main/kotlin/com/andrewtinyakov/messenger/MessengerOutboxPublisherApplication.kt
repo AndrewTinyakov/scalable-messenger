@@ -23,6 +23,8 @@ import org.springframework.scheduling.annotation.EnableScheduling
 )
 class MessengerOutboxPublisherApplication
 
-fun main(args: Array<String>) {
+fun main(
+    args: Array<String>,
+) {
     runApplication<MessengerOutboxPublisherApplication>(*args)
 }

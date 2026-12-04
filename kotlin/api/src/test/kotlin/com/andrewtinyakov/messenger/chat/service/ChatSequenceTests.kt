@@ -216,7 +216,9 @@ class ChatSequenceTests
 
             assertEquals(
                 HttpStatus.NOT_FOUND,
-                assertThrows(ApiException::class.java) { chatState.state(ChatId(chat), UserId(outsider), minSeq = null) }.status,
+                assertThrows(ApiException::class.java) {
+                    chatState.state(ChatId(chat), UserId(outsider), minSeq = null)
+                }.status,
             )
         }
 
@@ -247,8 +249,13 @@ class ChatSequenceTests
             send(owner, chat, "one")
             val entryPoint = entryPoints.current()
 
-            fun recorded(name: String): Long =
-                registry.find(name).tags("entrypoint_kind", entryPoint.kind, "entrypoint", entryPoint.name).timers().sumOf { it.count() }
+            fun recorded(
+                name: String,
+            ): Long =
+                registry.find(name).tags("entrypoint_kind", entryPoint.kind, "entrypoint", entryPoint.name).timers()
+                    .sumOf {
+                        it.count()
+                    }
             val transactions = recorded("messenger.database.transaction")
             val queries = recorded("messenger.database.query")
 
@@ -269,11 +276,20 @@ class ChatSequenceTests
 
             mutations.edit(ChatId(chat), UserId(owner), first, "edited", 1L)
             assertTrue(chatState.state(ChatId(chat), UserId(member), minSeq = null).hidden)
-            assertNull(chats.list(UserId(member), null, 50).chats.firstOrNull { it.id == chat })
+            assertNull(
+                chats.list(UserId(member), null, 50).chats.firstOrNull {
+                    it.id == chat
+                },
+            )
 
             send(owner, chat, "after")
             assertFalse(chatState.state(ChatId(chat), UserId(member), minSeq = null).hidden)
-            assertEquals(chat, chats.list(UserId(member), null, 50).chats.single { it.id == chat }.id)
+            assertEquals(
+                chat,
+                chats.list(UserId(member), null, 50).chats.single {
+                    it.id == chat
+                }.id,
+            )
         }
 
         @Test
@@ -297,14 +313,28 @@ class ChatSequenceTests
             val member = user("seq-paging-member")
             val chat = group(owner, member)
             val edited = send(owner, chat, "edited")
-            val removed = (1..4).map { send(owner, chat, "removed $it") }
+            val removed = (1..4).map {
+                send(owner, chat, "removed $it")
+            }
             mutations.edit(ChatId(chat), UserId(owner), edited, "edited again", 1L)
             deletions.deleteMessages(ChatId(chat), UserId(owner), RequestId(newId()), DeletionScope.EVERYONE, removed)
 
             val first = history.changes(ChatId(chat), UserId(owner), after = 0, limit = 3)
-            assertEquals(listOf("6"), first.changes.map { it.seq })
+            assertEquals(
+                listOf("6"),
+                first.changes.map {
+                    it.seq
+                },
+            )
             val second = history.changes(ChatId(chat), UserId(owner), after = first.nextSeq.toLong(), limit = 4)
-            assertEquals(List(4) { "7" }, second.changes.map { it.seq })
+            assertEquals(
+                List(4) {
+                    "7"
+                },
+                second.changes.map {
+                    it.seq
+                },
+            )
         }
 
         @Test
@@ -329,30 +359,58 @@ class ChatSequenceTests
             assertEquals("3", history.messages(ChatId(chat), UserId(member), null, null, 10).visibilitySeq)
         }
 
-        private fun group(owner: String, member: String): String = chats.createGroup(UserId(owner), "Sequences", listOf(UserId(member))).id
+        private fun group(
+            owner: String,
+            member: String,
+        ): String = chats.createGroup(UserId(owner), "Sequences", listOf(UserId(member))).id
 
-        private fun send(sender: String, chat: String, body: String): MessageId {
+        private fun send(
+            sender: String,
+            chat: String,
+            body: String,
+        ): MessageId {
             val request = newId()
             sends.process(command(sender, request, body, chat = chat))
             return MessageId(sendStatus.status(UserId(sender), RequestId(request)).messageId!!)
         }
 
-        private fun listed(user: String, chat: String): Boolean =
-            chats.list(UserId(user), null, 100).chats.any { it.id == chat }
+        private fun listed(
+            user: String,
+            chat: String,
+        ): Boolean =
+            chats.list(UserId(user), null, 100).chats.any {
+                it.id == chat
+            }
 
-        private fun head(chat: String): Long = column(chat, CHATS.NEXT_SEQUENCE) - 1
+        private fun head(
+            chat: String,
+        ): Long = column(chat, CHATS.NEXT_SEQUENCE) - 1
 
-        private fun column(chat: String, field: TableField<ChatsRecord, Long>): Long = db.fetchValue(field, CHATS.ID.eq(chat))!!
+        private fun column(
+            chat: String,
+            field: TableField<ChatsRecord, Long>,
+        ): Long = db.fetchValue(field, CHATS.ID.eq(chat))!!
 
-        private fun activityAt(chat: String): OffsetDateTime? =
+        private fun activityAt(
+            chat: String,
+        ): OffsetDateTime? =
             db.select(CHATS.LAST_ACTIVITY_AT).from(CHATS).where(CHATS.ID.eq(chat)).fetchSingle().value1()
 
-        private fun memberSeq(chat: String, user: String): Long =
+        private fun memberSeq(
+            chat: String,
+            user: String,
+        ): Long =
             db.fetchValue(CHAT_MEMBERS.MEMBER_SEQ, CHAT_MEMBERS.CHAT_ID.eq(chat).and(CHAT_MEMBERS.USER_ID.eq(user)))!!
 
-        private fun userSeq(user: String): Long = db.fetchValue(USERS.EVENT_SEQ, USERS.ID.eq(user))!!
+        private fun userSeq(
+            user: String,
+        ): Long = db.fetchValue(USERS.EVENT_SEQ, USERS.ID.eq(user))!!
 
-        private fun latest(chat: String, type: String, room: String): JsonNode = mapper.readTree(
+        private fun latest(
+            chat: String,
+            type: String,
+            room: String,
+        ): JsonNode = mapper.readTree(
             db.select(MESSENGER_OUTBOX_EVENTS.PAYLOAD).from(MESSENGER_OUTBOX_EVENTS)
                 .where(eventChatId.eq(chat), eventType.eq(type), MESSENGER_OUTBOX_EVENTS.ROOM.eq(room))
                 .orderBy(MESSENGER_OUTBOX_EVENTS.CREATED_AT.desc(), MESSENGER_OUTBOX_EVENTS.ID.desc())

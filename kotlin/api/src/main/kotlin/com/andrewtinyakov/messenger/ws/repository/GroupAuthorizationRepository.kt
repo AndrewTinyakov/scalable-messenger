@@ -6,5 +6,9 @@ import com.andrewtinyakov.messenger.ws.model.GroupAuthorization
 import java.time.OffsetDateTime
 
 interface GroupAuthorizationRepository {
-    fun findAuthorization(sessionId: SessionId, now: OffsetDateTime, chatIds: List<ChatId>): GroupAuthorization?
+    fun findAuthorization(
+        sessionId: SessionId,
+        now: OffsetDateTime,
+        chatIds: List<ChatId>,
+    ): GroupAuthorization?
 }

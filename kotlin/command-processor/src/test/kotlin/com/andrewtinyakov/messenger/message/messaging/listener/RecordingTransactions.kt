@@ -11,14 +11,23 @@ internal class RecordingTransactions : AbstractPlatformTransactionManager() {
 
     override fun doGetTransaction(): Any = Any()
 
-    override fun doBegin(transaction: Any, definition: TransactionDefinition) {}
+    override fun doBegin(
+        transaction: Any,
+        definition: TransactionDefinition,
+    ) {}
 
-    override fun doCommit(status: DefaultTransactionStatus) {
-        commitFailure?.let { throw it }
+    override fun doCommit(
+        status: DefaultTransactionStatus,
+    ) {
+        commitFailure?.let {
+            throw it
+        }
         commits++
     }
 
-    override fun doRollback(status: DefaultTransactionStatus) {
+    override fun doRollback(
+        status: DefaultTransactionStatus,
+    ) {
         rollbacks++
     }
 }

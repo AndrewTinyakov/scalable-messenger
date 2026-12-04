@@ -22,7 +22,12 @@ class PresenceRedisTests {
     @Test
     fun `presence nodes alone keep the room credentials`() {
         val server = PresenceRedis.server(room, listOf("presence-1:6379")) as RedisClusterConfiguration
-        assertEquals(setOf("presence-1:6379"), server.clusterNodes.map { "${it.host}:${it.port}" }.toSet())
+        assertEquals(
+            setOf("presence-1:6379"),
+            server.clusterNodes.map {
+                "${it.host}:${it.port}"
+            }.toSet(),
+        )
         assertEquals("room", String(server.password.get()))
     }
 

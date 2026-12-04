@@ -6,11 +6,15 @@ internal class RecordingObserver<T> : StreamObserver<T> {
     var value: T? = null
     var error: Throwable? = null
 
-    override fun onNext(response: T) {
+    override fun onNext(
+        response: T,
+    ) {
         value = response
     }
 
-    override fun onError(error: Throwable) {
+    override fun onError(
+        error: Throwable,
+    ) {
         this.error = error
     }
 

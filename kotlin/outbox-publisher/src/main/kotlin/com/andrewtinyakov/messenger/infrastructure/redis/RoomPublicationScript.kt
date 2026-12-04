@@ -26,21 +26,31 @@ internal class RoomPublicationScript(
     private val properties: RedisRoomProperties,
     private val groupMembers: (chatId: String) -> List<String>,
 ) {
-    private val script = DefaultRedisScript<String>().apply {
-        setLocation(ClassPathResource("redis/publish-room-event.lua"))
-        resultType = String::class.java
-    }
+    private val script = DefaultRedisScript<String>()
+        .apply {
+            setLocation(ClassPathResource("redis/publish-room-event.lua"))
+            resultType = String::class.java
+        }
     private val livePublishScript = DefaultRedisScript<Long>("return redis.call('SPUBLISH',KEYS[1],ARGV[1])", Long::class.java)
     private val streamIdPattern = Regex("[0-9]+-[0-9]+")
 
-    fun publish(message: OutboxMessage): Mono<String> {
-        require(message.room.length <= MAX_ROOM_LENGTH && message.room.none { it.isWhitespace() || it == '{' || it == '}' })
-        return appendAndPublish(message, publicationOptions(message), latestPublication(message)).flatMap { streamId ->
-            publishPresenceRevocation(message).thenReturn(streamId)
-        }
+    fun publish(
+        message: OutboxMessage,
+    ): Mono<String> {
+        require(
+            message.room.length <= MAX_ROOM_LENGTH && message.room.none {
+                it.isWhitespace() || it == '{' || it == '}'
+            },
+        )
+        return appendAndPublish(message, publicationOptions(message), latestPublication(message))
+            .flatMap { streamId ->
+                publishPresenceRevocation(message).thenReturn(streamId)
+            }
     }
 
-    private fun publicationOptions(message: OutboxMessage) = RoomPublicationOptions(
+    private fun publicationOptions(
+        message: OutboxMessage,
+    ) = RoomPublicationOptions(
         version = 1,
         room = message.room,
         eventId = message.id.value,
@@ -49,10 +59,16 @@ internal class RoomPublicationScript(
         historyMaxBytes = properties.historyMaxBytes,
         historySeconds = properties.historySeconds,
         idleTtlSeconds = properties.idleTtlSeconds,
-        groupPublicationOrder = message.groupPublicationOrder?.also { require(it > 0) }?.toString(),
+        groupPublicationOrder = message.groupPublicationOrder?.also {
+            require(it > 0)
+        }?.toString(),
     )
 
-    private fun appendAndPublish(message: OutboxMessage, options: RoomPublicationOptions, latest: String?): Mono<String> {
+    private fun appendAndPublish(
+        message: OutboxMessage,
+        options: RoomPublicationOptions,
+        latest: String?,
+    ): Mono<String> {
         val prefix = "messenger:{${message.room}}"
         val keys = listOf("$prefix:stream", "$prefix:epoch", "$prefix:live", "$prefix:history-bytes")
         val arguments = listOf(message.payload, mapper.writeValueAsString(options), message.replayPayload ?: message.payload)
@@ -68,14 +84,23 @@ internal class RoomPublicationScript(
             } else {
                 arguments + latest
             },
-        ).single().doOnNext { check(streamIdPattern.matches(it)) { "Redis returned an invalid stream ID" } }
+        ).single()
+            .doOnNext {
+                check(streamIdPattern.matches(it)) {
+                    "Redis returned an invalid stream ID"
+                }
+            }
     }
 
-    private fun latestPublication(message: OutboxMessage): String? {
+    private fun latestPublication(
+        message: OutboxMessage,
+    ): String? {
         if (!RoomAddress.isGroup(message.room)) {
             return null
         }
-        message.latestPayload?.let { return it }
+        message.latestPayload?.let {
+            return it
+        }
         val event = mapper.readTree(message.payload)
         val publication = when (event.path("type").asText()) {
             RoomEventType.MESSAGE_SAVED.value -> LatestPublicationV1(
@@ -96,19 +121,29 @@ internal class RoomPublicationScript(
         return mapper.writeValueAsString(publication)
     }
 
-    private fun publishPresenceRevocation(message: OutboxMessage): Mono<Void> = revokedUsers(message).flatMapMany { users ->
-        Flux.fromIterable(users.groupBy(PresenceBuckets::of).entries)
-            .concatMapIterable { (bucket, ids) -> ids.chunked(MAX_REVOKED_PER_MESSAGE).map { bucket to it } }
-            .flatMap({ (bucket, ids) ->
-                presenceRedis.execute(
-                    livePublishScript,
-                    listOf(PresenceBuckets.channel(bucket)),
-                    listOf(mapper.writeValueAsString(mapOf("r" to ids))),
-                )
-            }, REVOCATION_CONCURRENCY)
-    }.then()
+    private fun publishPresenceRevocation(
+        message: OutboxMessage,
+    ): Mono<Void> = revokedUsers(message)
+        .flatMapMany { users ->
+            Flux.fromIterable(users.groupBy(PresenceBuckets::of).entries)
+                .concatMapIterable { (bucket, ids) ->
+                    ids.chunked(MAX_REVOKED_PER_MESSAGE)
+                        .map {
+                            bucket to it
+                        }
+                }
+                .flatMap({ (bucket, ids) ->
+                    presenceRedis.execute(
+                        livePublishScript,
+                        listOf(PresenceBuckets.channel(bucket)),
+                        listOf(mapper.writeValueAsString(mapOf("r" to ids))),
+                    )
+                }, REVOCATION_CONCURRENCY)
+        }.then()
 
-    private fun revokedUsers(message: OutboxMessage): Mono<List<String>> {
+    private fun revokedUsers(
+        message: OutboxMessage,
+    ): Mono<List<String>> {
         val event = mapper.readTree(message.payload)
         val type = event.path("type").asText()
         return when {
@@ -117,7 +152,9 @@ internal class RoomPublicationScript(
             }
 
             type == RoomEventType.CHAT_DELETED.value && RoomAddress.isGroup(message.room) -> {
-                Mono.fromCallable { groupMembers(event.path("chatId").asText()) }.subscribeOn(Schedulers.boundedElastic())
+                Mono.fromCallable {
+                    groupMembers(event.path("chatId").asText())
+                }.subscribeOn(Schedulers.boundedElastic())
             }
 
             else -> {

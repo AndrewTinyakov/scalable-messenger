@@ -10,13 +10,22 @@ internal class FailingTransactionManager(
 ) : AbstractPlatformTransactionManager() {
     override fun doGetTransaction(): Any = Any()
 
-    override fun doBegin(transaction: Any, definition: TransactionDefinition) = fail("begin")
+    override fun doBegin(
+        transaction: Any,
+        definition: TransactionDefinition,
+    ) = fail("begin")
 
-    override fun doCommit(status: DefaultTransactionStatus) = fail("commit")
+    override fun doCommit(
+        status: DefaultTransactionStatus,
+    ) = fail("commit")
 
-    override fun doRollback(status: DefaultTransactionStatus) = fail("rollback")
+    override fun doRollback(
+        status: DefaultTransactionStatus,
+    ) = fail("rollback")
 
-    private fun fail(phase: String) {
+    private fun fail(
+        phase: String,
+    ) {
         if (failure == phase) {
             throw TransactionSystemException("controlled $phase failure")
         }

@@ -22,8 +22,12 @@ class ReplicaRoutingDataSource(
         null
     }
 
-    fun <T> onReplica(block: () -> T): T {
-        check(onReplica.get() == null) { "Replica routing cannot be nested" }
+    fun <T> onReplica(
+        block: () -> T,
+    ): T {
+        check(onReplica.get() == null) {
+            "Replica routing cannot be nested"
+        }
         onReplica.set(true)
         return try {
             block()

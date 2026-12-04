@@ -56,7 +56,7 @@ The query and transaction timers use `entrypoint_kind`, `entrypoint` and `outcom
 | messenger_database_transaction_phase_seconds, active | afterBegin until beforeCommit or beforeRollback. Includes application work and precompletion synchronizations. |
 | messenger_database_transaction_phase_seconds, commit or rollback | The corresponding listener callback pair. Commit includes observed postcommit/completion synchronizations. These are not direct JDBC commit or WAL fsync timers. |
 | hikaricp_connections_acquire_seconds | Time acquiring a pooled connection. Compare p95/p99 with pending borrowers, timeout rate and active/max utilization. |
-| hikaricp_connections_usage_seconds | Checkout through return to the pool. Each publisher holds a LISTEN connection, which adds one active connection and can eventually record a long usage sample. Usage is not transaction duration. |
+| hikaricp_connections_usage_seconds | Checkout through return to the pool. The publisher's LISTEN connection is opened outside the pool and is not counted. Usage is not transaction duration. |
 
 Application histograms have explicit boundaries at 1, 5, 10, 25, 50, 100, 250 and 500 milliseconds, then 1, 2.5, 5 and 10 seconds. Histogram quantiles are estimates. Never add query, phase, pool or transaction percentiles. The metrics describe observed time, not database CPU consumption or end-to-end delivery latency. No performance improvement or overhead budget has been measured for this instrumentation.
 

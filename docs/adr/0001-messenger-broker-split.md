@@ -16,7 +16,7 @@ RabbitMQ was chosen because Redis replication can lose an acknowledged command d
 
 ## Publisher wakeups and completion
 
-The writer schedules a PostgreSQL `NOTIFY` after commit. This keeps the notification's commit lock outside the transaction that enqueues durable events. Each process coalesces signals into one running notification and at most one pending notification. Notifications carry no data and use a separate transaction with `synchronous_commit=off`. Publishers poll for committed outbox rows if a notification is lost.
+The writer schedules a PostgreSQL `NOTIFY` after commit. This keeps the notification's commit lock outside the transaction that enqueues durable events. Each process coalesces signals into one running notification and at most one pending notification. Notifications carry no data and use a separate transaction with `synchronous_commit=off`. Publishers poll for committed outbox rows if a notification is lost. Each publisher runs one claim loop on the poll interval through the pooled connection. A separate thread owns the direct `LISTEN` connection and wakes the claim loop early through a single coalesced signal. Its connect and statement waits use JDBC timeouts. PgJDBC drops the read timeout after the first byte of a notification, so a watchdog aborts any listener read that outlives the poll interval plus twice `listen-timeout`, and an idle connection is probed once per `listen-timeout`. A listener that cannot connect, hangs or reconnects only loses early wakeups, and a failing claim leaves a healthy listener connected.
 
 When a room finishes, the publisher commits its completion with any others already waiting. Rooms still publishing can finish independently. If a shared completion commit fails, the publisher retries each room individually so a lost lease only retains that room's outbox rows.
 
@@ -25,6 +25,8 @@ The publisher looks up sender names once per batch to build each group's compact
 ## Ordered send envelopes
 
 A burst of sends to one conversation can travel as one `send_batch` frame and one RabbitMQ command, the send envelope, instead of one frame and one command per message. The gateway publishes the whole envelope on the target's partition and reports `queued` for each item after one publisher confirm. The processor decodes it by its AMQP type, expands it to the per-item commands, and runs them through the existing batch transaction, so request deduplication, membership checks, per-item rejection and the single transaction with consecutive chat sequences are unchanged. The envelope is acknowledged after that commit.
+
+The processor checks the body of every send, single or enveloped, for text PostgreSQL cannot store, an embedded NUL, before any sequence is allocated or a direct chat is created. Such a send is rejected with the existing `PROCESSING_FAILED` reason, so its neighbours commit and older clients decode the result. A forward is exempt because it saves the stored source body. An edit with such a body fails field validation.
 
 If the transaction fails, the processor resolves the items one at a time in envelope order and stops at the first failure, so a later item never commits ahead of an earlier one. Redelivery then repeats the committed items as duplicates and continues from the failed one. An envelope that exhausts its delivery limit rejects each item that still has no result with `PROCESSING_FAILED`, in order. Results, events and `/sends` status stay per request ID, so a client reconciles an envelope item by item and resends only the unresolved suffix.
 

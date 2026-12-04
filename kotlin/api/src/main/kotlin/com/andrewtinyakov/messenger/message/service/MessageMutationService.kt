@@ -103,8 +103,8 @@ class MessageMutationService(
     }
 
     private fun requireValidBody(body: String) {
-        if (body.isBlank() || body.codePointCount(0, body.length) !in 1..Message.MAX_BODY_LENGTH) {
-            invalidInput("body", "body must contain 1 to ${Message.MAX_BODY_LENGTH} characters and cannot be blank")
+        if (body.isBlank() || body.codePointCount(0, body.length) !in 1..Message.MAX_BODY_LENGTH || !Message.isStorable(body)) {
+            invalidInput("body", "body must contain 1 to ${Message.MAX_BODY_LENGTH} characters, cannot be blank and cannot contain NUL")
         }
     }
 

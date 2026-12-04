@@ -32,6 +32,9 @@ data class Message(
         const val MAX_BODY_LENGTH = 4000
         const val PREVIEW_LENGTH = 160
         const val MAX_LOOKUP_IDS = 100
+        private const val UNSTORABLE_CHARACTER = '\u0000'
+
+        fun isStorable(body: String): Boolean = UNSTORABLE_CHARACTER !in body
     }
 }
 

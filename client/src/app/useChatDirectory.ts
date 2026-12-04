@@ -90,7 +90,6 @@ export function useChatDirectory({
   const rowRemovalsRef = useRef(new Map<string, number>())
   const refreshGenerationRef = useRef(0)
   const requestGenerationRef = useRef(0)
-  const appliedDirectoryGenerationRef = useRef(0)
   const previewGenerationsRef = useRef(new Map<string, number>())
   const preferenceGenerationsRef = useRef(new Map<string, number>())
   const refreshRequestRef = useRef<{
@@ -100,6 +99,7 @@ export function useChatDirectory({
   } | null>(null)
   const refreshSuccessRef = useRef(0)
   const activeRef = useRef(true)
+  const sessionGenerationRef = useRef(0)
   const optimisticReads = useRef(new Map<string, { through: string; pending: boolean }>())
   const failedReads = useRef(new Set<string>())
   const applyOptimisticRead = useCallback(
@@ -216,8 +216,9 @@ export function useChatDirectory({
     activeRef.current = true
     return () => {
       activeRef.current = false
+      sessionGenerationRef.current += 1
       refreshGenerationRef.current += 1
-      appliedDirectoryGenerationRef.current = ++requestGenerationRef.current
+      requestGenerationRef.current += 1
       refreshRequestRef.current = null
     }
   }, [sessionApi])
@@ -317,7 +318,6 @@ export function useChatDirectory({
               ),
             ]
         merged.sort(compareChats)
-        appliedDirectoryGenerationRef.current = requestGeneration
         for (const chat of fresh) {
           const cached = fallback?.chatId === chat.id ? fallback.cached : null
           if (!installedFromPage.has(chat.id)) continue
@@ -536,14 +536,15 @@ export function useChatDirectory({
   )
   const refreshChatSummary = useCallback(
     async function refreshSummary(chatId: string) {
+      const session = sessionGenerationRef.current
       for (let attempt = 0; attempt < 2; attempt++) {
         const generation = rowRemovalsRef.current.get(chatId)
         const requestGeneration = ++requestGenerationRef.current
         const chat = await sessionApi.chat(chatId)
         if (
           !activeRef.current ||
-          generation !== rowRemovalsRef.current.get(chatId) ||
-          requestGeneration < appliedDirectoryGenerationRef.current
+          session !== sessionGenerationRef.current ||
+          generation !== rowRemovalsRef.current.get(chatId)
         )
           return
         const [superseded] = installSummaries([{ ...chat, id: chatId }], requestGeneration)

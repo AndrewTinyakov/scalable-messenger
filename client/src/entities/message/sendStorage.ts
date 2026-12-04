@@ -81,6 +81,20 @@ export interface SendSnapshot {
   sends: PendingSend[]
   retired: string[]
   legacyImports: string[]
+  discardedTargets: [string, number][]
+  legacyArray?: true
+}
+
+function isDiscardedTarget(value: unknown): value is [string, number] {
+  if (!Array.isArray(value) || value.length !== 2) return false
+  const [target, cutoff] = value
+  return (
+    (isId(target) ||
+      (typeof target === 'string' && target.startsWith('draft:') && isId(target.slice(6)))) &&
+    typeof cutoff === 'number' &&
+    Number.isSafeInteger(cutoff) &&
+    cutoff >= 0
+  )
 }
 
 function storedSends(parsed: unknown): PendingSend[] {
@@ -105,7 +119,13 @@ export function readSendSnapshot(
     const parsed: unknown = JSON.parse(value)
     if (Array.isArray(parsed)) {
       const sends = storedSends(parsed)
-      return { sends, retired: [], legacyImports: sends.map((send) => send.requestId) }
+      return {
+        sends,
+        retired: [],
+        legacyImports: sends.map((send) => send.requestId),
+        discardedTargets: [],
+        legacyArray: true,
+      }
     }
     if (!isRecord(parsed) || parsed.version !== SEND_SNAPSHOT_VERSION) return null
     return {
@@ -114,6 +134,9 @@ export function readSendSnapshot(
         ? parsed.retired.filter(isId).slice(-MAX_RETIRED_SENDS)
         : [],
       legacyImports: Array.isArray(parsed.legacyImports) ? parsed.legacyImports.filter(isId) : [],
+      discardedTargets: Array.isArray(parsed.discardedTargets)
+        ? parsed.discardedTargets.filter(isDiscardedTarget)
+        : [],
     }
   } catch {
     return null
@@ -127,7 +150,13 @@ export function writeSendSnapshot(
 ): boolean {
   try {
     const sends = snapshot.sends.filter((send) => send.status !== 'saved')
-    if (!sends.length && !snapshot.retired.length && !snapshot.legacyImports.length)
+    if (snapshot.legacyArray) storage.setItem(key, JSON.stringify(sends))
+    else if (
+      !sends.length &&
+      !snapshot.retired.length &&
+      !snapshot.legacyImports.length &&
+      !snapshot.discardedTargets.length
+    )
       storage.removeItem(key)
     else
       storage.setItem(key, JSON.stringify({ ...snapshot, version: SEND_SNAPSHOT_VERSION, sends }))
@@ -150,6 +179,7 @@ export function clearSendSnapshot(storage: SendStorage, key: string): boolean {
           sends: [],
           retired: [],
           legacyImports: [],
+          discardedTargets: [],
         }),
       )
       return true

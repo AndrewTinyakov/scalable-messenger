@@ -378,6 +378,81 @@ describe('send queues across tabs', () => {
     expect(reopened.requests.list()).toEqual([])
   })
 
+  it('applies a confirmed discard to older intents in queues it acquires later', async () => {
+    const { tab } = device()
+    const source = tab('a', { isConnected: () => false })
+    const other = tab('b')
+    await settle()
+    source.requests.start(chatId, 'before removal')
+    await settle()
+    expect(other.requests.list()).toEqual([])
+    other.requests.forget(chatId)
+    source.requests.close()
+    await settle()
+    expect(other.requests.list()).toEqual([])
+    expect(other.sent).toEqual([])
+    other.requests.start(chatId, 'after rejoin')
+    expect(other.sent.map((send) => send.body)).toEqual(['after rejoin'])
+  })
+
+  it('checks a retiring adopter before restoring a source it could not clear', async () => {
+    const { tab, values } = device()
+    const source = tab('a', { isConnected: () => false })
+    await settle()
+    source.requests.start(chatId, 'do not restore')
+    const storage = memoryStorage(values)
+    const adopter = tab('b', {
+      storage: {
+        ...storage,
+        setItem: (keyName, value) => {
+          if (keyName === key('a')) throw new Error('source write denied')
+          storage.setItem(keyName, value)
+        },
+        removeItem: (keyName) => {
+          if (keyName === key('a')) throw new Error('source deletion denied')
+          storage.removeItem(keyName)
+        },
+      },
+      isConnected: () => false,
+    })
+    await settle()
+    source.requests.close()
+    await settle()
+    adopter.requests.forget(chatId)
+    expect(storedSends(values, key('a'))).toHaveLength(1)
+    expect(storedSends(values, key('b'))).toEqual([])
+    adopter.requests.close()
+    source.requests.open()
+    await settle()
+    expect(source.requests.list()).toEqual([])
+    expect(storedSends(values, key('a'))).toEqual([])
+  })
+
+  it('shrinks the legacy array in its existing format when migration exceeds quota', async () => {
+    const { tab, values } = device()
+    const original = Array.from({ length: 20 }, (_, index) =>
+      legacy(id(901 + index), 'sending', index === 0 ? chatId : otherChatId),
+    )
+    const legacyKey = `${PREFIX}.pending`
+    const json = JSON.stringify(original)
+    values.set(legacyKey, json)
+    const storage = memoryStorage(values)
+    const adopter = tab('b', {
+      storage: {
+        ...storage,
+        setItem: (name, value) => {
+          if (value.length > json.length) throw new DOMException('full', 'QuotaExceededError')
+          storage.setItem(name, value)
+        },
+      },
+      isConnected: () => false,
+    })
+    await settle()
+    expect(adopter.requests.list()).toHaveLength(20)
+    adopter.requests.forget(chatId)
+    expect(JSON.parse(values.get(legacyKey)!)).toEqual(original.slice(1))
+  })
+
   it('keeps a queue it could not durably take over locked until it stores the requests', async () => {
     const { values, locks, tab } = device()
     const first = tab('a')

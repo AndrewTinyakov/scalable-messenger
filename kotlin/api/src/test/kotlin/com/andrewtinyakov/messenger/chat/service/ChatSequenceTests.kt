@@ -217,6 +217,25 @@ class ChatSequenceTests
         }
 
         @Test
+        fun `a removed member's state lookup is not found even with a stale minimum sequence`() {
+            val owner = user("seq-removed-owner")
+            val member = user("seq-removed-member")
+            val chat = group(owner, member)
+            send(owner, chat, "one")
+            assertEquals("1", chatState.state(ChatId(chat), UserId(member), minSeq = 0L, minMemberSeq = 0L).lastSeq)
+
+            membership.removeMember(ChatId(chat), UserId(owner), UserId(member))
+
+            assertEquals(
+                HttpStatus.NOT_FOUND,
+                assertThrows(ApiException::class.java) {
+                    chatState.state(ChatId(chat), UserId(member), minSeq = 1L, minMemberSeq = 0L)
+                }.status,
+            )
+            assertEquals("2", chatState.state(ChatId(chat), UserId(owner), minSeq = null).lastSeq)
+        }
+
+        @Test
         fun `a hidden chat resurfaces on a later message but not on a later shared event`() {
             val owner = user("seq-hidden-owner")
             val member = user("seq-hidden-member")

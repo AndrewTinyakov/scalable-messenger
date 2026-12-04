@@ -24,6 +24,11 @@ class ReadTransactions(
 
     fun <T> primary(snapshot: Boolean = false, block: () -> T): T = read(snapshot, block)
 
+    fun <T> primaryStatement(block: () -> T): T {
+        check(!TransactionSynchronizationManager.isActualTransactionActive()) { "A primary statement must start outside a transaction" }
+        return block()
+    }
+
     fun <T : Any> replica(snapshot: Boolean = false, block: () -> T?): T? {
         val route = replicaRoute?.takeIf { it.available() } ?: return null.also { metrics.replicaRead(ReplicaReadOutcome.UNAVAILABLE) }
         check(!TransactionSynchronizationManager.isActualTransactionActive()) { "A replica read must start outside a transaction" }

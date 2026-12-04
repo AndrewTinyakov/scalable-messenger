@@ -38,6 +38,8 @@ A chat sequence reveals how many shared events a viewer cannot see, for example 
 
 The service owns freshness. A client sends the highest chat sequence it holds as `minSeq`. `/state` accepts a replica result only when the replica's chat head is at least that high, and otherwise reads the primary once. Every replica read is counted by outcome: served, rejected, unavailable or failed.
 
+`primaryStatement { }` runs its block on the primary outside any transaction, so a single statement auto-commits. One statement already reads from one snapshot, so `/state` reads the primary this way: the membership join and every counter come from the same snapshot, and the request holds its pooled and PgBouncer connections only for that statement. Dropping `BEGIN` and `COMMIT` also saves the commit round trip. Reads of several statements that must agree use `primary(snapshot = true) { }`. `primaryStatement` refuses to run inside a transaction, which also keeps it off the replica route.
+
 These reads stay on the primary, because they must reflect current state:
 - gateway authorization;
 - sessions;

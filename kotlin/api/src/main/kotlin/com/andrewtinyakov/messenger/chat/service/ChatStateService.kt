@@ -20,7 +20,7 @@ class ChatStateService(
         } else {
             reads.replica { chatStateRepository.find(chatId, userId)?.takeIf { it.lastSeq >= minSeq && it.memberSeq >= minMemberSeq } }
         }
-        val state = fromReplica ?: reads.primary { chatStateRepository.find(chatId, userId) }
+        val state = fromReplica ?: reads.primaryStatement { chatStateRepository.find(chatId, userId) }
         return state?.toResponse() ?: notFound()
     }
 }

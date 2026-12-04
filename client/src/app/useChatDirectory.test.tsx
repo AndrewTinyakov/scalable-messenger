@@ -149,6 +149,22 @@ it('repairs a failed read across a new message without leaving an exact optimist
   expect(directory.chats[0]).toMatchObject({ unreadCount: 3, unreadEstimated: undefined })
 })
 
+it('installs a direct unread repair even when another chat is removed', async () => {
+  const response = deferred<Chat>()
+  const unrelated = { ...older, id: 'unrelated' }
+  chats.mockResolvedValueOnce({ chats: [older, unrelated], nextCursor: null })
+  await act(async () => directory.refreshChats())
+  chat.mockReturnValueOnce(response.promise)
+  await act(async () => {
+    directory.markRead(older.id, '2')
+    directory.settleRead(older.id)
+    directory.removeChat(unrelated.id)
+    response.resolve(older)
+  })
+  expect(directory.chats).toHaveLength(1)
+  expect(directory.chats[0]).toMatchObject({ unreadCount: 2, unreadEstimated: undefined })
+})
+
 it('discards a superseded summary completed after the newer summary', async () => {
   const first = deferred<Chat>()
   const second = deferred<Chat>()

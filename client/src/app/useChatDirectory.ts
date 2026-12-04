@@ -87,6 +87,7 @@ export function useChatDirectory({
   const chatsRef = useRef(chats)
   const removedChatRef = useRef(new Set<string>())
   const removalGenerationRef = useRef(0)
+  const rowRemovalsRef = useRef(new Map<string, number>())
   const refreshGenerationRef = useRef(0)
   const requestGenerationRef = useRef(0)
   const appliedDirectoryGenerationRef = useRef(0)
@@ -536,12 +537,12 @@ export function useChatDirectory({
   const refreshChatSummary = useCallback(
     async function refreshSummary(chatId: string) {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const generation = removalGenerationRef.current
+        const generation = rowRemovalsRef.current.get(chatId)
         const requestGeneration = ++requestGenerationRef.current
         const chat = await sessionApi.chat(chatId)
         if (
           !activeRef.current ||
-          generation !== removalGenerationRef.current ||
+          generation !== rowRemovalsRef.current.get(chatId) ||
           requestGeneration < appliedDirectoryGenerationRef.current
         )
           return
@@ -782,6 +783,7 @@ export function useChatDirectory({
     clearTimeout(estimateTimers.current.get(chatId))
     estimateTimers.current.delete(chatId)
     removalGenerationRef.current += 1
+    rowRemovalsRef.current.set(chatId, removalGenerationRef.current)
     const remaining = chatsRef.current.filter((chat) => chat.id !== chatId)
     chatsRef.current = remaining
     setChats(remaining)

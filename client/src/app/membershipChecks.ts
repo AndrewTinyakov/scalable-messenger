@@ -52,8 +52,8 @@ export class MembershipChecks {
     if (position) {
       const previous = positions.get(position.room)
       const next = BigInt(position.sequence)
-      newerRemoval = previous !== undefined && next > previous
-      if (previous === undefined || newerRemoval) positions.set(position.room, next)
+      newerRemoval = previous === undefined || next > previous
+      if (newerRemoval) positions.set(position.room, next)
     }
     if (existing && !newerRemoval && runtime.evidence(chatId).joined <= existing.removedAt) return
     const removedAt = runtime.beginRowRequest()
@@ -127,6 +127,8 @@ export class MembershipChecks {
   private async run(chatId: string, check: Check, reuseRefresh: boolean): Promise<void> {
     check.phase = 'checking'
     if (reuseRefresh) {
+      await Promise.resolve()
+      if (this.closed || this.checks.get(chatId) !== check) return
       await this.runtime().refreshChats()
       if (this.closed || this.settle(chatId, check)) return
     }

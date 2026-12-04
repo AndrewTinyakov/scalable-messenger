@@ -249,6 +249,36 @@ describe('send queues across tabs', () => {
     expect(values.has(`${PREFIX}.pending`)).toBe(true)
   })
 
+  it('dispatches memory-only intents when requesting its own lock fails', async () => {
+    const { tab, values } = device()
+    values.set(`${PREFIX}.pending`, JSON.stringify([legacy(id(901))]))
+    const instance = tab('a', { locks: { claim: async () => null } })
+    instance.requests.start(chatId, 'send without ownership')
+    await settle()
+    expect(instance.sent.map((send) => send.body)).toEqual(['send without ownership'])
+    expect(instance.persistence).toEqual(['memory'])
+    expect(values.has(key('a'))).toBe(false)
+    expect(values.has(`${PREFIX}.pending`)).toBe(true)
+  })
+
+  it('retains new startup intents without reclaiming a queue another tab took over', async () => {
+    const { tab, values } = device()
+    const first = tab('a')
+    await settle()
+    first.requests.start(chatId, 'old owner')
+    const original = first.requests.list()[0].requestId
+    const waiting = tab('b')
+    await settle()
+    first.requests.close()
+    first.requests.open()
+    first.requests.start(otherChatId, 'new during startup')
+    await settle()
+    expect(storedSends(values, key('b')).map((send) => send.requestId)).toEqual([original])
+    expect(first.requests.list().map((send) => send.body)).toEqual(['new during startup'])
+    expect(first.sent.filter((send) => send.requestId === original)).toHaveLength(1)
+    expect(waiting.sent.map((send) => send.requestId)).toEqual([original])
+  })
+
   it('warns when a discard cannot be recorded and removes the obsolete snapshot when it can', async () => {
     const { tab, values } = device()
     const storage = memoryStorage(values)
@@ -275,6 +305,77 @@ describe('send queues across tabs', () => {
     await settle()
     expect(reopened.requests.list()).toEqual([])
     expect(reopened.sent).toEqual([])
+  })
+
+  it('removes a discarded request from a smaller durable snapshot while a larger rewrite fails', async () => {
+    const { tab, values } = device()
+    const storage = memoryStorage(values)
+    let maxSize = Infinity
+    const first = tab('a', {
+      storage: {
+        ...storage,
+        setItem: (key, value) => {
+          if (value.length > maxSize) throw new DOMException('full', 'QuotaExceededError')
+          storage.setItem(key, value)
+        },
+      },
+    })
+    await settle()
+    first.requests.start(chatId, 'remove this')
+    first.requests.start(otherChatId, 'keep this')
+    maxSize = values.get(key('a'))!.length
+    first.requests.start(otherChatId, 'x'.repeat(maxSize))
+    first.requests.forget(chatId)
+    expect(storedSends(values, key('a')).map((send) => send.body)).toEqual(['keep this'])
+    expect(first.requests.persistenceState()).toBe('memory')
+  })
+
+  it('clears a source snapshot after a durable transfer even when key deletion fails', async () => {
+    const { tab, values } = device()
+    const source = tab('a')
+    await settle()
+    source.requests.start(chatId, 'transferred')
+    const storage = memoryStorage(values)
+    const adopter = tab('b', {
+      storage: {
+        ...storage,
+        removeItem: (name) => {
+          if (name === key('a')) throw new DOMException('denied', 'SecurityError')
+          storage.removeItem(name)
+        },
+      },
+    })
+    await settle()
+    source.requests.close()
+    await settle()
+    expect(storedSends(values, key('a'))).toEqual([])
+    expect(storedSends(values, key('b')).map((send) => send.body)).toEqual(['transferred'])
+    expect(adopter.requests.persistenceState()).toBe('durable')
+  })
+
+  it('removes a discarded intent from its still-locked source when transfer writes fail', async () => {
+    const { tab, values } = device()
+    const source = tab('a')
+    await settle()
+    source.requests.start(chatId, 'remove after takeover')
+    const adopter = tab('b', {
+      storage: {
+        ...memoryStorage(values),
+        setItem: () => {
+          throw new DOMException('full', 'QuotaExceededError')
+        },
+      },
+    })
+    await settle()
+    source.requests.close()
+    await settle()
+    expect(adopter.requests.list()).toHaveLength(1)
+    adopter.requests.forget(chatId)
+    adopter.requests.close()
+    const reopened = tab('c')
+    await settle()
+    expect(reopened.sent).toEqual([])
+    expect(reopened.requests.list()).toEqual([])
   })
 
   it('keeps a queue it could not durably take over locked until it stores the requests', async () => {

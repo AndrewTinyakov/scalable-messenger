@@ -137,6 +137,28 @@ export function writeSendSnapshot(
   }
 }
 
+export function clearSendSnapshot(storage: SendStorage, key: string): boolean {
+  try {
+    storage.removeItem(key)
+    return true
+  } catch {
+    try {
+      storage.setItem(
+        key,
+        JSON.stringify({
+          version: SEND_SNAPSHOT_VERSION,
+          sends: [],
+          retired: [],
+          legacyImports: [],
+        }),
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
 export function retire(retired: string[], requestIds: Iterable<string>): string[] {
   const next = [...retired]
   const known = new Set(next)

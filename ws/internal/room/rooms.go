@@ -147,7 +147,7 @@ func (r *Rooms) Join(ctx context.Context, connection Recipient, name, chatID, ep
 				return errMembershipLeft
 			}
 			frame, err := protocol.NewEventFrame(item.Event)
-			if err != nil || !enqueueFrame(connection, frame) {
+			if err != nil || !enqueueJoinReplay(connection, frame) {
 				r.leaveMember(connection, entry, member)
 				return errors.New("slow client")
 			}

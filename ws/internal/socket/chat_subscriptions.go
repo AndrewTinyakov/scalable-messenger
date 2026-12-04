@@ -124,12 +124,13 @@ func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *gro
 		connection.mu.Unlock()
 		return false
 	}
+	hadGroup := subscriptions.groups[chatID] != nil
 	room, grant := subscriptions.removeLocked(chatID)
 	var notify bool
 	if connection.state != lifecycleClosed {
 		switch notice {
 		case groupRemovalNotice:
-			if room != "" {
+			if hadGroup {
 				subscriptions.holdRemovalNoticeLocked(chatID)
 			}
 		case personalRemovalNotice:
@@ -314,6 +315,23 @@ func (grant *groupGrant) Enqueue(event protocol.Event) bool {
 	frame, err := protocol.NewEventFrame(event)
 	if err != nil {
 		return false
+	}
+	return grant.EnqueueFrame(frame)
+}
+
+func (grant *groupGrant) EnqueueJoinReplay(frame *protocol.EventFrame) bool {
+	event := frame.Event()
+	connection := grant.connection
+	if event.Type == protocol.EventMemberRemoved && event.Room == roomname.Group(grant.chatID) && event.ChatID == grant.chatID && event.MemberID == connection.session.UserID {
+		connection.mu.Lock()
+		pending := connection.subscriptions.groups[grant.chatID] == grant && !grant.authorized()
+		if pending {
+			grant.miss()
+		}
+		connection.mu.Unlock()
+		if pending {
+			return true
+		}
 	}
 	return grant.EnqueueFrame(frame)
 }

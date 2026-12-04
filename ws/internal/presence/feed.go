@@ -222,7 +222,13 @@ func (h *Hub) loadSnapshotsAfterSubscribe(ctx context.Context, ids []string, bac
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := h.awaitBucketSubscriptions(ctx, ids); err != nil {
+	waitCtx, cancel := ctx, func() {}
+	if background {
+		waitCtx, cancel = context.WithTimeout(ctx, h.config.Timeout)
+	}
+	err := h.awaitBucketSubscriptions(waitCtx, ids)
+	cancel()
+	if err != nil {
 		return monitoring.AtCommandStage(monitoring.PresenceFeed, err)
 	}
 	if background {
@@ -230,6 +236,9 @@ func (h *Hub) loadSnapshotsAfterSubscribe(ctx context.Context, ids []string, bac
 			return err
 		}
 		defer h.releaseBackground()
+		dependencyCtx, cancel := context.WithTimeout(ctx, h.config.Timeout)
+		defer cancel()
+		ctx = dependencyCtx
 	}
 	return h.loadSnapshots(ctx, ids)
 }

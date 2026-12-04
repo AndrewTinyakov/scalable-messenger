@@ -20,6 +20,15 @@ func enqueueFrame(sink Recipient, frame *protocol.EventFrame) bool {
 	return sink.Enqueue(frame.Event())
 }
 
+func enqueueJoinReplay(sink Recipient, frame *protocol.EventFrame) bool {
+	if recipient, ok := sink.(interface {
+		EnqueueJoinReplay(*protocol.EventFrame) bool
+	}); ok {
+		return recipient.EnqueueJoinReplay(frame)
+	}
+	return enqueueFrame(sink, frame)
+}
+
 type memberState uint32
 
 const (

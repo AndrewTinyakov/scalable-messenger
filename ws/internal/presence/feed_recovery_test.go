@@ -230,3 +230,33 @@ func TestSnapshotSkipsAFeedThatWentDownBeforeTheRead(t *testing.T) {
 		t.Fatalf("started %d snapshot reads for a down feed", store.snapshots-before)
 	}
 }
+
+func TestQueuedCountRefreshGetsItsOwnRosterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		auth := &fakeAuth{members: map[string][]string{"group": {user(1)}}}
+		config := testConfig()
+		config.Background = 1
+		config.Timeout = 100 * time.Millisecond
+		hub := startHub(t, newFakeStore(), auth, config)
+		bob := newFakeWatcher()
+		if err := hub.WatchOnlineCount(t.Context(), bob, "group"); err != nil {
+			t.Fatal(err)
+		}
+		bob.next(t)
+		if err := hub.acquireBackground(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		hub.Revalidate(bob)
+		synctest.Wait()
+		time.Sleep(2 * config.Timeout)
+		synctest.Wait()
+		hub.releaseBackground()
+		synctest.Wait()
+		auth.mu.Lock()
+		calls := auth.rosterCalls
+		auth.mu.Unlock()
+		if calls != 2 {
+			t.Fatalf("roster calls = %d, want initial watch and queued refresh", calls)
+		}
+	})
+}

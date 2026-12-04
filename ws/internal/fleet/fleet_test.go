@@ -224,7 +224,7 @@ func TestFleetSerializesCountWritesWithAdmissionForTheSameUser(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		stopped := make(chan struct{})
 		go func() {
-			f.Run(ctx)
+			f.writeCounts(ctx)
 			close(stopped)
 		}()
 		defer func() {
@@ -624,4 +624,36 @@ func TestLaterRepairDiscoversHealthyUsersDespiteAFailingSlot(t *testing.T) {
 	if got := store.total("bob"); got != 1 {
 		t.Fatalf("healthy user count = %d, want one repaired count even while alice's slot is down", got)
 	}
+}
+
+func TestRotationWaitsForAnInFlightRepairWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &blockedCountWriteStore{fakeStore: newFakeStore(), writing: make(chan struct{}), resume: make(chan struct{})}
+		f := testFleetWith(store, newFakeState())
+		ctx := t.Context()
+		f.heartbeat(ctx)
+		old := f.ID()
+		if admitted, err := f.Admit(ctx, "bob"); err != nil || !admitted {
+			t.Fatalf("admit = %v, %v", admitted, err)
+		}
+		f.requestRepair()
+		done := make(chan struct{})
+		go func() { defer close(done); f.repairCounts(ctx) }()
+		synctest.Wait()
+		f.Release("bob")
+		f.PresenceFenced(old)
+		rotationCouldStart := f.admissionGate.TryLock()
+		if rotationCouldStart {
+			f.admissionGate.Unlock()
+		}
+		close(store.resume)
+		<-done
+		if rotationCouldStart {
+			t.Fatal("identity rotation could start before the write completed")
+		}
+		f.heartbeat(ctx)
+		if f.ID() == old {
+			t.Fatal("identity did not rotate after the write")
+		}
+	})
 }

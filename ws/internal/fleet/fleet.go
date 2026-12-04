@@ -324,6 +324,8 @@ func (f *Fleet) writeUserCount(ctx context.Context, userID string) error {
 		return err
 	}
 	defer unlock()
+	f.admissionGate.RLock()
+	defer f.admissionGate.RUnlock()
 	f.mu.Lock()
 	id, count := f.id, f.counts[userID]
 	delete(f.dirty, userID)

@@ -87,9 +87,7 @@ func (h *Hub) refreshQueuedCount(wt *watch) bool {
 	}
 	wt.resolving = generation
 	h.mu.Unlock()
-	ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
-	err := h.resolveCount(ctx, wt, chatID, sent, generation, true)
-	cancel()
+	err := h.resolveCount(h.ctx, wt, chatID, sent, generation, true)
 	if errors.Is(err, grpcauth.ErrUnauthorized) {
 		h.mu.Lock()
 		if wt.countGeneration == generation {
@@ -109,15 +107,7 @@ func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent c
 		}
 		h.mu.Unlock()
 	}()
-	if background {
-		if err := h.acquireBackground(ctx); err != nil {
-			return err
-		}
-	}
-	total, members, err := h.auth.OnlineCountMembers(ctx, wt.watcher.PresenceSession(), chatID, h.config.MaxCountGroup)
-	if background {
-		h.releaseBackground()
-	}
+	total, members, err := h.countRoster(ctx, wt.watcher, chatID, background)
 	if err != nil {
 		return monitoring.AtCommandStage(monitoring.PresenceAuthorization, err)
 	}
@@ -148,6 +138,19 @@ func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent c
 	}
 	h.flushWatch(wt)
 	return nil
+}
+
+func (h *Hub) countRoster(ctx context.Context, watcher Watcher, chatID string, background bool) (int, []string, error) {
+	if background {
+		if err := h.acquireBackground(ctx); err != nil {
+			return 0, nil, err
+		}
+		defer h.releaseBackground()
+		dependencyCtx, cancel := context.WithTimeout(ctx, h.config.Timeout)
+		defer cancel()
+		ctx = dependencyCtx
+	}
+	return h.auth.OnlineCountMembers(ctx, watcher.PresenceSession(), chatID, h.config.MaxCountGroup)
 }
 
 func (h *Hub) clearCountLocked(wt *watch) {

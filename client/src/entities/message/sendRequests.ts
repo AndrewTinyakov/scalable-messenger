@@ -241,6 +241,10 @@ export class SendRequests {
     this.disconnected()
   }
 
+  flushPersistence(): void {
+    this.retryPersistence(false)
+  }
+
   pause(chatId: string): void {
     this.paused.add(chatId)
   }

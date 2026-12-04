@@ -2954,6 +2954,39 @@ describe('messenger request coordination', () => {
       JSON.stringify({ [chatId]: '1' }),
     )
   })
+
+  it('saves memory-only sends when the page is hidden before React unmounts', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    const prefix = `relay.${userId}.device.pending.`
+    const storage = dom.window.Storage.prototype
+    const setItem = storage.setItem
+    let full = true
+    const write = vi.spyOn(storage, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (full && key.startsWith(prefix)) throw new DOMException('full', 'QuotaExceededError')
+      setItem.call(this, key, value)
+    })
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+        messenger.sendMessage(chatId, 'recover on close')
+      })
+      const [send] = messenger.pending
+      expect(messenger.pendingPersistence).toBe('memory')
+      full = false
+      await act(async () => {
+        window.dispatchEvent(new dom.window.Event('pagehide'))
+      })
+      const key = Object.keys(localStorage).find((stored) => stored.startsWith(prefix))!
+      expect(JSON.parse(localStorage.getItem(key)!).sends).toEqual([send])
+    } finally {
+      write.mockRestore()
+    }
+  })
 })
 
 describe('ambiguous member removal', () => {

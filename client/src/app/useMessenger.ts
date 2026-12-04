@@ -98,7 +98,12 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
     requests.open()
     setPending(requests.list())
     setPendingPersistence(requests.persistenceState())
-    return () => requests.close()
+    const flush = () => requests.flushPersistence()
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      requests.close()
+    }
   }, [prefix, requests])
 
   const {

@@ -58,6 +58,7 @@ type Fleet struct {
 type countRepair struct {
 	requested bool
 	queue     []string
+	retry     []string
 }
 
 type renewalPhase uint8
@@ -245,6 +246,8 @@ func (f *Fleet) repairCounts(ctx context.Context) {
 	start := f.repair.requested && len(f.repair.queue) == 0
 	if start {
 		f.repair.requested = false
+	} else if len(f.repair.queue) == 0 {
+		f.repair.queue, f.repair.retry = f.repair.retry, nil
 	}
 	id := f.id
 	f.mu.Unlock()
@@ -265,7 +268,7 @@ func (f *Fleet) repairCounts(ctx context.Context) {
 	}
 	f.mu.Lock()
 	if f.id == id {
-		f.repair.queue = append(f.repair.queue, failed...)
+		f.repair.retry = append(f.repair.retry, failed...)
 	}
 	f.mu.Unlock()
 }
@@ -303,8 +306,16 @@ func (f *Fleet) queueRepair(ctx context.Context, id string) {
 		queue = append(queue, userID)
 	}
 	f.mu.Lock()
-	f.repair.queue = append(f.repair.queue, queue...)
-	f.mu.Unlock()
+	defer f.mu.Unlock()
+	if f.id != id {
+		return
+	}
+	for _, userID := range f.repair.retry {
+		if !users[userID] {
+			queue = append(queue, userID)
+		}
+	}
+	f.repair.queue, f.repair.retry = queue, nil
 }
 
 func (f *Fleet) writeUserCount(ctx context.Context, userID string) error {
@@ -374,8 +385,7 @@ func (f *Fleet) renewRegistrationWithAdmissionBlocked(ctx context.Context) bool 
 	f.id = next
 	f.retired = append(f.retired, id)
 	f.renewal = renewalNone
-	f.repair.requested = true
-	f.repair.queue = nil
+	f.repair = countRepair{requested: true}
 	return true
 }
 

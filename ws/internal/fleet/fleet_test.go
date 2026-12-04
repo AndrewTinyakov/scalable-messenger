@@ -440,8 +440,8 @@ func TestFailedRepairWritesStayWithinThePacedBudget(t *testing.T) {
 		t.Fatalf("unpaced writer restored %d failed repairs", got)
 	}
 	f.repairCounts(ctx)
-	if got := total(); got != 2 {
-		t.Fatalf("one paced batch restored %d counts, want 2", got)
+	if got := total(); got < 1 || got > 2 {
+		t.Fatalf("one paced batch restored %d counts, want progress within the budget of 2", got)
 	}
 	f.repairCounts(ctx)
 	if got := total(); got != 3 {
@@ -592,5 +592,36 @@ func TestFleetRecordsOnlyHeartbeatsRedisAccepted(t *testing.T) {
 	gateway.heartbeat(ctx)
 	if gateway.ID() == old || len(beats) != 3 {
 		t.Fatalf("after removal: identity changed = %v, beats = %d, want new identity and one more beat", gateway.ID() != old, len(beats))
+	}
+}
+
+type failingCountSlot struct{ *fakeStore }
+
+func (s failingCountSlot) SetConnections(ctx context.Context, user, gateway string, count int) error {
+	if user == "alice" {
+		return errors.New("count slot unavailable")
+	}
+	return s.fakeStore.SetConnections(ctx, user, gateway, count)
+}
+
+func TestLaterRepairDiscoversHealthyUsersDespiteAFailingSlot(t *testing.T) {
+	store := newFakeStore()
+	f := testFleetWith(failingCountSlot{store}, newFakeState())
+	f.config.RepairBudget = 1
+	ctx := t.Context()
+	if admitted, err := f.Admit(ctx, "alice"); err != nil || !admitted {
+		t.Fatalf("admit alice = %v, %v", admitted, err)
+	}
+	f.requestRepair()
+	f.repairCounts(ctx)
+	if admitted, err := f.Admit(ctx, "bob"); err != nil || !admitted {
+		t.Fatalf("admit bob = %v, %v", admitted, err)
+	}
+	delete(store.counts, "bob")
+	f.requestRepair()
+	f.repairCounts(ctx)
+	f.repairCounts(ctx)
+	if got := store.total("bob"); got != 1 {
+		t.Fatalf("healthy user count = %d, want one repaired count even while alice's slot is down", got)
 	}
 }

@@ -208,9 +208,8 @@ func TestCountWaitingForAFeedLeavesTheBackgroundSlotFree(t *testing.T) {
 	})
 }
 
-func TestSnapshotStartedWhileAFeedIsDownCannotPublishAfterReadiness(t *testing.T) {
-	base := newFakeStore()
-	store := &heldSnapshotStore{fakeStore: base}
+func TestSnapshotSkipsAFeedThatWentDownBeforeTheRead(t *testing.T) {
+	store := newFakeStore()
 	alice := user(1)
 	hub := startHub(t, store, &fakeAuth{}, testConfig())
 	bob := newFakeWatcher()
@@ -218,22 +217,16 @@ func TestSnapshotStartedWhileAFeedIsDownCannotPublishAfterReadiness(t *testing.T
 		t.Fatal(err)
 	}
 	bob.next(t)
-	b := watchedBucket(t, hub, alice)
-	hub.loseBucket(b)
-	base.mu.Lock()
-	store.held, store.entered = make(chan struct{}), make(chan struct{})
-	base.states[alice] = redisroom.PresenceState{Online: true, Version: 9}
-	held := store.held
-	base.mu.Unlock()
-	obsolete := make(chan error, 1)
-	go func() { obsolete <- hub.loadSnapshots(t.Context(), []string{alice}) }()
-	<-store.entered
-	hub.markBucketLive(b)
-	close(held)
-	if err := <-obsolete; err != nil {
+	hub.loseBucket(watchedBucket(t, hub, alice))
+	store.mu.Lock()
+	before := store.snapshots
+	store.mu.Unlock()
+	if err := hub.loadSnapshots(t.Context(), []string{alice}); err != nil {
 		t.Fatal(err)
 	}
-	if state, known := subjectState(hub, alice); known {
-		t.Fatalf("snapshot taken during an outage published %+v after reconnect", state)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.snapshots != before {
+		t.Fatalf("started %d snapshot reads for a down feed", store.snapshots-before)
 	}
 }

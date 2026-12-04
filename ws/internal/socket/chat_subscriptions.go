@@ -22,7 +22,7 @@ type chatSubscriptions struct {
 	groups           map[string]*groupGrant
 	leases           map[string]groupLease
 	leaseSerial      uint64
-	removalFenced    map[string]struct{}
+	removalFenced    map[string]*time.Timer
 }
 
 type groupGrantState uint8
@@ -76,7 +76,7 @@ func newChatSubscriptions(connection *Connection) *chatSubscriptions {
 		subscribeLimiter: server.subscribeLimiter, groupAuthSlots: server.groupAuthSlots,
 		roomCoordinator: server.rooms, metrics: server.metrics,
 		rooms: make(map[string]string), groups: make(map[string]*groupGrant), leases: make(map[string]groupLease),
-		removalFenced: make(map[string]struct{}),
+		removalFenced: make(map[string]*time.Timer),
 	}
 }
 
@@ -98,6 +98,9 @@ func (subscriptions *chatSubscriptions) closeLocked() []*groupGrant {
 	}
 	clear(subscriptions.leases)
 	clear(subscriptions.groups)
+	for _, timer := range subscriptions.removalFenced {
+		timer.Stop()
+	}
 	clear(subscriptions.removalFenced)
 	return grants
 }
@@ -127,12 +130,15 @@ func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *gro
 		switch notice {
 		case groupRemovalNotice:
 			if room != "" {
-				subscriptions.removalFenced[chatID] = struct{}{}
+				subscriptions.holdRemovalNoticeLocked(chatID)
 			}
 		case personalRemovalNotice:
-			_, held := subscriptions.removalFenced[chatID]
-			delete(subscriptions.removalFenced, chatID)
-			notify = held || room != ""
+			timer := subscriptions.removalFenced[chatID]
+			if timer != nil {
+				timer.Stop()
+				delete(subscriptions.removalFenced, chatID)
+			}
+			notify = timer != nil || room != ""
 		}
 	}
 	connection.mu.Unlock()
@@ -140,6 +146,30 @@ func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *gro
 		subscriptions.roomCoordinator.LeaveChat(subscriptions.recipient(grant), room, chatID)
 	}
 	return notify
+}
+
+const removalNoticeWait = time.Second
+
+func (subscriptions *chatSubscriptions) holdRemovalNoticeLocked(chatID string) {
+	if subscriptions.removalFenced[chatID] != nil {
+		return
+	}
+	connection := subscriptions.connection
+	var timer *time.Timer
+	timer = time.AfterFunc(removalNoticeWait, func() {
+		connection.mu.Lock()
+		if subscriptions.removalFenced[chatID] != timer {
+			connection.mu.Unlock()
+			return
+		}
+		delete(subscriptions.removalFenced, chatID)
+		fenced := subscriptions.rooms[chatID] == ""
+		connection.mu.Unlock()
+		if fenced {
+			connection.Enqueue(protocol.Event{Type: protocol.EventSubscriptionExpired, Version: 1, ChatID: chatID})
+		}
+	})
+	subscriptions.removalFenced[chatID] = timer
 }
 
 func (subscriptions *chatSubscriptions) beginGroupAuthorization(chatID string) *groupGrant {

@@ -239,7 +239,8 @@ type bucketMark struct {
 	generation uint64
 }
 
-func (h *Hub) markBucketsLocked(ids []string) map[int]bucketMark {
+func (h *Hub) snapshotTargetsLocked(ids []string) ([]string, map[int]bucketMark) {
+	targets := make([]string, 0, len(ids))
 	marks := make(map[int]bucketMark)
 	for _, id := range ids {
 		s := h.subjects[id]
@@ -247,10 +248,11 @@ func (h *Hub) markBucketsLocked(ids []string) map[int]bucketMark {
 			continue
 		}
 		if b := h.buckets[s.bucket]; b != nil && b.liveLocked() {
+			targets = append(targets, id)
 			marks[s.bucket] = bucketMark{b, b.generation}
 		}
 	}
-	return marks
+	return targets, marks
 }
 
 func (h *Hub) currentLocked(bucketID int, marks map[int]bucketMark) *bucket {
@@ -265,9 +267,12 @@ func (h *Hub) loadSnapshots(ctx context.Context, ids []string) error {
 	for start := 0; start < len(ids); start += h.config.MaxWatched {
 		chunk := ids[start:min(start+h.config.MaxWatched, len(ids))]
 		h.mu.Lock()
-		marks := h.markBucketsLocked(chunk)
+		targets, marks := h.snapshotTargetsLocked(chunk)
 		h.mu.Unlock()
-		states, sequences, err := h.store.PresenceSnapshot(ctx, chunk)
+		if len(targets) == 0 {
+			continue
+		}
+		states, sequences, err := h.store.PresenceSnapshot(ctx, targets)
 		if err != nil {
 			return monitoring.AtCommandStage(monitoring.PresenceSnapshot, err)
 		}

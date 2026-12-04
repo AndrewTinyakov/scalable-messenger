@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"messenger/ws/internal/config"
@@ -431,4 +432,40 @@ func TestDelayedPersonalRemovalFencesTheGrantThenLetsAnAuthorizedStreamResubscri
 	if authorizations == before || connection.subscriptions.room(raceChatID) == "" {
 		t.Fatalf("resubscribe authorizations = %d, room = %q, want the normal subscription authorization to restore the stream", authorizations-before, connection.subscriptions.room(raceChatID))
 	}
+}
+
+func TestLateGroupRemovalCanRecoverAfterPersonalRemovalAndRejoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		group := roomname.Group(raceChatID)
+		connection := newRaceConnection(t, &raceRooms{}, func(context.Context, string, string) (string, error) {
+			return group, nil
+		})
+		subscribe := protocol.Frame{Type: protocol.FrameSubscribe, Kind: protocol.ChatGroup, ChatID: raceChatID}
+		removal := protocol.Event{Type: protocol.EventMemberRemoved, Room: roomname.User(raceChatID), ChatID: raceChatID, MemberID: raceChatID}
+		if err := connection.handle(subscribe); err != nil {
+			t.Fatal(err)
+		}
+		connection.Enqueue(removal)
+		for len(connection.out) > 0 {
+			<-connection.out
+		}
+		if err := connection.handle(subscribe); err != nil {
+			t.Fatal(err)
+		}
+		grant := connection.subscriptions.groups[raceChatID]
+		removal.Room = group
+		grant.Enqueue(removal)
+		if room := connection.subscriptions.room(raceChatID); room != "" {
+			t.Fatalf("removed grant kept room %q", room)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if n := len(connection.out); n != 2 {
+			t.Fatalf("queued %d frames, want the rejoin acknowledgement and recovery signal", n)
+		}
+		<-connection.out
+		if event := (<-connection.out).frame.Event(); event.Type != protocol.EventSubscriptionExpired || event.ChatID != raceChatID {
+			t.Fatalf("recovery event = %+v", event)
+		}
+	})
 }

@@ -5,10 +5,10 @@ import com.andrewtinyakov.messenger.auth.model.UserSummary
 import com.andrewtinyakov.messenger.chat.model.Chat
 import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.chat.model.ChatKind
+import com.andrewtinyakov.messenger.chat.model.ChatPreferences
 import com.andrewtinyakov.messenger.chat.model.MemberChat
 import com.andrewtinyakov.messenger.chat.model.MemberChatDetails
 import com.andrewtinyakov.messenger.chat.repository.preferences.ChatPreferenceFields
-import com.andrewtinyakov.messenger.chat.repository.toModel
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
@@ -49,7 +49,7 @@ class JooqChatDirectoryRepository(
             .orderBy(directoryOrder(activityAt, pinned))
             .limit(limit)
             .fetch { row ->
-                row.toMemberChat(summary, activityAt, preferences)
+                row.toModel(summary, activityAt, preferences)
             }
     }
 
@@ -73,7 +73,7 @@ class JooqChatDirectoryRepository(
                 CHATS.DELETED_AT.isNull,
             )
             .fetch { row ->
-                row.toMemberChat(summary, activityAt, preferences)
+                row.toModel(summary, activityAt, preferences)
             }
     }
 
@@ -126,22 +126,27 @@ class JooqChatDirectoryRepository(
             listOf(activityAt.desc(), CHAT_MEMBERS.CHAT_ID.desc())
         }
 
-    private fun Record.toMemberChat(
+    private fun Record.toModel(
         summary: Field<ChatSummary>,
         activityAt: Field<OffsetDateTime>,
         preferences: ChatPreferenceFields,
     ): MemberChat = MemberChat(
-        chat = Chat(
-            id = ChatId(get(CHATS.ID)!!),
-            kind = ChatKind.valueOf(get(CHATS.KIND)!!.name),
-            name = get(CHATS.NAME),
-            lastSequence = get(CHATS.NEXT_SEQUENCE)!! - 1,
-            ownerId = get(CHATS.OWNER_ID)
-                ?.let(::UserId),
-            memberCount = get(CHATS.MEMBER_COUNT)!!,
-            preferences = preferences.read(this),
-        ).withSummary(get(summary), get(activityAt)),
+        chat = toModel(activityAt = null, preferences = preferences.read(this)).withSummary(get(summary), get(activityAt)),
         activityAt = get(activityAt)!!,
+    )
+
+    private fun Record.toModel(
+        activityAt: OffsetDateTime? = get(CHATS.LAST_ACTIVITY_AT),
+        preferences: ChatPreferences = ChatPreferences(),
+    ): Chat = Chat(
+        id = ChatId(get(CHATS.ID)!!),
+        kind = ChatKind.valueOf(get(CHATS.KIND)!!.name),
+        name = get(CHATS.NAME),
+        lastSequence = get(CHATS.NEXT_SEQUENCE)!! - 1,
+        ownerId = get(CHATS.OWNER_ID)?.let(::UserId),
+        memberCount = get(CHATS.MEMBER_COUNT)!!,
+        preferences = preferences,
+        activityAt = activityAt,
     )
 
     override fun findMembersByChatIds(
@@ -176,14 +181,14 @@ class JooqChatDirectoryRepository(
             .fetch()
             .groupBy(
                 keySelector = { ChatId(it.get(chatId)!!) },
-                valueTransform = {
-                    UserSummary(
-                        id = UserId(it.get(userId)!!),
-                        username = it.get(username)!!,
-                    )
-                },
+                valueTransform = { it.toModel(userId, username) },
             )
     }
+
+    private fun Record.toModel(
+        userId: Field<String>,
+        username: Field<String>,
+    ): UserSummary = UserSummary(id = UserId(get(userId)!!), username = get(username)!!)
 
     private fun rankedMembers(
         chatIds: List<ChatId>,
@@ -229,14 +234,18 @@ class JooqChatDirectoryRepository(
             .join(viewer)
             .on(viewer.CHAT_ID.eq(CHATS.ID), viewer.USER_ID.eq(userId.value))
             .where(CHATS.ID.eq(chatId.value), CHATS.DELETED_AT.isNull)
-            .fetchOne { row ->
-                MemberChatDetails(
-                    chat = row.into(CHATS).toModel().copy(preferences = preferences.read(row))
-                        .withSummary(row.get(summary), row.get(activityAt)),
-                    members = row.get(members),
-                )
-            }
+            .fetchOne()?.toModel(summary, activityAt, preferences, members)
     }
+
+    private fun Record.toModel(
+        summary: Field<ChatSummary>,
+        activityAt: Field<OffsetDateTime>,
+        preferences: ChatPreferenceFields,
+        members: Field<List<UserSummary>>,
+    ): MemberChatDetails = MemberChatDetails(
+        chat = into(CHATS).toModel().copy(preferences = preferences.read(this)).withSummary(get(summary), get(activityAt)),
+        members = get(members),
+    )
 
     private fun memberPreview(): Field<List<UserSummary>> = DSL.multiset(
         DSL.select(
@@ -252,10 +261,7 @@ class JooqChatDirectoryRepository(
     )
         .convertFrom { rows ->
             rows.map {
-                UserSummary(
-                    id = UserId(it.value1()!!),
-                    username = it.value2()!!,
-                )
+                it.toModel(USERS.ID, USERS.USERNAME)
             }
         }
 }

@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
 import com.andrewtinyakov.messenger.message.model.change.MessageChangePage
 import org.jooq.DSLContext
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
@@ -54,14 +55,16 @@ class JooqMessageChangeRepository(
             .orderBy(MESSAGE_CHANGES.SEQ, MESSAGE_CHANGES.SEQUENCE)
             .limit(limit ?: Int.MAX_VALUE)
             .fetch {
-                MessageChange(
-                    seq = it.value1()!!,
-                    messageId = it.value2()?.let(::MessageId),
-                    kind = MessageChangeKind.valueOf(it.value3()!!),
-                    sequence = it.value4(),
-                    clearedThroughSequence = it.value5(),
-                )
+                it.toModel()
             }
+
+    private fun Record.toModel(): MessageChange = MessageChange(
+        seq = get(MESSAGE_CHANGES.SEQ)!!,
+        messageId = get(MESSAGE_CHANGES.MESSAGE_ID)?.let(::MessageId),
+        kind = MessageChangeKind.valueOf(get(MESSAGE_CHANGES.KIND)!!),
+        sequence = get(MESSAGE_CHANGES.SEQUENCE),
+        clearedThroughSequence = get(MESSAGE_CHANGES.CLEARED_THROUGH_SEQUENCE),
+    )
 
     private fun changesBetween(
         chatId: ChatId,

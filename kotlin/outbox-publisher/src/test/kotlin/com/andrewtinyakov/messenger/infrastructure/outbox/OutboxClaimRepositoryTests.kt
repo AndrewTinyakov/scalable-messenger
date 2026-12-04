@@ -2,6 +2,7 @@ package com.andrewtinyakov.messenger.infrastructure.outbox
 
 import com.andrewtinyakov.messenger.MessengerOutboxPublisherApplication
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSENGER_OUTBOX_EVENTS
+import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
 import com.andrewtinyakov.messenger.infrastructure.outbox.publication.OutboxPublicationWorker
 import com.andrewtinyakov.messenger.shared.id.newId
 import org.jooq.DSLContext
@@ -371,6 +372,28 @@ class OutboxClaimRepositoryTests {
                 },
         )
         claimRepository.complete(listOf(EventId(ids[1])), "group-order-second")
+    }
+
+    @Test
+    fun `backlog counts pending rows and reports the oldest unpublished timestamp`() {
+        tx.executeWithoutResult { status ->
+            val before = claimRepository.backlog()
+            val oldest = before.oldestCreatedAt?.minusDays(1) ?: OffsetDateTime.parse("2000-01-01T00:00:00Z")
+            db.insertInto(
+                MESSENGER_OUTBOX_EVENTS,
+                MESSENGER_OUTBOX_EVENTS.ID,
+                MESSENGER_OUTBOX_EVENTS.ROOM,
+                MESSENGER_OUTBOX_EVENTS.PAYLOAD,
+                MESSENGER_OUTBOX_EVENTS.CREATED_AT,
+                MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT,
+            )
+                .values(newId(), "user:test", JSONB.valueOf("{}"), oldest, null)
+                .values(newId(), "user:test", JSONB.valueOf("{}"), oldest.minusDays(1), oldest)
+                .execute()
+
+            assertEquals(OutboxBacklog(before.pending + 1, oldest), claimRepository.backlog())
+            status.setRollbackOnly()
+        }
     }
 
     companion object {

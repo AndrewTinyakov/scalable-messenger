@@ -13,6 +13,8 @@ import com.andrewtinyakov.messenger.ws.model.OnlineCountMembers
 import com.andrewtinyakov.messenger.ws.model.PresenceLevel
 import com.andrewtinyakov.messenger.ws.model.PresenceVisibility
 import org.jooq.DSLContext
+import org.jooq.Field
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
@@ -47,11 +49,7 @@ class JooqPresenceRepository(
         }
         return userIds.map { userId ->
             val row = subjects[userId.value]
-            if (row == null || row.get(visible) != true) {
-                PresenceVisibility(userId, PresenceLevel.NONE, null)
-            } else {
-                PresenceVisibility(userId, PresenceLevel.FULL, row.get(USERS.LAST_SEEN_AT))
-            }
+            row?.toModel(userId, visible) ?: PresenceVisibility(userId, PresenceLevel.NONE, null)
         }
     }
 
@@ -81,8 +79,7 @@ class JooqPresenceRepository(
         )
         val count = DSL.`when`(overflow, exactCount).otherwise(boundedCount)
         val ids = DSL.`when`(overflow.not(), memberIds)
-        val row = db.with(roster).select(count, ids).from(roster).fetchOne() ?: return null
-        return OnlineCountMembers(row.value1()!!, row.value2()?.map(::UserId).orEmpty())
+        return db.with(roster).select(count, ids).from(roster).fetchOne()?.toModel(count, ids)
     }
 
     override fun recordLastSeen(
@@ -132,4 +129,18 @@ class JooqPresenceRepository(
         now: OffsetDateTime,
     ) =
         SESSIONS.TOKEN_HASH.eq(sessionId.value).and(SESSIONS.EXPIRES_AT.gt(now))
+
+    private fun Record.toModel(
+        userId: UserId,
+        visible: Field<Boolean>,
+    ): PresenceVisibility = if (get(visible) == true) {
+        PresenceVisibility(userId, PresenceLevel.FULL, get(USERS.LAST_SEEN_AT))
+    } else {
+        PresenceVisibility(userId, PresenceLevel.NONE, null)
+    }
+
+    private fun Record.toModel(
+        count: Field<Int>,
+        ids: Field<Array<String>>,
+    ): OnlineCountMembers = OnlineCountMembers(get(count)!!, get(ids)?.map(::UserId).orEmpty())
 }

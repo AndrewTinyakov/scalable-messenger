@@ -2,6 +2,7 @@ package com.andrewtinyakov.messenger.auth.repository
 
 import com.andrewtinyakov.messenger.auth.model.LoginThrottle
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.LOGIN_THROTTLES
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.LoginThrottlesRecord
 import org.jooq.DSLContext
 import org.jooq.impl.DSL.excluded
 import org.springframework.stereotype.Repository
@@ -24,13 +25,13 @@ class JooqLoginThrottleRepository(
             .doUpdate()
             .set(LOGIN_THROTTLES.THROTTLE_KEY, excluded(LOGIN_THROTTLES.THROTTLE_KEY))
             .returning()
-            .fetchSingle { record ->
-                LoginThrottle(
-                    attemptCount = record.attemptCount!!,
-                    lastAttemptAt = record.lastAttemptAt!!,
-                    blockedUntil = record.blockedUntil!!,
-                )
-            }
+            .fetchSingle().toModel()
+
+    private fun LoginThrottlesRecord.toModel(): LoginThrottle = LoginThrottle(
+        attemptCount = attemptCount!!,
+        lastAttemptAt = lastAttemptAt!!,
+        blockedUntil = blockedUntil!!,
+    )
 
     override fun saveThrottle(
         key: String,

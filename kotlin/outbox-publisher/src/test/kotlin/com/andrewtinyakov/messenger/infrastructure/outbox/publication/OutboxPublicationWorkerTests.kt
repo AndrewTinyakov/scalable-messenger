@@ -3,11 +3,13 @@ package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 import com.andrewtinyakov.messenger.infrastructure.database.PostgresStatements
 import com.andrewtinyakov.messenger.infrastructure.outbox.OUTBOX_WAKEUP_CHANNEL
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import org.jooq.impl.DSL
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockingDetails
 import org.mockito.Mockito.times
@@ -108,7 +110,7 @@ class OutboxPublicationWorkerTests {
     }
 
     @Test
-    fun `notification arriving during an empty claim wakes the next query`() {
+    fun `notification arriving during an empty claim wakes the next query and names its trigger`() {
         val dataSource = mock(DataSource::class.java)
         val connection = mock(Connection::class.java)
         val postgres = mock(PGConnection::class.java)
@@ -116,6 +118,7 @@ class OutboxPublicationWorkerTests {
         val publication = mock(OutboxPublicationService::class.java)
         val notification = AtomicBoolean(false)
         val calls = AtomicInteger()
+        val triggers = java.util.concurrent.ConcurrentLinkedQueue<OutboxClaimTrigger>()
         val nextQuery = CountDownLatch(1)
         val release = CountDownLatch(1)
         `when`(dataSource.connection).thenReturn(connection)
@@ -126,10 +129,20 @@ class OutboxPublicationWorkerTests {
             emptyArray<PGNotification>()
         }
         `when`(postgres.getNotifications(5000)).thenAnswer {
-            if (!notification.getAndSet(false)) check(release.await(5, TimeUnit.SECONDS))
-            emptyArray<PGNotification>()
+            if (notification.getAndSet(false)) {
+                arrayOf(mock(PGNotification::class.java))
+            } else {
+                check(release.await(5, TimeUnit.SECONDS))
+                emptyArray()
+            }
         }
-        `when`(publication.publishBatch()).thenAnswer {
+        `when`(
+            publication.publishBatch(
+                any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.CONNECTED,
+                any(Duration::class.java) ?: Duration.ZERO,
+            ),
+        ).thenAnswer {
+            triggers.add(it.getArgument(0))
             if (calls.getAndIncrement() == 0) notification.set(true) else nextQuery.countDown()
             0
         }
@@ -145,5 +158,6 @@ class OutboxPublicationWorkerTests {
         val listen = PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL))
         val execution = mockingDetails(statement).invocations.single { it.method.name == "execute" }
         assertEquals(PostgresStatements.render(listen), execution.arguments.single())
+        assertEquals(listOf(OutboxClaimTrigger.CONNECTED, OutboxClaimTrigger.NOTIFIED), triggers.take(2))
     }
 }

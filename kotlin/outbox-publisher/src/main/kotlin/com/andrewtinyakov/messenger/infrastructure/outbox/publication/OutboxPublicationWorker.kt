@@ -3,6 +3,7 @@ package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 import com.andrewtinyakov.messenger.infrastructure.database.PostgresStatements
 import com.andrewtinyakov.messenger.infrastructure.outbox.OUTBOX_WAKEUP_CHANNEL
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import jakarta.annotation.PreDestroy
 import org.jooq.impl.DSL
 import org.postgresql.PGConnection
@@ -11,6 +12,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 import java.sql.Connection
+import java.time.Duration
 
 @Component
 class OutboxPublicationWorker(
@@ -68,13 +70,22 @@ class OutboxPublicationWorker(
                 listenConnections.open().use { connection ->
                     listen(connection)
                     val postgres = connection.unwrap(PGConnection::class.java)
+                    var trigger = OutboxClaimTrigger.CONNECTED
+                    var idleWait = Duration.ZERO
                     while (running) {
                         var published: Int
                         do {
                             postgres.getNotifications()
-                            published = outboxPublicationService.publishBatch()
+                            published = outboxPublicationService.publishBatch(trigger, idleWait)
+                            trigger = OutboxClaimTrigger.CONTINUED
+                            idleWait = Duration.ZERO
                         } while (running && published > 0)
-                        if (running) postgres.getNotifications(properties.pollInterval.toMillis().toInt())
+                        if (running) {
+                            val waitStarted = System.nanoTime()
+                            val notifications = postgres.getNotifications(properties.pollInterval.toMillis().toInt())
+                            idleWait = Duration.ofNanos(System.nanoTime() - waitStarted)
+                            trigger = if (notifications.isNullOrEmpty()) OutboxClaimTrigger.POLL else OutboxClaimTrigger.NOTIFIED
+                        }
                     }
                 }
             } catch (error: InterruptedException) {

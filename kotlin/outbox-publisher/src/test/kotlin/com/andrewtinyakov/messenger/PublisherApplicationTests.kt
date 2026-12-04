@@ -2,10 +2,13 @@ package com.andrewtinyakov.messenger
 
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import com.andrewtinyakov.messenger.infrastructure.outbox.publication.OutboxPublicationService
 import com.andrewtinyakov.messenger.message.repository.MessageRepository
+import io.micrometer.core.instrument.MeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -15,6 +18,7 @@ import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import java.time.Duration
 
 @Testcontainers
 @SpringBootTest(classes = [MessengerOutboxPublisherApplication::class], webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -25,10 +29,27 @@ class PublisherApplicationTests {
 
     @Autowired private lateinit var outbox: OutboxClaimRepository
 
+    @Autowired private lateinit var registry: MeterRegistry
+
     @Test
     fun `publisher starts with its real hydration persistence adapter`() {
         assertNotNull(messages)
-        assertEquals(0, publication.publishBatch())
+        assertEquals(0, publication.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+    }
+
+    @Test
+    fun `the running worker's claim transaction phases carry its thread entry point`() {
+        val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+
+        fun claims() = registry.find("messenger.outbox.claims").tag("trigger", OutboxClaimTrigger.CONNECTED.metricValue)
+            .counters().sumOf { it.count() }
+        while (claims() == 0.0 && System.nanoTime() < deadline) Thread.onSpinWait()
+        assertTrue(claims() >= 1.0)
+        for (phase in listOf("begin", "active", "commit")) {
+            val timers = registry.find("messenger.database.transaction.phase")
+                .tags("entrypoint_kind", "thread", "entrypoint", "outbox-publisher", "phase", phase, "outcome", "success").timers()
+            assertTrue(timers.sumOf { it.count() } >= 1, "missing $phase phase")
+        }
     }
 
     @Test

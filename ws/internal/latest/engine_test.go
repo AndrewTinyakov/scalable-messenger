@@ -354,6 +354,7 @@ func TestRevokeDeliversOnlyEarlierValues(t *testing.T) {
 	h.publish(channelName(1), 1)
 	h.control(channelName(1), ControlRevoke, "u")
 	h.publish(channelName(1), 2)
+	h.authorizeAll(channelName(1))
 	h.advance(3 * time.Second)
 	frames := removed.take(t)
 	if len(frames) != 2 || len(frames[0].Items) != 1 || sequenceOf(t, frames[0].Items[0]) != 1 || frames[1].Type != "unsubscribed" || frames[1].Reason != "revoked" || frames[1].Channel != channelName(1) {
@@ -373,6 +374,7 @@ func TestPendingValueWithheldAfterRevoke(t *testing.T) {
 	h.advance(100 * time.Millisecond)
 	h.publish(channelName(1), 2)
 	h.control(channelName(1), ControlRevoke, "u")
+	h.authorizeAll(channelName(1))
 	h.advance(3 * time.Second)
 	frames := sink.take(t)
 	if len(frames) != 2 || sequenceOf(t, frames[0].Items[0]) != 1 || frames[1].Type != "unsubscribed" {
@@ -391,6 +393,7 @@ func TestRevokeWhilePendingCancelsTheSubscription(t *testing.T) {
 	}
 	h.control(channelName(1), ControlRevoke, "u")
 	h.engine.CompleteAuthorization(requests[0].ID, map[string]bool{channelName(1): true}, nil, h.now)
+	h.authorizeAll(channelName(1))
 	h.publish(channelName(1), 1)
 	h.advance(2 * time.Second)
 	frames := sink.take(t)
@@ -819,6 +822,7 @@ func TestRevocationAfterAPendingStaleMarkerWithholdsIt(t *testing.T) {
 	h.advance(50 * time.Millisecond)
 	h.markStale(channelName(1))
 	h.control(channelName(1), ControlRevoke, revoked.user)
+	h.authorizeAll(channelName(1))
 	h.advance(2 * time.Second)
 	if frames := revoked.take(t); len(frames) != 1 || frames[0].Type != "unsubscribed" || frames[0].Reason != "revoked" {
 		t.Fatalf("revoked frames = %+v, want only the removal", frames)
@@ -896,5 +900,43 @@ func TestStaleMarkerBeforeASubscriptionIsNotReplayedToIt(t *testing.T) {
 	h.advance(2 * time.Second)
 	if frames := later.take(t); len(frames) != 0 {
 		t.Fatalf("new subscription received an earlier stale marker: %+v", frames)
+	}
+}
+
+func TestDelayedRevokeOfAStillAuthorizedMemberResumesWithAStaleItem(t *testing.T) {
+	h := newHarness(t, testConfig())
+	rejoined := &fakeSink{user: "u"}
+	h.active(rejoined, channelName(1))
+	h.publish(channelName(1), 1)
+	rejoined.take(t)
+	h.control(channelName(1), ControlRevoke, "u")
+	h.publish(channelName(1), 2)
+	h.advance(2 * time.Second)
+	if frames := rejoined.take(t); len(frames) != 0 {
+		t.Fatalf("frames before reauthorization = %+v, want delivery fenced", frames)
+	}
+	requests := h.runtime.takeRequests()
+	if len(requests) != 1 || len(requests[0].Channels) != 1 {
+		t.Fatalf("authorization requests = %+v, want one targeted recheck", requests)
+	}
+	h.engine.CompleteAuthorization(requests[0].ID, map[string]bool{channelName(1): true}, nil, h.now)
+	frames := rejoined.take(t)
+	if len(frames) != 1 || frames[0].Type != "latest" || len(frames[0].Items) != 1 || !frames[0].Items[0].Stale {
+		t.Fatalf("frames after reauthorization = %+v, want one stale item that sends the client to recovery", frames)
+	}
+}
+
+func TestRevokeAlreadyCoveredByTheSampledTailIsIgnored(t *testing.T) {
+	h := newHarness(t, testConfig())
+	sink := &fakeSink{user: "u"}
+	h.streams[channelName(1)] = 3
+	h.active(sink, channelName(1))
+	epoch := h.epochs[channelName(1)]
+	h.engine.Publish(channelName(1), h.runtime.feeds[channelName(1)], Update{Epoch: epoch, StreamID: "2-0", PreviousStreamID: "1-0", Control: ControlRevoke, UserIDs: []string{"u"}}, h.now)
+	if requests := h.runtime.takeRequests(); len(requests) != 0 {
+		t.Fatalf("authorization requests = %+v, want none for a control the authorization already follows", requests)
+	}
+	if counts := h.engine.Counts(); counts.Active != 1 {
+		t.Fatalf("counts = %+v, want the subscription to stay active", counts)
 	}
 }

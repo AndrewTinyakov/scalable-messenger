@@ -40,7 +40,7 @@ func (h *Hub) WatchOnlineCount(ctx context.Context, w Watcher, chatID string) er
 	if wt == nil || chatID == "" {
 		return nil
 	}
-	return h.resolveCount(ctx, wt, chatID, unsentCount, generation)
+	return h.resolveCount(ctx, wt, chatID, unsentCount, generation, false)
 }
 
 func (h *Hub) refreshCount(wt *watch, chatID string) {
@@ -55,38 +55,51 @@ func (h *Hub) startCountRefreshLocked(wt *watch, chatID string) func() {
 		return func() {}
 	}
 	wt.countGeneration++
-	generation, sent := wt.countGeneration, unsentCount
 	if wt.count != nil {
 		wt.count.expires = time.Now()
-		sent = wt.count.sent
 	}
+	if wt.countRefresh != countRefreshIdle {
+		wt.countRefresh = countRefreshRunningQueued
+		return func() {}
+	}
+	wt.countRefresh = countRefreshRunningQueued
 	return func() {
 		h.wg.Add(1)
 		go func() {
 			defer h.wg.Done()
-			ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
-			defer cancel()
-			h.mu.Lock()
-			if h.watches[wt.watcher] != wt || wt.countChat != chatID || wt.countGeneration != generation {
-				h.mu.Unlock()
-				return
-			}
-			wt.resolving = generation
-			h.mu.Unlock()
-			err := h.resolveCount(ctx, wt, chatID, sent, generation)
-			if errors.Is(err, grpcauth.ErrUnauthorized) {
-				h.mu.Lock()
-				if wt.countGeneration == generation {
-					h.clearCountLocked(wt)
-					wt.countChat = ""
-				}
-				h.mu.Unlock()
+			for h.refreshQueuedCount(wt) {
 			}
 		}()
 	}
 }
 
-func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent countValue, generation uint64) error {
+func (h *Hub) refreshQueuedCount(wt *watch) bool {
+	h.mu.Lock()
+	if wt.countRefresh != countRefreshRunningQueued || h.watches[wt.watcher] != wt || wt.countChat == "" {
+		wt.countRefresh = countRefreshIdle
+		h.mu.Unlock()
+		return false
+	}
+	wt.countRefresh = countRefreshRunning
+	chatID, generation, sent := wt.countChat, wt.countGeneration, unsentCount
+	if wt.count != nil {
+		sent = wt.count.sent
+	}
+	wt.resolving = generation
+	h.mu.Unlock()
+	err := h.resolveCount(h.ctx, wt, chatID, sent, generation, true)
+	if errors.Is(err, grpcauth.ErrUnauthorized) {
+		h.mu.Lock()
+		if wt.countGeneration == generation {
+			h.clearCountLocked(wt)
+			wt.countChat = ""
+		}
+		h.mu.Unlock()
+	}
+	return true
+}
+
+func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent countValue, generation uint64, background bool) error {
 	defer func() {
 		h.mu.Lock()
 		if wt.resolving == generation {
@@ -94,7 +107,7 @@ func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent c
 		}
 		h.mu.Unlock()
 	}()
-	total, members, err := h.auth.OnlineCountMembers(ctx, wt.watcher.PresenceSession(), chatID, h.config.MaxCountGroup)
+	total, members, err := h.countRoster(ctx, wt.watcher, chatID, background)
 	if err != nil {
 		return monitoring.AtCommandStage(monitoring.PresenceAuthorization, err)
 	}
@@ -120,11 +133,24 @@ func (h *Hub) resolveCount(ctx context.Context, wt *watch, chatID string, sent c
 	}
 	h.pending[wt] = struct{}{}
 	h.mu.Unlock()
-	if err := h.loadSnapshotsAfterSubscribe(ctx, unknown); err != nil {
+	if err := h.loadSnapshotsAfterSubscribe(ctx, unknown, background); err != nil {
 		return err
 	}
 	h.flushWatch(wt)
 	return nil
+}
+
+func (h *Hub) countRoster(ctx context.Context, watcher Watcher, chatID string, background bool) (int, []string, error) {
+	if background {
+		if err := h.acquireBackground(ctx); err != nil {
+			return 0, nil, err
+		}
+		defer h.releaseBackground()
+		dependencyCtx, cancel := context.WithTimeout(ctx, h.config.Timeout)
+		defer cancel()
+		ctx = dependencyCtx
+	}
+	return h.auth.OnlineCountMembers(ctx, watcher.PresenceSession(), chatID, h.config.MaxCountGroup)
 }
 
 func (h *Hub) clearCountLocked(wt *watch) {

@@ -33,14 +33,17 @@ func (entry *localRoom) targetsLocked(includeChatIDs bool) []roomTarget {
 
 func (r *Rooms) dispatch(name string, event protocol.Event) {
 	if entry := r.lookup(name); entry != nil {
-		r.dispatchRoom(entry, event)
+		entry.mu.Lock()
+		ready := entry.ready
+		entry.mu.Unlock()
+		r.dispatchRoom(entry, ready, event)
 	}
 }
 
-func (r *Rooms) dispatchRoom(entry *localRoom, event protocol.Event) int {
+func (r *Rooms) dispatchRoom(entry *localRoom, ready chan struct{}, event protocol.Event) int {
 	started := time.Now()
 	entry.mu.Lock()
-	if entry.state == roomRetired || (entry.epoch == event.Epoch && entry.lastID != "" && !streamAfter(event.StreamID, entry.lastID)) {
+	if entry.state == roomRetired || entry.ready != ready || (entry.epoch == event.Epoch && entry.lastID != "" && !streamAfter(event.StreamID, entry.lastID)) {
 		entry.mu.Unlock()
 		return 0
 	}
@@ -55,7 +58,7 @@ func (r *Rooms) dispatchRoom(entry *localRoom, event protocol.Event) int {
 	entry.mu.Unlock()
 	frame, err := protocol.NewEventFrame(event)
 	if err != nil {
-		r.failRoomEntry(entry, monitoring.RoomFrameEncodeFailed, err)
+		r.failRoomEntry(entry, ready, monitoring.RoomFrameEncodeFailed, err)
 		return 0
 	}
 	r.metrics.FanoutRecipients.Observe(float64(len(recipients)))
@@ -122,23 +125,27 @@ func (r *Rooms) failRecipient(c Recipient, name string, chatIDs []string) bool {
 	return false
 }
 
-func (r *Rooms) failRoomEntry(entry *localRoom, reason monitoring.RoomFailureReason, cause error) {
+func (r *Rooms) failRoomEntry(entry *localRoom, ready chan struct{}, reason monitoring.RoomFailureReason, cause error) {
 	entry.mu.Lock()
-	if entry.state == roomRetired {
+	if entry.state == roomRetired || entry.ready != ready {
 		entry.mu.Unlock()
 		return
 	}
 	targets := entry.targetsLocked(true)
 	entry.mu.Unlock()
+	r.failTargets(entry.name, targets, reason, cause)
+}
+
+func (r *Rooms) failTargets(name string, targets []roomTarget, reason monitoring.RoomFailureReason, cause error) {
 	staleRecorded := false
 	for _, target := range targets {
 		if target.member.hasLeft() {
 			continue
 		}
 		if !staleRecorded {
-			r.recordStaleRoom(entry.name, reason, len(targets), cause)
+			r.recordStaleRoom(name, reason, len(targets), cause)
 			staleRecorded = true
 		}
-		r.failRecipient(target.connection, entry.name, target.ids)
+		r.failRecipient(target.connection, name, target.ids)
 	}
 }

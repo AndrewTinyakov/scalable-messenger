@@ -22,6 +22,7 @@ type chatSubscriptions struct {
 	groups           map[string]*groupGrant
 	leases           map[string]groupLease
 	leaseSerial      uint64
+	removalFenced    map[string]*time.Timer
 }
 
 type groupGrantState uint8
@@ -75,6 +76,7 @@ func newChatSubscriptions(connection *Connection) *chatSubscriptions {
 		subscribeLimiter: server.subscribeLimiter, groupAuthSlots: server.groupAuthSlots,
 		roomCoordinator: server.rooms, metrics: server.metrics,
 		rooms: make(map[string]string), groups: make(map[string]*groupGrant), leases: make(map[string]groupLease),
+		removalFenced: make(map[string]*time.Timer),
 	}
 }
 
@@ -96,25 +98,87 @@ func (subscriptions *chatSubscriptions) closeLocked() []*groupGrant {
 	}
 	clear(subscriptions.leases)
 	clear(subscriptions.groups)
+	for _, timer := range subscriptions.removalFenced {
+		timer.Stop()
+	}
+	clear(subscriptions.removalFenced)
 	return grants
 }
 
 func (subscriptions *chatSubscriptions) revoke(chatID string) {
-	subscriptions.revokeGrant(chatID, nil)
+	subscriptions.revokeGrant(chatID, nil, noRemovalNotice)
 }
 
-func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *groupGrant) {
+type removalNotice uint8
+
+const (
+	noRemovalNotice removalNotice = iota
+	groupRemovalNotice
+	personalRemovalNotice
+)
+
+func (subscriptions *chatSubscriptions) revokeGrant(chatID string, expected *groupGrant, notice removalNotice) bool {
 	connection := subscriptions.connection
 	connection.mu.Lock()
 	if expected != nil && subscriptions.groups[chatID] != expected {
 		connection.mu.Unlock()
-		return
+		return false
 	}
+	hadGroup := subscriptions.groups[chatID] != nil
 	room, grant := subscriptions.removeLocked(chatID)
+	var notify bool
+	if connection.state != lifecycleClosed {
+		switch notice {
+		case groupRemovalNotice:
+			if hadGroup {
+				subscriptions.holdRemovalNoticeLocked(chatID)
+			}
+		case personalRemovalNotice:
+			timer := subscriptions.removalFenced[chatID]
+			if timer != nil {
+				timer.Stop()
+				delete(subscriptions.removalFenced, chatID)
+			}
+			notify = timer != nil || room != ""
+		}
+	}
 	connection.mu.Unlock()
 	if room != "" {
 		subscriptions.roomCoordinator.LeaveChat(subscriptions.recipient(grant), room, chatID)
 	}
+	return notify
+}
+
+const removalNoticeWait = time.Second
+
+func (subscriptions *chatSubscriptions) holdRemovalNoticeLocked(chatID string) {
+	if subscriptions.removalFenced[chatID] != nil {
+		return
+	}
+	frame, err := protocol.NewEventFrame(protocol.Event{Type: protocol.EventSubscriptionExpired, Version: 1, ChatID: chatID})
+	if err != nil {
+		return
+	}
+	connection := subscriptions.connection
+	var timer *time.Timer
+	timer = time.AfterFunc(removalNoticeWait, func() {
+		connection.mu.Lock()
+		if subscriptions.removalFenced[chatID] != timer {
+			connection.mu.Unlock()
+			return
+		}
+		delete(subscriptions.removalFenced, chatID)
+		if subscriptions.rooms[chatID] != "" {
+			connection.mu.Unlock()
+			return
+		}
+		admission := connection.queueLocked(outbound{frame: frame})
+		connection.mu.Unlock()
+		if admission == frameOverflow {
+			connection.closeSlow()
+		}
+	})
+	subscriptions.removalFenced[chatID] = timer
 }
 
 func (subscriptions *chatSubscriptions) beginGroupAuthorization(chatID string) *groupGrant {
@@ -261,6 +325,23 @@ func (grant *groupGrant) Enqueue(event protocol.Event) bool {
 		return false
 	}
 	return grant.EnqueueFrame(frame)
+}
+
+func (grant *groupGrant) EnqueueJoinReplay(frame *protocol.EventFrame) (accepted, deduplicate bool) {
+	event := frame.Event()
+	connection := grant.connection
+	if event.Type == protocol.EventMemberRemoved && event.Room == roomname.Group(grant.chatID) && event.ChatID == grant.chatID && event.MemberID == connection.session.UserID {
+		connection.mu.Lock()
+		pending := connection.subscriptions.groups[grant.chatID] == grant && !grant.authorized()
+		if pending {
+			grant.miss()
+		}
+		connection.mu.Unlock()
+		if pending {
+			return true, false
+		}
+	}
+	return grant.EnqueueFrame(frame), true
 }
 
 func (grant *groupGrant) EnqueueFrame(frame *protocol.EventFrame) bool {

@@ -25,7 +25,9 @@ class MonitoringAuthenticationProvider(
         val username = authentication.name.orEmpty()
         val usernameMatches = MessageDigest.isEqual(digest(username), expectedUsername)
         val passwordMatches = MessageDigest.isEqual(digest(authentication.credentials?.toString().orEmpty()), expectedPassword)
-        if (!(usernameMatches and passwordMatches)) throw BadCredentialsException("Invalid monitoring credentials")
+        if (!(usernameMatches and passwordMatches)) {
+            throw BadCredentialsException("Invalid monitoring credentials")
+        }
         return UsernamePasswordAuthenticationToken.authenticated(username, null, authorities)
     }
 

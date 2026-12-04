@@ -35,7 +35,9 @@ class JooqPresenceRepository(
             .leftJoin(USERS).on(USERS.ID.`in`(userIds.map(UserId::value)))
             .where(liveSession(sessionId, now))
             .fetch()
-        if (rows.isEmpty()) return null
+        if (rows.isEmpty()) {
+            return null
+        }
         val subjects = rows.associateBy { it.get(USERS.ID) }
         return userIds.map { userId ->
             val row = subjects[userId.value]
@@ -73,7 +75,9 @@ class JooqPresenceRepository(
     }
 
     override fun recordLastSeen(entries: List<LastSeen>) {
-        if (entries.isEmpty()) return
+        if (entries.isEmpty()) {
+            return
+        }
         val latest = entries.groupBy { it.userId }.map { (userId, seen) -> userId to seen.maxOf { it.seenAt } }
         val values = DSL.values(*latest.map { (userId, seenAt) -> DSL.row(userId.value, seenAt) }.toTypedArray())
             .`as`("seen", "user_id", "seen_at")

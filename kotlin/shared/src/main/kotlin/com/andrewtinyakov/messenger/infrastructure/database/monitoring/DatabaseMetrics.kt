@@ -26,7 +26,9 @@ class DatabaseMetrics(
                 val builder = Timer.builder(name)
                     .tags("entrypoint_kind", entryPoint.kind, "entrypoint", entryPoint.name, "outcome", outcome)
                     .serviceLevelObjectives(*BUCKETS)
-                if (phase != null) builder.tag("phase", phase)
+                if (phase != null) {
+                    builder.tag("phase", phase)
+                }
                 builder.register(registry)
             }
             timer.record(nanos.coerceAtLeast(0), TimeUnit.NANOSECONDS)

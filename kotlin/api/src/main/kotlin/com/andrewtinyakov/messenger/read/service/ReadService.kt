@@ -37,17 +37,27 @@ class ReadService(
     fun advance(chatId: ChatId, userId: UserId, throughSequence: Long): ReadProgressResponse {
         val committed = tx.execute {
             val lastSequence = readRepository.requireMember(chatId, userId)
-            if (throughSequence > lastSequence) invalidInput("throughSequence", "throughSequence exceeds saved history")
+            if (throughSequence > lastSequence) {
+                invalidInput("throughSequence", "throughSequence exceeds saved history")
+            }
             val advance = readRepository.advance(chatId, userId, throughSequence)
-            if (!advance.advanced) return@execute CommittedAdvance(advance, notificationCoalesced = false)
+            if (!advance.advanced) {
+                return@execute CommittedAdvance(advance, notificationCoalesced = false)
+            }
             val memberSeq = chatRepository.allocateMemberSequence(chatId, userId, MemberChange.OTHER) ?: notFound()
             val sharedRooms = readRepository.notificationRooms(chatId, advance.progress.readAt!!)
-            if (sharedRooms.isNotEmpty()) readRepository.completeNotification(chatId, userId)
+            if (sharedRooms.isNotEmpty()) {
+                readRepository.completeNotification(chatId, userId)
+            }
             readOutbox.enqueueReadAdvanced(chatId, userId, memberSeq, sharedRooms)
             CommittedAdvance(advance, notificationCoalesced = sharedRooms.isEmpty())
         }
         val advance = committed.advance
-        if (advance.advanced) metrics.advanced(advance.rangesWritten, committed.notificationCoalesced) else metrics.unchanged()
+        if (advance.advanced) {
+            metrics.advanced(advance.rangesWritten, committed.notificationCoalesced)
+        } else {
+            metrics.unchanged()
+        }
         return ReadProgressResponse(
             throughSequence = advance.progress.throughSequence.toString(),
             readAt = advance.progress.readAt,

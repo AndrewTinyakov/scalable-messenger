@@ -67,7 +67,9 @@ internal class JooqPlainSqlScanner(
 
                         override fun visitEnd() {
                             super.visitEnd()
-                            if (batchReads.isNotEmpty()) addAll(batchSqlMutations(caller.owner, method, batchReads))
+                            if (batchReads.isNotEmpty()) {
+                                addAll(batchSqlMutations(caller.owner, method, batchReads))
+                            }
                         }
 
                         override fun visitInvokeDynamicInsn(name: String, descriptor: String, bootstrap: Handle, vararg arguments: Any) {
@@ -95,7 +97,9 @@ internal class JooqPlainSqlScanner(
                         }
 
                         private fun checkCall(target: JooqMethod) {
-                            if (isBatchRead(target) || jooqApi.forbids(target, parents) || isRawJdbc(target)) add(violation(target))
+                            if (isBatchRead(target) || jooqApi.forbids(target, parents) || isRawJdbc(target)) {
+                                add(violation(target))
+                            }
                         }
 
                         private fun isRawJdbc(target: JooqMethod) = caller.owner != POSTGRES_STATEMENTS && (

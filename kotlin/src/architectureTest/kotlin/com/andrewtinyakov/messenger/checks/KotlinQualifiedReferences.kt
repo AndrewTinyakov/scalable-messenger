@@ -50,11 +50,15 @@ internal fun qualifiedReferences(source: String): Set<String> = buildSet {
         lexer.advancePastTrivia()
         while (lexer.tokenType == KtTokens.DOT) {
             lexer.advancePastTrivia()
-            if (lexer.tokenType != KtTokens.IDENTIFIER) break
+            if (lexer.tokenType != KtTokens.IDENTIFIER) {
+                break
+            }
             parts += lexer.tokenText.trim('`')
             lexer.advancePastTrivia()
         }
-        if (parts.size > 1) add(parts.joinToString("."))
+        if (parts.size > 1) {
+            add(parts.joinToString("."))
+        }
     }
 }
 

@@ -57,7 +57,9 @@ class JooqUserRepository(
             .fetchOne { it.toUserSummary() }
 
     override fun findSummaries(userIds: Collection<UserId>): List<UserSummary> {
-        if (userIds.isEmpty()) return emptyList()
+        if (userIds.isEmpty()) {
+            return emptyList()
+        }
         return db.select(USERS.ID, USERS.USERNAME)
             .from(USERS)
             .where(USERS.ID.`in`(userIds.map { it.value }))
@@ -78,7 +80,9 @@ class JooqUserRepository(
             .fetch { it.toUserSummary() }
 
     override fun allocateEventSequences(userIds: Collection<UserId>): Map<UserId, Long> {
-        if (userIds.isEmpty()) return emptyMap()
+        if (userIds.isEmpty()) {
+            return emptyMap()
+        }
         val ids = userIds.map(UserId::value).distinct()
         db.select(USERS.ID).from(USERS).where(USERS.ID.`in`(ids)).orderBy(USERS.ID).forNoKeyUpdate().execute()
         return db.update(USERS)

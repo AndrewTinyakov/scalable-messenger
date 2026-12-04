@@ -16,7 +16,11 @@ class ReplicaRoutingDataSource(
         afterPropertiesSet()
     }
 
-    override fun determineCurrentLookupKey(): Any? = if (onReplica.get() == true) REPLICA else null
+    override fun determineCurrentLookupKey(): Any? = if (onReplica.get() == true) {
+        REPLICA
+    } else {
+        null
+    }
 
     fun <T> onReplica(block: () -> T): T {
         check(onReplica.get() == null) { "Replica routing cannot be nested" }

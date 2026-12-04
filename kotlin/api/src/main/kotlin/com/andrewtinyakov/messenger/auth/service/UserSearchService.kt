@@ -11,7 +11,9 @@ class UserSearchService(
     private val userRepository: UserRepository,
 ) {
     fun search(query: String): List<UserSummary> {
-        if (query.length > User.MAX_USERNAME_LENGTH) invalidInput("query", "Query is too long")
+        if (query.length > User.MAX_USERNAME_LENGTH) {
+            invalidInput("query", "Query is too long")
+        }
         return userRepository.search(query = query)
     }
 }

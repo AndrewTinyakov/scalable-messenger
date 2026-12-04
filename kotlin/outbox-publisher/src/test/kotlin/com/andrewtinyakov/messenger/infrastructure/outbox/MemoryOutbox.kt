@@ -29,7 +29,9 @@ internal class MemoryOutbox(
         leaseUntil: OffsetDateTime,
     ): List<OutboxMessage> {
         val head = rows.values.firstOrNull { it.room == anchor.room }
-        if (head?.id != anchor.id || owners[anchor.id] != owner) return emptyList()
+        if (head?.id != anchor.id || owners[anchor.id] != owner) {
+            return emptyList()
+        }
         return rows.values.filter { it.room == anchor.room && it.id !in owners }
             .take(limit).onEach { owners[it.id] = owner }
     }

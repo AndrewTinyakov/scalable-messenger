@@ -43,7 +43,11 @@ class PlainSqlFixture {
     }
 
     fun writeBatchThroughAlias(context: ExecuteContext, other: Array<String>, chooseBatch: Boolean) {
-        val batch = if (chooseBatch) context.batchSQL() else other
+        val batch = if (chooseBatch) {
+            context.batchSQL()
+        } else {
+            other
+        }
         batch[0] = "select 1"
     }
 

@@ -35,7 +35,9 @@ class WsTicketService(
     fun issue(session: AuthenticatedSession): WsTicket {
         val now = clock.instant()
         val expiry = minOf(now.plus(TICKET_LIFETIME), session.expiresAt).epochSecond
-        if (expiry <= now.epochSecond) unauthorized(ApiErrorCode.UNAUTHORIZED, "Invalid WS ticket")
+        if (expiry <= now.epochSecond) {
+            unauthorized(ApiErrorCode.UNAUTHORIZED, "Invalid WS ticket")
+        }
         val header = encoder.encodeToString(mapper.writeValueAsBytes(TicketHeader(alg = JWT_ALGORITHM, typ = JWT_TYPE)))
         val body = encoder.encodeToString(
             mapper.writeValueAsBytes(

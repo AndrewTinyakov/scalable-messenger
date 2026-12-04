@@ -58,13 +58,23 @@ internal class RoomPublicationScript(
         val arguments = listOf(message.payload, mapper.writeValueAsString(options), message.replayPayload ?: message.payload)
         return redis.execute(
             script,
-            if (latest == null) keys else keys + "$prefix:latest",
-            if (latest == null) arguments else arguments + latest,
+            if (latest == null) {
+                keys
+            } else {
+                keys + "$prefix:latest"
+            },
+            if (latest == null) {
+                arguments
+            } else {
+                arguments + latest
+            },
         ).single().doOnNext { check(streamIdPattern.matches(it)) { "Redis returned an invalid stream ID" } }
     }
 
     private fun latestPublication(message: OutboxMessage): String? {
-        if (!RoomAddress.isGroup(message.room)) return null
+        if (!RoomAddress.isGroup(message.room)) {
+            return null
+        }
         message.latestPayload?.let { return it }
         val event = mapper.readTree(message.payload)
         val publication = when (event.path("type").asText()) {

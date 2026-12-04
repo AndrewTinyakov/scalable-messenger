@@ -162,6 +162,13 @@ class MessageConsumptionTests {
                 "messenger.command.processing",
             ).tags("kind", CommandKind.SEND.metricValue, "outcome", processingOutcome.metricValue).timer().count(),
         )
-        assertAcknowledgement(if (outcome == CommandConsumptionOutcome.ACKNOWLEDGED) "ack" else "reject", "success")
+        assertAcknowledgement(
+            if (outcome == CommandConsumptionOutcome.ACKNOWLEDGED) {
+                "ack"
+            } else {
+                "reject"
+            },
+            "success",
+        )
     }
 }

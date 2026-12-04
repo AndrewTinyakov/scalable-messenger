@@ -26,7 +26,9 @@ class JooqHistoryPurgeRepository(
         val candidates = purgeCandidates(chatId = chatId, through = through, limit = limit)
         val removed = removeCandidates(chatId, candidates)
         val obsolete = removeObsoleteHiddenRanges(chatId = chatId, through = through, limit = limit)
-        if (candidates.size < limit) raisePurgedThrough(chatId, through)
+        if (candidates.size < limit) {
+            raisePurgedThrough(chatId, through)
+        }
         completeOrDeferPurgeJob(chatId, complete = candidates.size < limit && obsolete < limit)
         return removed
     }
@@ -48,7 +50,11 @@ class JooqHistoryPurgeRepository(
     private fun removeCandidates(chatId: String, candidates: Result<Record2<String, Long>>): Int {
         val ids = candidates.map { it.value1()!! }
         candidates.lastOrNull()?.value2()?.let { progress -> raisePurgedThrough(chatId, progress) }
-        val removed = if (ids.isEmpty()) 0 else db.deleteFrom(MESSAGES).where(MESSAGES.ID.`in`(ids)).execute()
+        val removed = if (ids.isEmpty()) {
+            0
+        } else {
+            db.deleteFrom(MESSAGES).where(MESSAGES.ID.`in`(ids)).execute()
+        }
         db.update(CHATS).set(CHATS.PURGED_ROWS, CHATS.PURGED_ROWS.plus(removed.toLong())).where(CHATS.ID.eq(chatId)).execute()
         return removed
     }
@@ -116,7 +122,13 @@ class JooqHistoryPurgeRepository(
         db.deleteFrom(
             VISIBILITY_CLEANUP_JOBS,
         ).where(VISIBILITY_CLEANUP_JOBS.CHAT_ID.eq(job.chatId), VISIBILITY_CLEANUP_JOBS.USER_ID.eq(job.userId))
-            .and(if (candidates.size < limit) DSL.trueCondition() else DSL.falseCondition()).execute()
+            .and(
+                if (candidates.size < limit) {
+                    DSL.trueCondition()
+                } else {
+                    DSL.falseCondition()
+                },
+            ).execute()
         if (candidates.size == limit) {
             db.update(VISIBILITY_CLEANUP_JOBS).set(VISIBILITY_CLEANUP_JOBS.UPDATED_AT, OffsetDateTime.now(clock))
                 .where(VISIBILITY_CLEANUP_JOBS.CHAT_ID.eq(job.chatId), VISIBILITY_CLEANUP_JOBS.USER_ID.eq(job.userId)).execute()

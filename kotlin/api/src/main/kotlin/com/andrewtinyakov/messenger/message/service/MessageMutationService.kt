@@ -72,7 +72,9 @@ class MessageMutationService(
 
     fun delete(chatId: ChatId, userId: UserId, messageId: MessageId, expectedVersion: Long): MessageResponse {
         val previous = messageRepository.findMessage(chatId, userId, messageId) ?: notFound()
-        if (previous.messageVersion != expectedVersion) versionChanged()
+        if (previous.messageVersion != expectedVersion) {
+            versionChanged()
+        }
         deletionService.deleteMessages(
             chatId = chatId,
             userId = userId,
@@ -97,9 +99,15 @@ class MessageMutationService(
         expectedVersion: Long,
     ) {
         val message = messageRepository.findMessage(chatId, userId, messageId) ?: notFound()
-        if (message.senderId != userId) forbidden("Only the author can change a message")
-        if (message.forwardedFromUserId != null) forbidden("Forwarded messages cannot be edited")
-        if (message.deletedAt != null || expectedVersion != message.messageVersion) versionChanged()
+        if (message.senderId != userId) {
+            forbidden("Only the author can change a message")
+        }
+        if (message.forwardedFromUserId != null) {
+            forbidden("Forwarded messages cannot be edited")
+        }
+        if (message.deletedAt != null || expectedVersion != message.messageVersion) {
+            versionChanged()
+        }
     }
 
     private fun requireValidBody(body: String) {

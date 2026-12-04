@@ -13,7 +13,9 @@ class JooqOutboxRepository(
     private val wakeup: OutboxWakeup,
 ) : OutboxRepository {
     override fun enqueue(messages: Collection<OutboxMessage>) {
-        if (messages.isEmpty()) return
+        if (messages.isEmpty()) {
+            return
+        }
         messages.chunked(INSERT_CHUNK_SIZE).forEach { chunk ->
             val insert = db.insertInto(
                 MESSENGER_OUTBOX_EVENTS,

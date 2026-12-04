@@ -29,7 +29,9 @@ class JooqGroupAuthorizationRepository(
             .leftJoin(CHATS).on(CHATS.ID.eq(CHAT_MEMBERS.CHAT_ID), CHATS.KIND.eq(ChatKind.GROUP), CHATS.DELETED_AT.isNull)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.EXPIRES_AT.gt(now))
             .fetch()
-        if (rows.isEmpty()) return null
+        if (rows.isEmpty()) {
+            return null
+        }
         return GroupAuthorization(
             authorizedChatIds = rows.mapNotNull { it.get(CHATS.ID)?.let(::ChatId) }.toSet(),
         )

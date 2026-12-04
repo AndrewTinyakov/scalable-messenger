@@ -217,7 +217,11 @@ class JooqChatRepository(
             )
             .set(
                 CHATS.LAST_MESSAGE_SEQUENCE,
-                if (recordActivity) CHATS.NEXT_SEQUENCE.plus(userIds.size.toLong() - 1) else CHATS.LAST_MESSAGE_SEQUENCE,
+                if (recordActivity) {
+                    CHATS.NEXT_SEQUENCE.plus(userIds.size.toLong() - 1)
+                } else {
+                    CHATS.LAST_MESSAGE_SEQUENCE
+                },
             )
             .where(CHATS.ID.eq(chatId.value), CHATS.DELETED_AT.isNull)
             .and(
@@ -239,9 +243,20 @@ class JooqChatRepository(
             .set(CHAT_MEMBERS.MEMBER_SEQ, CHAT_MEMBERS.MEMBER_SEQ.plus(1L))
             .set(
                 CHAT_MEMBERS.VISIBILITY_SEQ,
-                if (change == MemberChange.VISIBILITY) CHAT_MEMBERS.MEMBER_SEQ.plus(1L) else CHAT_MEMBERS.VISIBILITY_SEQ,
+                if (change == MemberChange.VISIBILITY) {
+                    CHAT_MEMBERS.MEMBER_SEQ.plus(1L)
+                } else {
+                    CHAT_MEMBERS.VISIBILITY_SEQ
+                },
             )
-            .set(CHAT_MEMBERS.PINS_SEQ, if (change == MemberChange.PINS) CHAT_MEMBERS.MEMBER_SEQ.plus(1L) else CHAT_MEMBERS.PINS_SEQ)
+            .set(
+                CHAT_MEMBERS.PINS_SEQ,
+                if (change == MemberChange.PINS) {
+                    CHAT_MEMBERS.MEMBER_SEQ.plus(1L)
+                } else {
+                    CHAT_MEMBERS.PINS_SEQ
+                },
+            )
             .where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(userId.value))
             .returning(CHAT_MEMBERS.MEMBER_SEQ)
             .fetchOne()?.memberSeq

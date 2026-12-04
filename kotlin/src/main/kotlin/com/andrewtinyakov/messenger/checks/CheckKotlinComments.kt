@@ -28,7 +28,11 @@ internal fun kotlinComments(path: String, source: String): List<String> = buildL
                 }
                 offset++
             }
-            val token = if (shebang) KtTokens.SHEBANG_COMMENT else lexer.tokenType
+            val token = if (shebang) {
+                KtTokens.SHEBANG_COMMENT
+            } else {
+                lexer.tokenType
+            }
             add("$path:$line:${lexer.tokenStart - lineStart + 1}: $token")
         }
         lexer.advance()

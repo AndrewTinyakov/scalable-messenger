@@ -17,6 +17,8 @@ internal class FailingTransactionManager(
     override fun doRollback(status: DefaultTransactionStatus) = fail("rollback")
 
     private fun fail(phase: String) {
-        if (failure == phase) throw TransactionSystemException("controlled $phase failure")
+        if (failure == phase) {
+            throw TransactionSystemException("controlled $phase failure")
+        }
     }
 }

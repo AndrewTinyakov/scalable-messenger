@@ -19,10 +19,14 @@ class JooqMessageChangeRepository(
 ) : MessageChangeRepository {
     override fun page(chatId: ChatId, afterSeq: Long, throughSeq: Long, limit: Int): MessageChangePage {
         val rows = changes(chatId, afterSeq, throughSeq, limit + 1)
-        if (rows.size <= limit) return MessageChangePage(rows, throughSeq)
+        if (rows.size <= limit) {
+            return MessageChangePage(rows, throughSeq)
+        }
         val overflow = rows[limit].seq
         val complete = rows.filter { it.seq < overflow }
-        if (complete.isNotEmpty()) return MessageChangePage(complete, complete.last().seq)
+        if (complete.isNotEmpty()) {
+            return MessageChangePage(complete, complete.last().seq)
+        }
         return MessageChangePage(changes(chatId, afterSeq, overflow, null), overflow)
     }
 
@@ -73,7 +77,9 @@ class JooqMessageChangeRepository(
         require(limit in 1..1000)
         val candidates = db.selectFrom(MESSAGE_CHANGES).where(MESSAGE_CHANGES.CHANGED_AT.lt(before))
             .orderBy(MESSAGE_CHANGES.CHANGED_AT, MESSAGE_CHANGES.CHAT_ID, MESSAGE_CHANGES.SEQ).limit(limit).fetch()
-        if (candidates.isEmpty()) return 0
+        if (candidates.isEmpty()) {
+            return 0
+        }
         val locked = db.select(CHATS.ID).from(CHATS)
             .where(CHATS.ID.`in`(candidates.map { it.chatId }.distinct())).orderBy(CHATS.ID)
             .forNoKeyUpdate().skipLocked().fetch(CHATS.ID).toSet()

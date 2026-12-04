@@ -50,7 +50,9 @@ class JooqOutboxClaimRepository(
         owner: String,
         leaseUntil: OffsetDateTime,
     ): List<OutboxMessage> {
-        if (limit <= 0 || anchor.groupPublicationOrder == null) return emptyList()
+        if (limit <= 0 || anchor.groupPublicationOrder == null) {
+            return emptyList()
+        }
         val head = db.selectFrom(MESSENGER_OUTBOX_EVENTS)
             .where(MESSENGER_OUTBOX_EVENTS.ROOM.eq(anchor.room), MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT.isNull)
             .orderBy(MESSENGER_OUTBOX_EVENTS.PUBLICATION_ORDER)
@@ -105,7 +107,9 @@ class JooqOutboxClaimRepository(
             .fetch()
 
     override fun complete(ids: Collection<EventId>, owner: String) {
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) {
+            return
+        }
         val updated = db.deleteFrom(MESSENGER_OUTBOX_EVENTS)
             .where(
                 MESSENGER_OUTBOX_EVENTS.ID.`in`(ids.map(EventId::value)),
@@ -129,6 +133,10 @@ private fun MessengerOutboxEventsRecord.toModel(): OutboxMessage =
         id = EventId(id!!),
         room = room!!,
         payload = payload!!.data(),
-        groupPublicationOrder = if (roomKind == RoomKind.GROUP) publicationOrder else null,
+        groupPublicationOrder = if (roomKind == RoomKind.GROUP) {
+            publicationOrder
+        } else {
+            null
+        },
         createdAt = createdAt,
     )

@@ -99,7 +99,9 @@ class MessageSendService(
                 }
             }
         } finally {
-            if (!synchronized) window.completed()
+            if (!synchronized) {
+                window.completed()
+            }
         }
     }
 
@@ -166,7 +168,9 @@ class MessageSendService(
 
     private fun lockChat(chatId: ChatId?, requests: List<SendRequest>, window: TransactionWindow): Chat? {
         val chat = chatId?.let { metrics.timeChatLock { chatRepository.findByIdForUpdate(chatId = it) } }
-        if (chat != null) window.chatLocked()
+        if (chat != null) {
+            window.chatLocked()
+        }
         SendStageRecorder.requests(SendStage.CHAT_LOCKED, requests) { it.requestId.value }
         return chat
     }
@@ -219,7 +223,11 @@ class MessageSendService(
             } else {
                 fingerprintsInBatch[request.key] = request.fingerprint
                 val reason = requestRejections[request.key] ?: context.rejection(request)
-                if (reason != null) SendDecision.Rejected(request, reason) else SendDecision.Accepted(request)
+                if (reason != null) {
+                    SendDecision.Rejected(request, reason)
+                } else {
+                    SendDecision.Accepted(request)
+                }
             }
         }
     }
@@ -233,7 +241,9 @@ class MessageSendService(
             }
         }
         val accepted = decisions.filterIsInstance<SendDecision.Accepted>().map { it.request }
-        if (accepted.isNotEmpty()) saveAccepted(checkNotNull(context.chat), accepted, context)
+        if (accepted.isNotEmpty()) {
+            saveAccepted(checkNotNull(context.chat), accepted, context)
+        }
         return results
     }
 
@@ -260,7 +270,9 @@ class MessageSendService(
     }
 
     private fun duplicateOutcome(request: SendRequest, previousFingerprint: String): CommandResult {
-        if (previousFingerprint == request.fingerprint) return CommandResult.DUPLICATE
+        if (previousFingerprint == request.fingerprint) {
+            return CommandResult.DUPLICATE
+        }
         messageSendOutbox.enqueueRejection(request, SendRejectionReason.REQUEST_ID_CONFLICT)
         return CommandResult.CONFLICT
     }

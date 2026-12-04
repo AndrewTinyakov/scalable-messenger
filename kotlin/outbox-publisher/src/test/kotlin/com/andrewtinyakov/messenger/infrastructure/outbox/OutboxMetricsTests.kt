@@ -50,7 +50,11 @@ class OutboxMetricsTests {
             assertScraped("messenger_outbox_publication_seconds_count{outcome=\"$outcome\"} 0")
         }
         for (phase in listOf("claim", "hydrate", "publish", "complete")) {
-            val outcomes = if (phase == "publish") listOf("success", "failure", "deadline", "cancelled") else listOf("success", "failure")
+            val outcomes = if (phase == "publish") {
+                listOf("success", "failure", "deadline", "cancelled")
+            } else {
+                listOf("success", "failure")
+            }
             for (outcome in outcomes) {
                 assertScraped("messenger_outbox_stage_seconds_count{outcome=\"$outcome\",phase=\"$phase\"} 0")
             }

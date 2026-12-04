@@ -38,10 +38,14 @@ class AuthSessionController(
         @PathVariable sessionId: String,
         response: HttpServletResponse,
     ) {
-        if (!isValidSessionId(sessionId)) notFound()
+        if (!isValidSessionId(sessionId)) {
+            notFound()
+        }
         val target = SessionId(sessionId)
         sessionManagementService.revokeSession(userId = session.userId, sessionId = target)
-        if (target == session.sessionId) sessionCookie.clear(response)
+        if (target == session.sessionId) {
+            sessionCookie.clear(response)
+        }
     }
 
     @PostMapping("/revoke-others")

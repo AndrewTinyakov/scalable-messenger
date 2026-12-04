@@ -56,7 +56,9 @@ class JooqDeletionRepository(
 
     override fun targets(chatId: ChatId, userId: UserId, ids: List<MessageId>, scope: DeletionScope): List<DeletionMessage> {
         require(ids.size <= DeletionMessage.MAX_PER_REQUEST)
-        if (ids.isEmpty()) return emptyList()
+        if (ids.isEmpty()) {
+            return emptyList()
+        }
         return db.select(MESSAGES.ID, MESSAGES.SEQUENCE, MESSAGES.SENDER_ID, MESSAGES.MESSAGE_VERSION).from(MESSAGES)
             .join(CHATS).on(CHATS.ID.eq(MESSAGES.CHAT_ID)).join(CHAT_MEMBERS).on(CHAT_MEMBERS.CHAT_ID.eq(CHATS.ID))
             .where(
@@ -66,7 +68,13 @@ class JooqDeletionRepository(
                 MESSAGES.ID.`in`(ids.map { it.value }),
                 MESSAGES.SEQUENCE.gt(CHATS.CLEARED_THROUGH_SEQUENCE),
             )
-            .and(if (scope == DeletionScope.SELF) visibleMessage(chatId, userId, MESSAGES.SEQUENCE) else DSL.trueCondition())
+            .and(
+                if (scope == DeletionScope.SELF) {
+                    visibleMessage(chatId, userId, MESSAGES.SEQUENCE)
+                } else {
+                    DSL.trueCondition()
+                },
+            )
             .fetch {
                 DeletionMessage(
                     id = MessageId(it.get(MESSAGES.ID)!!),
@@ -107,7 +115,9 @@ class JooqDeletionRepository(
 
     private fun hideMessage(chatId: ChatId, userId: UserId, sequence: Long) {
         val touching = touchingHiddenRanges(chatId = chatId, userId = userId, after = sequence - 1, through = sequence)
-        if (touching.isNotEmpty()) deleteHiddenRanges(chatId, userId, touching)
+        if (touching.isNotEmpty()) {
+            deleteHiddenRanges(chatId, userId, touching)
+        }
         insertHiddenRange(
             chatId = chatId,
             userId = userId,
@@ -147,8 +157,22 @@ class JooqDeletionRepository(
         db.update(
             CHAT_MEMBERS,
         ).set(CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE, DSL.greatest(CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE, DSL.`val`(through)))
-            .set(CHAT_MEMBERS.HIDDEN_THROUGH_SEQUENCE, if (hide) through else null)
-            .set(CHAT_MEMBERS.PINNED_RANK, if (hide) DSL.inline(null, CHAT_MEMBERS.PINNED_RANK) else CHAT_MEMBERS.PINNED_RANK)
+            .set(
+                CHAT_MEMBERS.HIDDEN_THROUGH_SEQUENCE,
+                if (hide) {
+                    through
+                } else {
+                    null
+                },
+            )
+            .set(
+                CHAT_MEMBERS.PINNED_RANK,
+                if (hide) {
+                    DSL.inline(null, CHAT_MEMBERS.PINNED_RANK)
+                } else {
+                    CHAT_MEMBERS.PINNED_RANK
+                },
+            )
             .where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(userId.value)).execute()
         db.insertInto(
             VISIBILITY_CLEANUP_JOBS,
@@ -282,7 +306,15 @@ private fun DeletionOperationsRecord.toModel(purgedThroughSequence: Long, purged
         clearedThroughSequence = throughSequence!!,
         seq = seq!!,
         visibilitySeq = visibilitySeq!!,
-        state = if (complete) DeletionState.COMPLETED else DeletionState.ACCEPTED,
-        deletedRows = if (prefix) maxOf(0L, purgedRows - purgeRowsBefore!!) else deletedRows!!,
+        state = if (complete) {
+            DeletionState.COMPLETED
+        } else {
+            DeletionState.ACCEPTED
+        },
+        deletedRows = if (prefix) {
+            maxOf(0L, purgedRows - purgeRowsBefore!!)
+        } else {
+            deletedRows!!
+        },
     )
 }

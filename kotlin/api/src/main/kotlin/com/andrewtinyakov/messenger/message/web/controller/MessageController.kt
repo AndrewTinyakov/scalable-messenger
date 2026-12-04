@@ -107,7 +107,9 @@ class MessageController(
         @RequestParam(defaultValue = "50") limit: Int,
     ): MessageHistoryResponse {
         val chatId = ChatId.parse(id)
-        if (afterSeq != null && beforeSeq != null) invalidInput(null, "Use either afterSeq or beforeSeq")
+        if (afterSeq != null && beforeSeq != null) {
+            invalidInput(null, "Use either afterSeq or beforeSeq")
+        }
         return messageHistoryService.messages(
             chatId = chatId,
             userId = session.userId,

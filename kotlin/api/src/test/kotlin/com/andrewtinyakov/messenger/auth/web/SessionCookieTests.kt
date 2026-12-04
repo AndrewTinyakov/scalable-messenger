@@ -52,7 +52,11 @@ class SessionCookieTests {
     fun `each mode reads only its own cookie name and clears it with the same attributes`() {
         for (secure in listOf(true, false)) {
             val cookie = cookie(secure)
-            val other = if (secure) SessionCookie.NAME else SessionCookie.SECURE_NAME
+            val other = if (secure) {
+                SessionCookie.NAME
+            } else {
+                SessionCookie.SECURE_NAME
+            }
             val foreign = MockHttpServletRequest().apply { setCookies(Cookie(other, token.value)) }
             val own = MockHttpServletRequest().apply { setCookies(Cookie(cookie.name, token.value)) }
 
@@ -64,7 +68,16 @@ class SessionCookieTests {
             val header = response.getHeader("Set-Cookie")!!
             assertTrue(header.startsWith("${cookie.name}=;"), header)
             assertTrue(header.contains("Max-Age=0"), header)
-            assertTrue(header.contains(if (secure) "; Path=/;" else "; Path=/api;"), header)
+            assertTrue(
+                header.contains(
+                    if (secure) {
+                        "; Path=/;"
+                    } else {
+                        "; Path=/api;"
+                    },
+                ),
+                header,
+            )
         }
     }
 

@@ -38,7 +38,9 @@ class VisibleHistoryService(
         var cursor = maxOf(start, state.floor)
         val rows = mutableListOf<Message>()
         repeat(SPAN_BUDGET) {
-            if (cursor >= snapshotSequence || rows.size >= limit) return@repeat
+            if (cursor >= snapshotSequence || rows.size >= limit) {
+                return@repeat
+            }
             val hidden = messageVisibilityRepository.containing(chatId, userId, cursor + 1)
             if (hidden != null) {
                 cursor = minOf(hidden.through, snapshotSequence)
@@ -47,10 +49,16 @@ class VisibleHistoryService(
                 val remaining = limit - rows.size
                 val fetched = messageRepository.findMessagesInSpan(chatId, userId, cursor, end, true, remaining + 1)
                 rows.addAll(fetched.take(remaining))
-                cursor = if (fetched.size > remaining) rows.last().sequence else end
+                cursor = if (fetched.size > remaining) {
+                    rows.last().sequence
+                } else {
+                    end
+                }
             }
         }
-        if (cursor < snapshotSequence && rows.size < limit) metrics.spanBudgetExhausted(HistoryDirection.AFTER)
+        if (cursor < snapshotSequence && rows.size < limit) {
+            metrics.spanBudgetExhausted(HistoryDirection.AFTER)
+        }
         return VisiblePage(rows, cursor, cursor < snapshotSequence, start, cursor)
     }
 
@@ -59,7 +67,9 @@ class VisibleHistoryService(
         var cursor = through
         val rows = mutableListOf<Message>()
         repeat(SPAN_BUDGET) {
-            if (cursor <= state.floor || rows.size >= limit) return@repeat
+            if (cursor <= state.floor || rows.size >= limit) {
+                return@repeat
+            }
             val hidden = messageVisibilityRepository.containing(chatId, userId, cursor)
             if (hidden != null) {
                 cursor = maxOf(hidden.after, state.floor)
@@ -68,10 +78,16 @@ class VisibleHistoryService(
                 val remaining = limit - rows.size
                 val fetched = messageRepository.findMessagesInSpan(chatId, userId, end, cursor, false, remaining + 1)
                 rows.addAll(fetched.take(remaining))
-                cursor = if (fetched.size > remaining) rows.last().sequence - 1 else end
+                cursor = if (fetched.size > remaining) {
+                    rows.last().sequence - 1
+                } else {
+                    end
+                }
             }
         }
-        if (cursor > state.floor && rows.size < limit) metrics.spanBudgetExhausted(HistoryDirection.BEFORE)
+        if (cursor > state.floor && rows.size < limit) {
+            metrics.spanBudgetExhausted(HistoryDirection.BEFORE)
+        }
         return VisiblePage(rows.asReversed(), cursor + 1, cursor > state.floor, cursor, through)
     }
 }

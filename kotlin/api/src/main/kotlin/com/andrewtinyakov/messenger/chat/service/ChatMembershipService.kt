@@ -38,8 +38,12 @@ class ChatMembershipService(
     fun removeMember(chatId: ChatId, userId: UserId, memberId: UserId) {
         tx.executeWithoutResult {
             val owner = chatRepository.findByIdForUpdate(chatId = chatId)?.takeIf { it.kind == ChatKind.GROUP }?.ownerId ?: notFound()
-            if (owner != userId) forbidden("Only the group owner can remove members")
-            if (memberId == owner) invalidInput("userId", "The group owner cannot be removed")
+            if (owner != userId) {
+                forbidden("Only the group owner can remove members")
+            }
+            if (memberId == owner) {
+                invalidInput("userId", "The group owner cannot be removed")
+            }
             if (!groupMembershipRepository.deleteMemberAndDecrementCount(chatId = chatId, userId = memberId)) {
                 notFound("Member not found")
             }

@@ -28,7 +28,9 @@ internal class TransactionWindow(
 
     fun completed() {
         val current = state
-        if (current == TransactionWindowState.Observed) return
+        if (current == TransactionWindowState.Observed) {
+            return
+        }
         state = TransactionWindowState.Observed
         val locked = when (current) {
             is TransactionWindowState.Executing -> current.locked

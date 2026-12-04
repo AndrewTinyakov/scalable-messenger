@@ -13,6 +13,7 @@
 ## Tooling
 
 - Format through the project commands: `npm run format` for Go imports, Kotlin and the client. CI runs the matching `format:check`.
+- Use braces for every Kotlin `if` and `else` branch, including one-line guards. Keep ordinary `else if` chains. The Kotlin lint check enforces this for handwritten sources and scripts.
 - Call standard tools directly. Add a wrapper script only when it adds behaviour the tool lacks.
 - Grafana dashboards are maintained as JSON in `deploy/grafana`.
 - When a call wraps its arguments, put a short chained call on the line with the closing parenthesis, as in `).toOutboxMessage(mapper)`. `kotlin/.editorconfig` stops IntelliJ and ktlint from splitting that layout, but neither joins a split chain, so reviewers enforce it. Check both forms before changing formatter settings.

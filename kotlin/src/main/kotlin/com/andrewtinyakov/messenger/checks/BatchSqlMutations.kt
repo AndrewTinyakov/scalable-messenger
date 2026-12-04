@@ -17,12 +17,20 @@ internal fun batchSqlMutations(
         override fun copyOperation(insn: AbstractInsnNode, value: SourceValue): SourceValue = value
 
         override fun unaryOperation(insn: AbstractInsnNode, value: SourceValue): SourceValue? {
-            if (insn.opcode in setOf(Opcodes.PUTSTATIC, Opcodes.ARETURN, Opcodes.ATHROW)) record(value)
-            return if (insn.opcode == Opcodes.CHECKCAST) value else super.unaryOperation(insn, value)
+            if (insn.opcode in setOf(Opcodes.PUTSTATIC, Opcodes.ARETURN, Opcodes.ATHROW)) {
+                record(value)
+            }
+            return if (insn.opcode == Opcodes.CHECKCAST) {
+                value
+            } else {
+                super.unaryOperation(insn, value)
+            }
         }
 
         override fun binaryOperation(insn: AbstractInsnNode, first: SourceValue, second: SourceValue): SourceValue? {
-            if (insn.opcode == Opcodes.PUTFIELD) record(second)
+            if (insn.opcode == Opcodes.PUTFIELD) {
+                record(second)
+            }
             return super.binaryOperation(insn, first, second)
         }
 
@@ -35,7 +43,9 @@ internal fun batchSqlMutations(
         }
 
         override fun naryOperation(insn: AbstractInsnNode, values: List<SourceValue>): SourceValue? {
-            if (!isReadOnlyCall(insn)) values.forEach(::record)
+            if (!isReadOnlyCall(insn)) {
+                values.forEach(::record)
+            }
             return super.naryOperation(insn, values)
         }
 

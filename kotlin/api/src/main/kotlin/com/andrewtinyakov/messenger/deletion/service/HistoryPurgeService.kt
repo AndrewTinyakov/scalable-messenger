@@ -23,7 +23,9 @@ class HistoryPurgeService(
     fun purgeDeletedHistory() {
         try {
             for (attempt in 0 until properties.maxBatchesPerRun) {
-                if (runBatch() == null) break
+                if (runBatch() == null) {
+                    break
+                }
             }
             repeat(properties.personalCleanupBatchesPerRun) {
                 tx.execute {

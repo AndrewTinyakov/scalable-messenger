@@ -15,7 +15,9 @@ internal data class ChatCursor(
 
     companion object {
         fun decode(value: String): ChatCursor? {
-            if (value.length > MAX_ENCODED_LENGTH) return null
+            if (value.length > MAX_ENCODED_LENGTH) {
+                return null
+            }
             return runCatching {
                 val parts = String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8).split('|')
                 require(parts.size == 2)

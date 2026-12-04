@@ -72,7 +72,9 @@ internal class JooqPlainSqlApi(
         reader.accept(
             object : ClassVisitor(ASM9) {
                 override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
-                    if (descriptor == annotation) plainSql = true
+                    if (descriptor == annotation) {
+                        plainSql = true
+                    }
                     return null
                 }
 
@@ -84,7 +86,9 @@ internal class JooqPlainSqlApi(
                     exceptions: Array<out String>?,
                 ): MethodVisitor = object : MethodVisitor(ASM9) {
                     override fun visitAnnotation(annotationDescriptor: String, visible: Boolean): AnnotationVisitor? {
-                        if (annotationDescriptor == annotation) methods += JooqMethod(reader.className, name, descriptor)
+                        if (annotationDescriptor == annotation) {
+                            methods += JooqMethod(reader.className, name, descriptor)
+                        }
                         return null
                     }
                 }

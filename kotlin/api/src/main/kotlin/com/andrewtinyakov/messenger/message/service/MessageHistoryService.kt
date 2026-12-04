@@ -44,7 +44,11 @@ class MessageHistoryService(
 ) {
     fun messages(chatId: ChatId, userId: UserId, afterSeq: Long?, beforeSeq: Long?, limit: Int): MessageHistoryResponse {
         require(afterSeq == null || beforeSeq == null)
-        val direction = if (afterSeq != null) HistoryDirection.AFTER else HistoryDirection.BEFORE
+        val direction = if (afterSeq != null) {
+            HistoryDirection.AFTER
+        } else {
+            HistoryDirection.BEFORE
+        }
         return metrics.timeMessages(direction) {
             reads.primary(snapshot = true) {
                 val state = state(chatId, userId)
@@ -110,7 +114,9 @@ class MessageHistoryService(
         reads.primary(snapshot = true) {
             val state = state(chatId, userId)
             requirePageLimit(limit)
-            if (after < state.mutationFloor || after > state.snapshotSequence) return@primary resetChanges(state)
+            if (after < state.mutationFloor || after > state.snapshotSequence) {
+                return@primary resetChanges(state)
+            }
             val page = messageChangeRepository.page(chatId, after, state.snapshotSequence, limit)
             val current = findCurrentMessages(chatId, userId, page.changes)
             state.toChangesResponse(
@@ -134,7 +140,9 @@ class MessageHistoryService(
         anchorSequence: Long?,
     ): Message? {
         val requested = messageId?.let { messageRepository.findMessage(chatId, userId, it) }
-        if (messageId != null && requested == null && anchorSequence == null) notFound()
+        if (messageId != null && requested == null && anchorSequence == null) {
+            notFound()
+        }
         return requested
     }
 
@@ -198,8 +206,16 @@ class MessageHistoryService(
         val newerCount = minOf(newer.messages.size, limit - 1 - minOf(older.messages.size, (limit - 1) / 2))
         val olderCount = minOf(older.messages.size, limit - 1 - newerCount)
         val rows = older.messages.takeLast(olderCount) + anchor + newer.messages.take(newerCount)
-        val after = if (olderCount == older.messages.size) older.after else rows.first().sequence - 1
-        val through = if (newerCount == newer.messages.size) newer.through else rows.last().sequence
+        val after = if (olderCount == older.messages.size) {
+            older.after
+        } else {
+            rows.first().sequence - 1
+        }
+        val through = if (newerCount == newer.messages.size) {
+            newer.through
+        } else {
+            rows.last().sequence
+        }
         return state.toAroundResponse(
             anchorMessageId = anchor.id,
             messages = rows,
@@ -223,11 +239,19 @@ class MessageHistoryService(
         messageRepository.findMessagesByIds(chatId, userId, page.mapNotNull { it.messageId }.distinct()).associateBy { it.id }
 
     private fun MessageChange.toChangeResponse(current: Message?): MessageChangeResponse {
-        val resolvedKind = if (kind == MessageChangeKind.UPSERT && current == null) MessageChangeKind.REMOVED else kind
+        val resolvedKind = if (kind == MessageChangeKind.UPSERT && current == null) {
+            MessageChangeKind.REMOVED
+        } else {
+            kind
+        }
         return MessageChangeResponse(
             seq = seq.toString(),
             kind = MessageChangeKindResponse.valueOf(resolvedKind.name),
-            message = if (resolvedKind == MessageChangeKind.UPSERT) current?.toResponse() else null,
+            message = if (resolvedKind == MessageChangeKind.UPSERT) {
+                current?.toResponse()
+            } else {
+                null
+            },
             messageId = messageId?.value,
             sequence = sequence?.toString(),
             clearedThroughSequence = clearedThroughSequence?.toString(),

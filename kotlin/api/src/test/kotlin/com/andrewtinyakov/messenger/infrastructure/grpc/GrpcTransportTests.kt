@@ -286,7 +286,9 @@ class GrpcTransportTests : MessengerIntegrationTest() {
         action: (ChatAuthorizationGrpc.ChatAuthorizationBlockingStub) -> T,
     ): T {
         val tls = GrpcSslContexts.forClient().trustManager(fixture(ca))
-        if (identity != null) tls.keyManager(fixture("$identity-cert.pem"), fixture("$identity-key.pem"))
+        if (identity != null) {
+            tls.keyManager(fixture("$identity-cert.pem"), fixture("$identity-key.pem"))
+        }
         val channel = NettyChannelBuilder.forAddress("127.0.0.1", server.boundPort)
             .overrideAuthority(authority)
             .sslContext(tls.build())

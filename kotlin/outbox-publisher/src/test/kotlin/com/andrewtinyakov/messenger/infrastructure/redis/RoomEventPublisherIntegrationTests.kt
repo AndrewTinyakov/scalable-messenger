@@ -707,7 +707,14 @@ class RoomEventPublisherIntegrationTests {
         val raw = System.getenv("REDIS_TEST_URL")
         assumeTrue(!raw.isNullOrBlank(), "REDIS_TEST_URL is not set")
         val address = URI(raw!!)
-        val configuration = RedisStandaloneConfiguration(address.host, if (address.port < 0) 6379 else address.port)
+        val configuration = RedisStandaloneConfiguration(
+            address.host,
+            if (address.port < 0) {
+                6379
+            } else {
+                address.port
+            },
+        )
         val client = LettuceClientConfiguration.builder().commandTimeout(Duration.ofMillis(250)).build()
         val factory = LettuceConnectionFactory(configuration, client)
         factory.afterPropertiesSet()

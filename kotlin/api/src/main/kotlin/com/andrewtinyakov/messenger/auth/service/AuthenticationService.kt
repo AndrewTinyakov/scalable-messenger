@@ -70,13 +70,19 @@ class AuthenticationService(
         val device = validateInput(password = password, deviceId = deviceId)
         val normalized = normalize(username)
         val attempt = loginThrottleService.reserveAttempt(username = normalized, clientIp = clientIp)
-        if (attempt is LoginAttempt.Blocked) tooManyAttempts(attempt.retryAfter)
+        if (attempt is LoginAttempt.Blocked) {
+            tooManyAttempts(attempt.retryAfter)
+        }
         val user = userRepository.findUserByUsername(username = normalized)
         val matches = passwordEncoder.matches(password, user?.passwordHash ?: rejectedPasswordHash)
         if (user == null || !matches) {
             unauthorized(ApiErrorCode.INVALID_CREDENTIALS, "Invalid username or password")
         }
-        val upgradedHash = if (passwordEncoder.upgradeEncoding(user.passwordHash)) passwordEncoder.encode(password) else null
+        val upgradedHash = if (passwordEncoder.upgradeEncoding(user.passwordHash)) {
+            passwordEncoder.encode(password)
+        } else {
+            null
+        }
         val credentials = tx.execute {
             if (userRepository.lockPasswordHash(userId = user.id) != user.passwordHash) {
                 unauthorized(ApiErrorCode.INVALID_CREDENTIALS, "Invalid username or password")
@@ -95,11 +101,15 @@ class AuthenticationService(
         token?.let { sessionRepository.findSession(sessionId = it.sessionId(), now = OffsetDateTime.now(clock)) }
 
     fun logout(token: SessionToken?, expectedIdentity: ExpectedSessionIdentity = ExpectedSessionIdentity()) {
-        if (token == null) return
+        if (token == null) {
+            return
+        }
         val sessionId = token.sessionId()
         tx.executeWithoutResult {
             val session = sessionRepository.deleteSession(sessionId = sessionId) ?: return@executeWithoutResult
-            if (session.expiresAt > clock.instant()) requireExpectedIdentity(expectedIdentity = expectedIdentity, session = session)
+            if (session.expiresAt > clock.instant()) {
+                requireExpectedIdentity(expectedIdentity = expectedIdentity, session = session)
+            }
             sessionOutbox.enqueueRevoked(userId = session.userId, sessionIds = listOf(sessionId))
         }
     }
@@ -122,7 +132,9 @@ class AuthenticationService(
     }
 
     private fun validateInput(password: String, deviceId: String?): DeviceId? {
-        if (!User.isValidPassword(password)) invalidPassword()
+        if (!User.isValidPassword(password)) {
+            invalidPassword()
+        }
         if (deviceId != null && (deviceId.isBlank() || deviceId.length !in 1..DeviceId.MAX_LENGTH)) {
             invalidInput("deviceId", "deviceId must be 1 to ${DeviceId.MAX_LENGTH} characters")
         }

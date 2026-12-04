@@ -347,12 +347,30 @@ class MessageFeatureTests
             val saved = results.filter { it.isSuccess }.single().getOrThrow()
             val rejected = assertInstanceOf(ApiException::class.java, results.filter { it.isFailure }.single().exceptionOrNull())
             val deleted = saved.deletedAt != null
-            assertEquals(if (deleted) HttpStatus.NOT_FOUND else HttpStatus.CONFLICT, rejected.status)
+            assertEquals(
+                if (deleted) {
+                    HttpStatus.NOT_FOUND
+                } else {
+                    HttpStatus.CONFLICT
+                },
+                rejected.status,
+            )
             assertEquals("2", saved.messageVersion)
             assertEquals("1", saved.sequence)
-            assertEquals(if (deleted) "" else "edited", saved.body)
             assertEquals(
-                if (deleted) emptyList<MessageResponse>() else listOf(saved),
+                if (deleted) {
+                    ""
+                } else {
+                    "edited"
+                },
+                saved.body,
+            )
+            assertEquals(
+                if (deleted) {
+                    emptyList<MessageResponse>()
+                } else {
+                    listOf(saved)
+                },
                 history.messages(ChatId(chat), UserId(member), null, null, 10).messages,
             )
             assertEquals("2", history.changes(ChatId(chat), UserId(member), 0L, 10).lastSeq)

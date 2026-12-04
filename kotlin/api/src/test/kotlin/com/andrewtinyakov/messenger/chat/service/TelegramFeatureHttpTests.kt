@@ -223,7 +223,13 @@ class TelegramFeatureHttpTests
         private fun outbox(target: String, type: String, chatId: String, user: Boolean = true): Int =
             db.fetchCount(
                 MESSENGER_OUTBOX_EVENTS,
-                MESSENGER_OUTBOX_EVENTS.ROOM.eq(if (user) "user:$target" else "group:$target"),
+                MESSENGER_OUTBOX_EVENTS.ROOM.eq(
+                    if (user) {
+                        "user:$target"
+                    } else {
+                        "group:$target"
+                    },
+                ),
                 DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "type").eq(type),
                 DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "chatId").eq(chatId),
             )

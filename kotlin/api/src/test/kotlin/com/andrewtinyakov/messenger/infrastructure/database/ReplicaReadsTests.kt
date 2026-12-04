@@ -65,6 +65,7 @@ class ReplicaReadsTests {
     fun `replica reads run on the standby and primary reads on the primary`() {
         assertEquals(true, reads.replica(snapshot = true) { recovering() })
         assertEquals(false, reads.primary { recovering() })
+        assertEquals(false, reads.primaryStatement { recovering() })
     }
 
     @Test
@@ -73,7 +74,7 @@ class ReplicaReadsTests {
         tx.execute { db.insertInto(probeTable, probeId).values(1).execute() }
 
         val fromReplica = reads.replica { probe(1).takeIf { it } }
-        val result = fromReplica ?: reads.primary { probe(1) }
+        val result = fromReplica ?: reads.primaryStatement { probe(1) }
 
         assertNull(fromReplica)
         assertTrue(result)

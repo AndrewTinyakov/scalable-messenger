@@ -395,12 +395,43 @@ describe('send queues across tabs', () => {
     expect(other.sent.map((send) => send.body)).toEqual(['after rejoin'])
   })
 
-  it('checks a retiring adopter before restoring a source it could not clear', async () => {
-    const { tab, values } = device()
+  it('keeps a send created after the primary read behind a delayed removal', async () => {
+    const { tab } = device()
     const source = tab('a', { isConnected: () => false })
+    const other = tab('b')
+    await settle()
+    source.requests.start(chatId, 'before the primary read')
+    const readAt = Date.parse(source.requests.list()[0].createdAt) + 1
+    source.requests.start(chatId, 'after the primary read')
+    other.requests.forget(chatId, undefined, readAt)
+    source.requests.close()
+    await settle()
+    expect(other.requests.list().map((send) => send.body)).toEqual(['after the primary read'])
+  })
+
+  it('checks a retiring adopter before restoring a source it could not clear', async () => {
+    const { tab, values, locks } = device()
+    const storage = memoryStorage(values)
+    let duringRestore = false
+    const source = tab('a', {
+      isConnected: () => false,
+      storage: {
+        ...storage,
+        keys: () => {
+          const listed = storage.keys()
+          const retirement = storage.getItem(key('b'))
+          if (duringRestore && retirement && !locks.isHeld(`${PREFIX}.pending.transfer.lock`)) {
+            storage.setItem(key('c'), retirement)
+            storage.removeItem(key('b'))
+            void locks.claim(key('c'), false, new AbortController().signal)
+            duringRestore = false
+          }
+          return listed
+        },
+      },
+    })
     await settle()
     source.requests.start(chatId, 'do not restore')
-    const storage = memoryStorage(values)
     const adopter = tab('b', {
       storage: {
         ...storage,
@@ -419,13 +450,48 @@ describe('send queues across tabs', () => {
     source.requests.close()
     await settle()
     adopter.requests.forget(chatId)
+    await settle()
     expect(storedSends(values, key('a'))).toHaveLength(1)
     expect(storedSends(values, key('b'))).toEqual([])
+    expect(JSON.parse(values.get(key('b'))!).retired).toContain(source.requests.list()[0].requestId)
     adopter.requests.close()
+    duringRestore = true
     source.requests.open()
     await settle()
     expect(source.requests.list()).toEqual([])
     expect(storedSends(values, key('a'))).toEqual([])
+  })
+
+  it('shrinks a mixed source when a prior discard and its takeover cannot fit', async () => {
+    const { tab, values } = device()
+    const source = tab('a', { isConnected: () => false })
+    await settle()
+    source.requests.start(chatId, 'discard during takeover')
+    source.requests.start(otherChatId, 'keep during takeover')
+    const storage = memoryStorage(values)
+    let full = true
+    const maxSize = values.get(key('a'))!.length
+    const adopter = tab('b', {
+      storage: {
+        ...storage,
+        setItem: (name, value) => {
+          if (full && (name !== key('a') || value.length > maxSize))
+            throw new DOMException('full', 'QuotaExceededError')
+          storage.setItem(name, value)
+        },
+      },
+      isConnected: () => false,
+    })
+    await settle()
+    adopter.requests.forget(chatId)
+    source.requests.close()
+    await settle()
+    expect(storedSends(values, key('a')).map((send) => send.body)).toEqual(['keep during takeover'])
+    adopter.requests.close()
+    full = false
+    const reopened = tab('c')
+    await settle()
+    expect(reopened.sent.map((send) => send.body)).toEqual(['keep during takeover'])
   })
 
   it('shrinks the legacy array in its existing format when migration exceeds quota', async () => {

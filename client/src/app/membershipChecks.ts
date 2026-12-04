@@ -15,7 +15,7 @@ export interface MembershipCheckRuntime {
   install(chat: Chat, generation: number): void
   pause(chatId: string): void
   resume(chatId: string): void
-  removed(chatId: string): void
+  removed(chatId: string, readAt?: number): void
   restored(chatId: string): void
 }
 
@@ -24,6 +24,7 @@ type Check = {
   attempts: number
   present: number
   absent: number
+  absentReadAt?: number
   positions: Map<string, bigint>
   phase: 'checking' | 'waiting' | 'parked'
   timer?: ReturnType<typeof setTimeout>
@@ -101,8 +102,7 @@ export class MembershipChecks {
     this.checks.clear()
   }
 
-  private verdict(chatId: string, check: Check): Verdict {
-    const evidence = this.runtime().evidence(chatId)
+  private verdict(evidence: MembershipEvidence, check: Check): Verdict {
     const present = Math.max(evidence.present, check.present)
     const absent = Math.max(evidence.absent, check.absent)
     if (present > check.removedAt && present > absent) return 'member'
@@ -112,11 +112,16 @@ export class MembershipChecks {
 
   private settle(chatId: string, check: Check): boolean {
     if (this.checks.get(chatId) !== check) return true
-    const verdict = this.verdict(chatId, check)
+    const runtime = this.runtime()
+    const evidence = runtime.evidence(chatId)
+    const verdict = this.verdict(evidence, check)
     if (verdict === 'unknown') return false
     this.checks.delete(chatId)
-    const runtime = this.runtime()
-    if (verdict === 'removed') runtime.removed(chatId)
+    if (verdict === 'removed')
+      runtime.removed(
+        chatId,
+        check.absent >= evidence.absent ? check.absentReadAt : evidence.absentReadAt,
+      )
     else {
       runtime.resume(chatId)
       runtime.restored(chatId)
@@ -141,6 +146,7 @@ export class MembershipChecks {
       check.attempts += 1
       const runtime = this.runtime()
       const generation = runtime.beginRowRequest()
+      const readAt = Date.now()
       try {
         const chat = await runtime.lookup(chatId)
         if (this.closed || this.checks.get(chatId) !== check) return
@@ -150,9 +156,10 @@ export class MembershipChecks {
         }
       } catch (cause) {
         if (this.closed || this.checks.get(chatId) !== check) return
-        if (cause instanceof ApiError && cause.status === 404)
-          check.absent = Math.max(check.absent, generation)
-        else await this.wait(check)
+        if (cause instanceof ApiError && cause.status === 404) {
+          check.absent = generation
+          check.absentReadAt = readAt
+        } else await this.wait(check)
       }
     }
   }

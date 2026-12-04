@@ -16,7 +16,12 @@ export const ESTIMATE_QUIET_MS = 5000
 
 export type PreviewFence = { through?: string; cleared?: string; messageIds?: string[] }
 export type SupersededSummary = { chatId: string; lastSequence: string }
-export type MembershipEvidence = { present: number; absent: number; joined: number }
+export type MembershipEvidence = {
+  present: number
+  absent: number
+  joined: number
+  absentReadAt?: number
+}
 type RowSummary = ChatSummary | Chat
 
 function raiseGeneration(generations: Map<string, number>, chatId: string, generation: number) {
@@ -138,13 +143,21 @@ export function useChatDirectory({
   const membershipGenerationsRef = useRef(new Map<string, number>())
   const membershipEvidenceRef = useRef(new Map<string, MembershipEvidence>())
   const recordEvidence = useCallback(
-    (chatId: string, kind: keyof MembershipEvidence, generation: number) => {
+    (
+      chatId: string,
+      kind: 'present' | 'absent' | 'joined',
+      generation: number,
+      readAt?: number,
+    ) => {
       const evidence = membershipEvidenceRef.current.get(chatId) ?? {
         present: 0,
         absent: 0,
         joined: 0,
       }
-      evidence[kind] = Math.max(evidence[kind], generation)
+      if (generation >= evidence[kind]) {
+        evidence[kind] = generation
+        if (kind === 'absent') evidence.absentReadAt = readAt
+      }
       membershipEvidenceRef.current.delete(chatId)
       membershipEvidenceRef.current.set(chatId, evidence)
       if (membershipEvidenceRef.current.size > 1000)
@@ -249,8 +262,10 @@ export function useChatDirectory({
         const current = chatsRef.current.find((chat) => chat.id === selectedIdRef.current)
         let fallback: { chatId: string; cached: 'row' | 'members' } | null = null
         let removedSelected = false
+        let selectedReadAt: number | undefined
         if (current && (current.kind === ChatKind.GROUP || !seen.has(current.id))) {
           const index = list.findIndex((chat) => chat.id === current.id)
+          selectedReadAt = Date.now()
           try {
             const opened = await sessionApi.chat(current.id)
             if (index >= 0) list[index] = opened
@@ -305,7 +320,8 @@ export function useChatDirectory({
         for (const id of seen)
           if (fallback?.chatId !== id || fallback.cached !== 'row')
             recordEvidence(id, 'present', requestGeneration)
-        if (removedSelected && current) recordEvidence(current.id, 'absent', requestGeneration)
+        if (removedSelected && current)
+          recordEvidence(current.id, 'absent', requestGeneration, selectedReadAt)
         const merged = full
           ? fresh
           : [

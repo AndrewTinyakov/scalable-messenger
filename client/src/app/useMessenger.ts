@@ -266,7 +266,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
   )
 
   const removeConversation = useCallback(
-    (chatId: string) => {
+    (chatId: string, readAt?: number) => {
       const removed = listChats().find((chat) => chat.id === chatId)
       const peer =
         removed?.kind === ChatKind.DIRECT
@@ -283,7 +283,7 @@ export function useMessenger(session: Session, onSessionRevoked: () => void) {
           ? peer
           : undefined
       removeChat(chatId)
-      requests.forget(chatId, recipient)
+      requests.forget(chatId, recipient, readAt)
       recovery.forget(chatId)
       leaveHistory(chatId)
       setMessages(recovery.visibleWindows())

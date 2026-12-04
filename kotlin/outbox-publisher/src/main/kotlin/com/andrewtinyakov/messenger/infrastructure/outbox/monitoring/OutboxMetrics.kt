@@ -92,7 +92,11 @@ class OutboxMetrics(
             .description("Pending outbox events at the last successful database sample.").register(registry)
         Gauge.builder("messenger.outbox.oldest.age.seconds", oldestCreatedAt) { timestamp ->
             val oldest = timestamp.get()
-            if (oldest == 0L) 0.0 else (Instant.now(clock).epochSecond - oldest).coerceAtLeast(0).toDouble()
+            if (oldest == 0L) {
+                0.0
+            } else {
+                (Instant.now(clock).epochSecond - oldest).coerceAtLeast(0).toDouble()
+            }
         }.description("Current age of the oldest event from the last successful outbox backlog sample.")
             .baseUnit("seconds").register(registry)
         Gauge.builder("messenger.outbox.backlog.sample.healthy", sampleHealthy, AtomicLong::toDouble)
@@ -130,10 +134,20 @@ class OutboxMetrics(
 
     fun publicationAttempted(row: OutboxMessage, now: OffsetDateTime) {
         try {
-            val room = if (RoomAddress.isGroup(row.room)) OutboxRoomKind.GROUP else OutboxRoomKind.USER
+            val room = if (RoomAddress.isGroup(row.room)) {
+                OutboxRoomKind.GROUP
+            } else {
+                OutboxRoomKind.USER
+            }
             val age = row.createdAt?.let { Duration.between(it, now) }
             if (age == null || age.isNegative) {
-                invalidAges.getValue(room to if (age == null) OutboxInvalidAge.MISSING else OutboxInvalidAge.FUTURE).increment()
+                invalidAges.getValue(
+                    room to if (age == null) {
+                        OutboxInvalidAge.MISSING
+                    } else {
+                        OutboxInvalidAge.FUTURE
+                    },
+                ).increment()
             } else {
                 publicationAges.getValue(room).record(age)
             }

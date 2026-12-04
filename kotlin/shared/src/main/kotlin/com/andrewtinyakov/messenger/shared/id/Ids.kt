@@ -8,7 +8,9 @@ private val ulidPattern = Regex("[0-7][0-9A-HJKMNP-TV-Z]{25}")
 fun newId(): String = UlidCreator.getUlid().toString()
 
 fun requireId(value: String): String {
-    if (!isValidId(value)) invalidInput(null, "Invalid ULID")
+    if (!isValidId(value)) {
+        invalidInput(null, "Invalid ULID")
+    }
     return value
 }
 

@@ -457,7 +457,9 @@ class ReadServiceTests
             assertEquals(1, first.ranges)
             reads.advance(f.chat, f.members.first(), 2L)
             for (attempt in 1..300) {
-                if (cleanup.cleanup(1)!!.backlog == 0) break
+                if (cleanup.cleanup(1)!!.backlog == 0) {
+                    break
+                }
             }
             assertEquals("2", reads.summary(f.chat, f.members.first()).throughSequence)
             assertFalse(reads.readers(f.chat, f.owner, f.messages.first(), null, 50).detailsAvailable)

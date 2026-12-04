@@ -96,7 +96,9 @@ class KotlinArchitectureTests {
 
     private fun sourceDependencyViolations(files: List<KoFileDeclaration>): List<String> = files.flatMap { file ->
         val parts = file.packageParts.orEmpty()
-        if (listOf("service", "model", "repository").none { inLayer(parts, it) }) return@flatMap emptyList()
+        if (listOf("service", "model", "repository").none { inLayer(parts, it) }) {
+            return@flatMap emptyList()
+        }
         qualifiedReferences(file.text)
             .filter { isForbiddenDependency(parts, it) }
             .map { "${file.relativePath()} $it" }

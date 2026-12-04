@@ -33,7 +33,9 @@ class MessagePinService(
 ) {
     fun list(chatId: ChatId, userId: UserId, beforeSequence: Long?, limit: Int): PinnedMessagePageResponse =
         tx.execute {
-            if (!chatRepository.isMember(chatId, userId)) notFound()
+            if (!chatRepository.isMember(chatId, userId)) {
+                notFound()
+            }
             val fetched = messagePinRepository.page(chatId, userId, beforeSequence, limit + 1)
             val pinnedIds = messagePinRepository.visibleIds(chatId, userId)
             val page = fetched.take(limit)
@@ -53,11 +55,15 @@ class MessagePinService(
         }
         val viewer = userId.takeIf { scope == PinScope.SELF }
         messagePinRepository.lock(chatId)
-        if (messagePinRepository.exists(chatId, message.sequence, viewer)) return@executeWithoutResult
+        if (messagePinRepository.exists(chatId, message.sequence, viewer)) {
+            return@executeWithoutResult
+        }
         if (messagePinRepository.count(chatId, viewer) >= PinnedMessage.MAX_PER_SCOPE) {
             conflict(ApiErrorCode.PIN_LIMIT, "A chat can have up to ${PinnedMessage.MAX_PER_SCOPE} pinned messages")
         }
-        if (messagePinRepository.pin(chatId, message.sequence, viewer)) announce(chat, userId, viewer)
+        if (messagePinRepository.pin(chatId, message.sequence, viewer)) {
+            announce(chat, userId, viewer)
+        }
     }
 
     fun unpin(chatId: ChatId, userId: UserId, messageId: MessageId) = tx.executeWithoutResult {
@@ -73,8 +79,12 @@ class MessagePinService(
     }
 
     private fun notifyRemoved(chat: Chat, userId: UserId, removed: Set<PinScope>) {
-        if (PinScope.EVERYONE in removed) announce(chat, userId, personalViewer = null)
-        if (PinScope.SELF in removed) announce(chat, userId, personalViewer = userId)
+        if (PinScope.EVERYONE in removed) {
+            announce(chat, userId, personalViewer = null)
+        }
+        if (PinScope.SELF in removed) {
+            announce(chat, userId, personalViewer = userId)
+        }
     }
 
     private fun announce(chat: Chat, userId: UserId, personalViewer: UserId?) {

@@ -22,7 +22,11 @@ internal fun consumeMessage(
             action()
         } catch (error: Exception) {
             val permanent = error is IllegalArgumentException || error is JacksonException
-            val outcome = if (permanent) CommandConsumptionOutcome.PERMANENT_FAILURE else CommandConsumptionOutcome.RETRY
+            val outcome = if (permanent) {
+                CommandConsumptionOutcome.PERMANENT_FAILURE
+            } else {
+                CommandConsumptionOutcome.RETRY
+            }
             metrics.commandConsumed(kind, outcome)
             logger.error(
                 "Message handling failed: routingKey={}, permanent={}",

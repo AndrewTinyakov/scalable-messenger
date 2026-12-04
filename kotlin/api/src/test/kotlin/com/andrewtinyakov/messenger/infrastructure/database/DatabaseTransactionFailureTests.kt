@@ -20,10 +20,16 @@ class DatabaseTransactionFailureTests {
                 val tx = TransactionTemplate(manager)
                 assertThrows(TransactionSystemException::class.java) {
                     tx.execute {
-                        if (failure == "rollback") it.setRollbackOnly()
+                        if (failure == "rollback") {
+                            it.setRollbackOnly()
+                        }
                     }
                 }
-                val outcome = if (failure == "begin") "begin_failed" else "failed"
+                val outcome = if (failure == "begin") {
+                    "begin_failed"
+                } else {
+                    "failed"
+                }
                 assertEquals(
                     1,
                     registry.get("messenger.database.transaction").tags("outcome", outcome).timer().count(),

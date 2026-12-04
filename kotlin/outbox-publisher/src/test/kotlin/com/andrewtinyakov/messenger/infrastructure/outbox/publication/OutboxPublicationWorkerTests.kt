@@ -74,7 +74,11 @@ class OutboxPublicationWorkerTests {
         val duplicateConnection = CountDownLatch(1)
         val release = CountDownLatch(1)
         `when`(dataSource.connection).thenAnswer {
-            if (connections.incrementAndGet() == 1) connected.countDown() else duplicateConnection.countDown()
+            if (connections.incrementAndGet() == 1) {
+                connected.countDown()
+            } else {
+                duplicateConnection.countDown()
+            }
             connection
         }
         `when`(connection.createStatement()).thenReturn(statement)
@@ -126,11 +130,17 @@ class OutboxPublicationWorkerTests {
             emptyArray<PGNotification>()
         }
         `when`(postgres.getNotifications(5000)).thenAnswer {
-            if (!notification.getAndSet(false)) check(release.await(5, TimeUnit.SECONDS))
+            if (!notification.getAndSet(false)) {
+                check(release.await(5, TimeUnit.SECONDS))
+            }
             emptyArray<PGNotification>()
         }
         `when`(publication.publishBatch()).thenAnswer {
-            if (calls.getAndIncrement() == 0) notification.set(true) else nextQuery.countDown()
+            if (calls.getAndIncrement() == 0) {
+                notification.set(true)
+            } else {
+                nextQuery.countDown()
+            }
             0
         }
         val publisher =

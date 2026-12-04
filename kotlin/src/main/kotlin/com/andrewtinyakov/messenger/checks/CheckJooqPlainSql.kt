@@ -45,7 +45,9 @@ private fun sourcePath(repository: File, outputs: List<File>, finding: JooqPlain
 
 internal fun isGeneratedJooqClass(repository: File, classes: File, reader: ClassReader): Boolean {
     val shared = repository.resolve("kotlin/shared")
-    if (classes.canonicalFile != shared.resolve("build/classes/java/main").canonicalFile) return false
+    if (classes.canonicalFile != shared.resolve("build/classes/java/main").canonicalFile) {
+        return false
+    }
     val generated = shared.resolve("src/generated/java").canonicalFile.toPath()
     val packagePath = reader.className.substringBeforeLast('/', "")
     val className = reader.className.substringAfterLast('/')
@@ -62,13 +64,21 @@ internal fun isGeneratedJooqClass(repository: File, classes: File, reader: Class
             }
 
             override fun visitInnerClass(name: String, outerName: String?, innerName: String?, access: Int) {
-                if (name == reader.className && outerName != null) nested = true
+                if (name == reader.className && outerName != null) {
+                    nested = true
+                }
             }
         },
         ClassReader.SKIP_CODE or ClassReader.SKIP_FRAMES,
     )
-    val topLevelName = if (nested) className.substringBefore('$') else className
-    if (sourceName != "$topLevelName.java") return false
+    val topLevelName = if (nested) {
+        className.substringBefore('$')
+    } else {
+        className
+    }
+    if (sourceName != "$topLevelName.java") {
+        return false
+    }
     val source = generated.resolve(packagePath).resolve("$topLevelName.java").toFile().canonicalFile
     return source.isFile && source.toPath().startsWith(generated)
 }

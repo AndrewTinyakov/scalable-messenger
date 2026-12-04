@@ -18,12 +18,22 @@ class SessionCookie(
     private val properties: AuthProperties,
     mvc: WebMvcProperties,
 ) {
-    val name = if (properties.cookieSecure) SECURE_NAME else NAME
-    private val path = if (properties.cookieSecure) "/" else mvc.servlet.path
+    val name = if (properties.cookieSecure) {
+        SECURE_NAME
+    } else {
+        NAME
+    }
+    private val path = if (properties.cookieSecure) {
+        "/"
+    } else {
+        mvc.servlet.path
+    }
 
     fun read(request: HttpServletRequest): SessionToken? {
         val values = request.cookies.orEmpty().filter { it.name == name }.map { it.value }
-        if (values.isEmpty()) return null
+        if (values.isEmpty()) {
+            return null
+        }
         if (values.size != 1 || !isValidSessionToken(values.single())) {
             unauthorized(ApiErrorCode.UNAUTHORIZED, "Invalid session cookie")
         }

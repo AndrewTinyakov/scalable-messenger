@@ -60,7 +60,9 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
             ApiErrorCode.NOT_FOUND -> "The requested resource was not found"
             else -> "Invalid request"
         }
-        if (statusCode.is5xxServerError) logger.error("Framework request processing failed", exception)
+        if (statusCode.is5xxServerError) {
+            logger.error("Framework request processing failed", exception)
+        }
         val field = when (exception) {
             is MissingServletRequestParameterException -> exception.parameterName
             is TypeMismatchException -> exception.propertyName
@@ -78,8 +80,17 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
         errors: List<ApiFieldError> = emptyList(),
     ): ProblemDetail = ProblemDetail.forStatusAndDetail(status, detail).apply {
         setProperty("code", code.name)
-        if (errors.isNotEmpty()) setProperty("errors", errors)
+        if (errors.isNotEmpty()) {
+            setProperty("errors", errors)
+        }
     }
 }
 
-private fun Duration.retryAfterSeconds(): Long = maxOf(1, toSeconds() + if (toNanosPart() > 0) 1 else 0)
+private fun Duration.retryAfterSeconds(): Long = maxOf(
+    1,
+    toSeconds() + if (toNanosPart() > 0) {
+        1
+    } else {
+        0
+    },
+)

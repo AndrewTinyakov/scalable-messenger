@@ -75,12 +75,22 @@ class ChatPreferencesService(
     }
 
     fun markUnread(chatId: ChatId, userId: UserId, unread: Boolean): ChatPreferencesResponse = change(chatId, userId) {
-        chatPreferencesRepository.markUnread(chatId, userId, if (unread) OffsetDateTime.now(clock) else null)
+        chatPreferencesRepository.markUnread(
+            chatId,
+            userId,
+            if (unread) {
+                OffsetDateTime.now(clock)
+            } else {
+                null
+            },
+        )
     }
 
     private fun change(chatId: ChatId, userId: UserId, update: () -> Boolean): ChatPreferencesResponse =
         tx.execute {
-            if (!update()) notFound()
+            if (!update()) {
+                notFound()
+            }
             val memberSeq = chatRepository.allocateMemberSequence(chatId, userId, MemberChange.OTHER) ?: notFound()
             chatOutbox.enqueueMemberPreferencesChanged(userId, chatId, memberSeq)
             checkNotNull(chatPreferencesRepository.find(chatId, userId)).toResponse(chatId.value)

@@ -55,9 +55,13 @@ class KotlinBytecodeArchitectureTests {
 
     private fun transactionViolations(classes: List<JavaClass>): List<String> = classes.flatMap { clazz ->
         buildList {
-            if (transactionalAnnotations.any(clazz::isAnnotatedWith)) add(clazz.name)
+            if (transactionalAnnotations.any(clazz::isAnnotatedWith)) {
+                add(clazz.name)
+            }
             for (member in clazz.members) {
-                if (transactionalAnnotations.any(member::isAnnotatedWith)) add("${clazz.name}.${member.name}")
+                if (transactionalAnnotations.any(member::isAnnotatedWith)) {
+                    add("${clazz.name}.${member.name}")
+                }
             }
         }
     }.sorted()

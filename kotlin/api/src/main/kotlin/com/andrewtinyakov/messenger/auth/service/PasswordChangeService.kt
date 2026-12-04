@@ -54,7 +54,9 @@ class PasswordChangeService(
         }
         val user = userRepository.findUser(userId = userId) ?: unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")
         val attempt = loginThrottleService.reserveAttempt(username = user.username, clientIp = clientIp)
-        if (attempt is LoginAttempt.Blocked) tooManyAttempts(attempt.retryAfter)
+        if (attempt is LoginAttempt.Blocked) {
+            tooManyAttempts(attempt.retryAfter)
+        }
         if (!passwordEncoder.matches(currentPassword, user.passwordHash)) {
             throw ApiException(HttpStatus.FORBIDDEN, ApiErrorCode.INVALID_CREDENTIALS, "Current password is incorrect")
         }

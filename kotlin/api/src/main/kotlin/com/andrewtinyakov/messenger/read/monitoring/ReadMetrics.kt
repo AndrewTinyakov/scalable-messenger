@@ -53,7 +53,11 @@ class ReadMetrics(
     fun advanced(rangesWritten: Int, notificationCoalesced: Boolean) {
         advancedRequests.increment()
         insertedRanges.increment(rangesWritten.toDouble())
-        if (notificationCoalesced) coalescedNotifications.increment() else emittedNotifications.increment()
+        if (notificationCoalesced) {
+            coalescedNotifications.increment()
+        } else {
+            emittedNotifications.increment()
+        }
     }
 
     fun unchanged() = unchangedRequests.increment()

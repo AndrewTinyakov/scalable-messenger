@@ -220,7 +220,9 @@ class PresenceTests
             val owner = Thread.currentThread()
             val listener = object : ExecuteListener {
                 override fun executeStart(ctx: ExecuteContext) {
-                    if (Thread.currentThread() == owner) count++
+                    if (Thread.currentThread() == owner) {
+                        count++
+                    }
                 }
             }
             val configuration = db.configuration()

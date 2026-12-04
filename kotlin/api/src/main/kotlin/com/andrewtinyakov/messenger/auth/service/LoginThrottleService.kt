@@ -30,8 +30,14 @@ class LoginThrottleService(
         val key = throttleKey(username = username, clientIp = clientIp)
         val current = repository.lockThrottle(key = key, now = OffsetDateTime.now(clock))
         val now = OffsetDateTime.now(clock)
-        if (current.blockedUntil.isAfter(now)) return@execute LoginAttempt.Blocked(Duration.between(now, current.blockedUntil))
-        val attempts = if (current.lastAttemptAt.isAfter(now.minus(policy.resetAfter))) current.attemptCount + 1 else 1
+        if (current.blockedUntil.isAfter(now)) {
+            return@execute LoginAttempt.Blocked(Duration.between(now, current.blockedUntil))
+        }
+        val attempts = if (current.lastAttemptAt.isAfter(now.minus(policy.resetAfter))) {
+            current.attemptCount + 1
+        } else {
+            1
+        }
         repository.saveThrottle(
             key = key,
             throttle = LoginThrottle(attemptCount = attempts, lastAttemptAt = now, blockedUntil = now.plus(delayAfter(attempts))),
@@ -59,9 +65,15 @@ class LoginThrottleService(
 
     private fun delayAfter(attempts: Int): Duration {
         val policy = properties.loginThrottle
-        if (attempts < policy.freeAttempts) return Duration.ZERO
+        if (attempts < policy.freeAttempts) {
+            return Duration.ZERO
+        }
         val doublings = (attempts - policy.freeAttempts).coerceAtMost(MAX_DELAY_DOUBLINGS)
         val delay = policy.baseDelay.multipliedBy(1L shl doublings)
-        return if (delay > policy.maxDelay) policy.maxDelay else delay
+        return if (delay > policy.maxDelay) {
+            policy.maxDelay
+        } else {
+            delay
+        }
     }
 }

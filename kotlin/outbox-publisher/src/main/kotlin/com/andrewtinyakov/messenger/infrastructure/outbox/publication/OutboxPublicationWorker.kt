@@ -29,7 +29,9 @@ class OutboxPublicationWorker(
     @EventListener(ApplicationReadyEvent::class)
     @Synchronized
     fun start() {
-        if (state != OutboxWorkerState.Stopped) return
+        if (state != OutboxWorkerState.Stopped) {
+            return
+        }
         val thread = Thread.ofPlatform().name("outbox-publisher").unstarted {
             try {
                 run()
@@ -74,14 +76,18 @@ class OutboxPublicationWorker(
                             postgres.getNotifications()
                             published = outboxPublicationService.publishBatch()
                         } while (running && published > 0)
-                        if (running) postgres.getNotifications(properties.pollInterval.toMillis().toInt())
+                        if (running) {
+                            postgres.getNotifications(properties.pollInterval.toMillis().toInt())
+                        }
                     }
                 }
             } catch (error: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return
             } catch (error: Exception) {
-                if (!running) return
+                if (!running) {
+                    return
+                }
                 logger.error("Outbox publisher connection failed", error)
                 try {
                     Thread.sleep(properties.pollInterval)

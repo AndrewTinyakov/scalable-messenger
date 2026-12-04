@@ -18,12 +18,18 @@ class DatabaseQueryListener(
         val sql = ctx.sql() ?: return
         val tagged = comment.prepend(sql, state.entryPoint)
         ctx.sql(tagged)
-        if (ctx.batchMode() == ExecuteContext.BatchMode.MULTIPLE) ctx.batchSQL()[state.rendered++] = tagged
+        if (ctx.batchMode() == ExecuteContext.BatchMode.MULTIPLE) {
+            ctx.batchSQL()[state.rendered++] = tagged
+        }
     }
 
     override fun end(ctx: ExecuteContext) {
         val state = ctx.data().remove(STATE) as? QueryState ?: return
-        val outcome = if (ctx.exception() != null || ctx.sqlException() != null) "failure" else "success"
+        val outcome = if (ctx.exception() != null || ctx.sqlException() != null) {
+            "failure"
+        } else {
+            "success"
+        }
         metrics.record("messenger.database.query", state.entryPoint, outcome, System.nanoTime() - state.started)
     }
 

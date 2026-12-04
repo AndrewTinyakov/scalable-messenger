@@ -70,7 +70,11 @@ class DeletionMetrics(
             .description("Sampled history purge jobs, capped at ${PurgeBacklog.SAMPLE_CAP}.")
             .register(registry)
         Gauge.builder("messenger.deletion.purge.pending.sample.capped", pendingJobs) {
-            if (it.get() > PurgeBacklog.SAMPLE_CAP) 1.0 else 0.0
+            if (it.get() > PurgeBacklog.SAMPLE_CAP) {
+                1.0
+            } else {
+                0.0
+            }
         }
             .description("Whether the history purge job sample reached its cap.")
             .register(registry)
@@ -102,8 +106,17 @@ class DeletionMetrics(
             purgeFinished(PurgeOutcome.FAILED, started)
             throw failure
         }
-        if (removed != null) purgedRows.increment(removed.toDouble())
-        purgeFinished(if (removed == null) PurgeOutcome.EMPTY else PurgeOutcome.WORK, started)
+        if (removed != null) {
+            purgedRows.increment(removed.toDouble())
+        }
+        purgeFinished(
+            if (removed == null) {
+                PurgeOutcome.EMPTY
+            } else {
+                PurgeOutcome.WORK
+            },
+            started,
+        )
         return removed
     }
 

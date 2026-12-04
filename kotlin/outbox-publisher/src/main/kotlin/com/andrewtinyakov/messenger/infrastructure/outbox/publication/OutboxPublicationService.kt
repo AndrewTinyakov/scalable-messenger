@@ -54,7 +54,9 @@ class OutboxPublicationService(
     private fun publishClaimedBatch(): BatchPublication {
         val deadline = workDeadline()
         val rooms = claimRooms()
-        if (rooms.isEmpty()) return BatchPublication(0, OutboxBatchOutcome.EMPTY)
+        if (rooms.isEmpty()) {
+            return BatchPublication(0, OutboxBatchOutcome.EMPTY)
+        }
         recordClaimed(rooms)
         val prepared = hydrate(rooms)
         val published = publishRooms(rooms, prepared, deadline)
@@ -87,8 +89,14 @@ class OutboxPublicationService(
 
     private fun claimGroupTail(roomAnchors: List<OutboxMessage>, remaining: Int, leaseUntil: OffsetDateTime): List<OutboxMessage> {
         val anchor = roomAnchors.first()
-        val wanted = if (anchor.groupPublicationOrder != null) properties.roomBatchSize - roomAnchors.size else 0
-        if (wanted <= 0 || remaining <= 0) return emptyList()
+        val wanted = if (anchor.groupPublicationOrder != null) {
+            properties.roomBatchSize - roomAnchors.size
+        } else {
+            0
+        }
+        if (wanted <= 0 || remaining <= 0) {
+            return emptyList()
+        }
         return outboxClaimRepository.claimGroupTail(anchor, OffsetDateTime.now(clock), minOf(wanted, remaining), owner, leaseUntil)
     }
 
@@ -122,7 +130,11 @@ class OutboxPublicationService(
     }
 
     private fun summarize(published: List<BatchPublication>): BatchPublication {
-        val outcome = if (published.any { it.outcome == OutboxBatchOutcome.FAILED }) OutboxBatchOutcome.FAILED else OutboxBatchOutcome.WORK
+        val outcome = if (published.any { it.outcome == OutboxBatchOutcome.FAILED }) {
+            OutboxBatchOutcome.FAILED
+        } else {
+            OutboxBatchOutcome.WORK
+        }
         return BatchPublication(published.sumOf { it.completed }, outcome)
     }
 
@@ -142,7 +154,14 @@ class OutboxPublicationService(
             }
         }
         val failed = result.outcome == OutboxStageOutcome.FAILURE || result.outcome == OutboxStageOutcome.CANCELLED
-        return BatchPublication(completed.size, if (failed) OutboxBatchOutcome.FAILED else OutboxBatchOutcome.WORK)
+        return BatchPublication(
+            completed.size,
+            if (failed) {
+                OutboxBatchOutcome.FAILED
+            } else {
+                OutboxBatchOutcome.WORK
+            },
+        )
     }
 
     private fun publishRoom(rows: List<OutboxMessage>, deadline: Long): RoomPublication {

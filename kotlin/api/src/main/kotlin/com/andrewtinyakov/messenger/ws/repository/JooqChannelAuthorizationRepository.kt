@@ -26,7 +26,9 @@ class JooqChannelAuthorizationRepository(
                 notHidden(viewer),
             )
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.EXPIRES_AT.gt(now)).fetch()
-        if (rows.isEmpty()) return null
+        if (rows.isEmpty()) {
+            return null
+        }
         return rows.mapNotNull { row -> row.get(CHATS.ID)?.let(::ChatId) }.toSet()
     }
 }

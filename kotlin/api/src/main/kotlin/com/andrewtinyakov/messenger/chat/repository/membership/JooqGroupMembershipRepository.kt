@@ -51,7 +51,9 @@ class JooqGroupMembershipRepository(
         chatId: ChatId,
         userIds: List<UserId>,
     ) {
-        if (userIds.isEmpty()) return
+        if (userIds.isEmpty()) {
+            return
+        }
         userIds.chunked(INSERT_CHUNK_SIZE)
             .forEach { chunk ->
                 val insert = db.insertInto(

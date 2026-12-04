@@ -75,7 +75,9 @@ class JooqReadRepository(
             .set(CHAT_READ_PROGRESS.READ_AT, acceptedAt)
             .where(CHAT_READ_PROGRESS.CHAT_ID.eq(chatId.value), CHAT_READ_PROGRESS.USER_ID.eq(userId.value), member(chatId, userId))
             .execute()
-        if (updated != 1) notFound()
+        if (updated != 1) {
+            notFound()
+        }
         val days = creationDays(chatId, previous.throughSequence!!, sequence, acceptedAt)
         val inserts = days.map { day ->
             db.insertInto(CHAT_READ_RANGES).set(CHAT_READ_RANGES.CHAT_ID, chatId.value)
@@ -84,7 +86,9 @@ class JooqReadRepository(
                 .set(CHAT_READ_RANGES.THROUGH_SEQUENCE, sequence).set(CHAT_READ_RANGES.READ_AT, acceptedAt)
                 .set(CHAT_READ_RANGES.EXPIRES_AT, day.plusDays(RANGE_EXPIRY_DAYS).atStartOfDay().atOffset(ZoneOffset.UTC))
         }
-        if (inserts.isNotEmpty()) check(db.batch(inserts).execute().all { it == 1 })
+        if (inserts.isNotEmpty()) {
+            check(db.batch(inserts).execute().all { it == 1 })
+        }
         db.insertInto(PENDING_READ_NOTIFICATIONS)
             .set(PENDING_READ_NOTIFICATIONS.CHAT_ID, chatId.value)
             .set(PENDING_READ_NOTIFICATIONS.USER_ID, userId.value)
@@ -178,10 +182,16 @@ class JooqReadRepository(
                 DSL.`val`(now.plusMinutes(NOTIFICATION_BUCKET_RETENTION_MINUTES)),
             ).where(lock.isTrue),
         ).onConflictDoNothing().execute()
-        if (inserted == 0) return emptyList()
+        if (inserted == 0) {
+            return emptyList()
+        }
         val kind = db.select(CHATS.KIND).from(CHATS).where(CHATS.ID.eq(chatId.value), CHATS.DELETED_AT.isNull).fetchOne(CHATS.KIND)
-        if (kind == ChatKind.GROUP) return listOf(RoomAddress.group(chatId))
-        if (kind == null) return emptyList()
+        if (kind == ChatKind.GROUP) {
+            return listOf(RoomAddress.group(chatId))
+        }
+        if (kind == null) {
+            return emptyList()
+        }
         return db.select(CHAT_MEMBERS.USER_ID).from(CHAT_MEMBERS).where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value)).limit(2)
             .fetch { RoomAddress.user(UserId(it.value1()!!)) }
     }
@@ -211,7 +221,9 @@ class JooqReadRepository(
             val deleted = !db.fetchExists(
                 db.selectOne().from(CHATS).where(CHATS.ID.eq(chatId.value), CHATS.DELETED_AT.isNull),
             )
-            if (rooms.isEmpty() && !deleted) return@mapNotNull null
+            if (rooms.isEmpty() && !deleted) {
+                return@mapNotNull null
+            }
             db.deleteFrom(PENDING_READ_NOTIFICATIONS).where(
                 PENDING_READ_NOTIFICATIONS.CHAT_ID.eq(chatId.value),
                 PENDING_READ_NOTIFICATIONS.USER_ID.`in`(rows.map { it.userId!! }),
@@ -222,7 +234,9 @@ class JooqReadRepository(
 
     override fun cleanup(now: OffsetDateTime, limit: Int): ReadCleanup? {
         require(limit in 1..1000)
-        if (!tryCleanupLock()) return null
+        if (!tryCleanupLock()) {
+            return null
+        }
         val deletedRanges = deleteExpiredRanges(now, limit)
         val deletedNotifications = deleteExpiredNotifications(now, limit)
         val backlog = expiredRangeBacklog(now)
@@ -250,7 +264,9 @@ class JooqReadRepository(
                 CHAT_READ_RANGES.THROUGH_SEQUENCE,
             )
             .limit(limit).forUpdate().skipLocked().fetch()
-        if (ranges.isEmpty()) return 0
+        if (ranges.isEmpty()) {
+            return 0
+        }
         return db.deleteFrom(CHAT_READ_RANGES).where(
             DSL.row(
                 CHAT_READ_RANGES.CHAT_ID,
@@ -266,7 +282,9 @@ class JooqReadRepository(
             .from(CHAT_READ_NOTIFICATIONS).where(CHAT_READ_NOTIFICATIONS.EXPIRES_AT.le(now))
             .orderBy(CHAT_READ_NOTIFICATIONS.EXPIRES_AT, CHAT_READ_NOTIFICATIONS.CHAT_ID, CHAT_READ_NOTIFICATIONS.BUCKET)
             .limit(limit).forUpdate().skipLocked().fetch()
-        if (notifications.isEmpty()) return 0
+        if (notifications.isEmpty()) {
+            return 0
+        }
         return db.deleteFrom(CHAT_READ_NOTIFICATIONS).where(
             DSL.row(CHAT_READ_NOTIFICATIONS.CHAT_ID, CHAT_READ_NOTIFICATIONS.BUCKET).`in`(notifications),
         ).execute()

@@ -62,7 +62,9 @@ class OutboxPublicationServiceTests {
             ): List<OutboxMessage> {
                 val tail = storage.claimGroupTail(anchor, now, limit, owner, leaseUntil)
                 claimed.addAll(tail)
-                if (++tails == 2) throw failure
+                if (++tails == 2) {
+                    throw failure
+                }
                 return tail
             }
         }
@@ -179,7 +181,9 @@ class OutboxPublicationServiceTests {
         val repository = object : OutboxClaimRepository by storage {
             override fun complete(ids: Collection<EventId>, owner: String) {
                 storage.complete(ids, owner)
-                if (ordered[1].id in ids) healthyCompleted.countDown()
+                if (ordered[1].id in ids) {
+                    healthyCompleted.countDown()
+                }
             }
         }
         val published = ConcurrentLinkedQueue<OutboxMessage>()
@@ -258,7 +262,9 @@ class OutboxPublicationServiceTests {
             outboxClaimRepository = repository,
             outboxEventPublisher = OutboxEventPublisher { message ->
                 attempted.add(message)
-                if (message.id == failed.id) error("Publication failed")
+                if (message.id == failed.id) {
+                    error("Publication failed")
+                }
             },
             metrics = metrics,
         )
@@ -346,10 +352,21 @@ class OutboxPublicationServiceTests {
         val service = publicationService(
             storage,
             OutboxEventPublisher { row ->
-                val kind = if (row.room == "group:test") "group" else "user"
+                val kind = if (row.room == "group:test") {
+                    "group"
+                } else {
+                    "user"
+                }
                 val age = metrics.get("messenger.outbox.publication.age").tag("room_kind", kind).timer()
                 assertEquals(1L, age.count())
-                assertEquals(if (kind == "group") 125.0 else 0.0, age.totalTime(TimeUnit.MILLISECONDS))
+                assertEquals(
+                    if (kind == "group") {
+                        125.0
+                    } else {
+                        0.0
+                    },
+                    age.totalTime(TimeUnit.MILLISECONDS),
+                )
                 assertEquals(
                     listOf(1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10000.0),
                     age.takeSnapshot().histogramCounts().map { it.bucket(TimeUnit.MILLISECONDS) },
@@ -406,7 +423,9 @@ class OutboxPublicationServiceTests {
 
             metrics.config().meterFilter(object : MeterFilter {
                 override fun accept(id: Meter.Id): MeterFilterReply {
-                    if (id.name.startsWith("messenger.outbox.publication.age")) error("Age metric registration failed")
+                    if (id.name.startsWith("messenger.outbox.publication.age")) {
+                        error("Age metric registration failed")
+                    }
                     return MeterFilterReply.NEUTRAL
                 }
             })

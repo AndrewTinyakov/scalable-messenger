@@ -26,7 +26,9 @@ class PublicationHydration(
 ) {
     fun prepare(rows: List<OutboxMessage>): List<OutboxMessage> {
         val references = readSavedMessageReferences(rows)
-        if (references.isEmpty()) return rows
+        if (references.isEmpty()) {
+            return rows
+        }
         val current = findCurrentMessages(references.values)
         val usernames = findGroupSenderUsernames(rows, references, current)
         return rows.map { row ->
@@ -37,7 +39,9 @@ class PublicationHydration(
 
     private fun readSavedMessageReferences(rows: List<OutboxMessage>): Map<EventId, PublicationReference> = rows.mapNotNull { row ->
         val fields = runCatching { mapper.readValue(row.payload, Map::class.java) }.getOrNull() ?: return@mapNotNull null
-        if (fields["type"] != RoomEventType.MESSAGE_SAVED.value) return@mapNotNull null
+        if (fields["type"] != RoomEventType.MESSAGE_SAVED.value) {
+            return@mapNotNull null
+        }
         row.id to PublicationReference(
             chatId = fields.string("chatId"),
             messageId = MessageId(fields.string("messageId")),
@@ -84,7 +88,9 @@ class PublicationHydration(
     }
 
     private fun latestActivity(row: OutboxMessage, reference: PublicationReference, message: Message?, senderUsername: String?): String? {
-        if (!RoomAddress.isGroup(row.room)) return null
+        if (!RoomAddress.isGroup(row.room)) {
+            return null
+        }
         val visible = message?.takeIf { senderUsername != null }
         return mapper.writeValueAsString(
             LatestPublicationV1(

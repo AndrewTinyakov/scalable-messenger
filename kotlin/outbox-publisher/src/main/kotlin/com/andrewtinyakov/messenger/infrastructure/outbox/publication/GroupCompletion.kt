@@ -16,7 +16,11 @@ internal class GroupCompletion(
         val request = GroupCompletionRequest(ids)
         waiting.add(request)
         while (!request.done.isDone) {
-            lock.withLock { if (!request.done.isDone) completeWaiting() }
+            lock.withLock {
+                if (!request.done.isDone) {
+                    completeWaiting()
+                }
+            }
         }
         try {
             request.done.get()
@@ -27,7 +31,9 @@ internal class GroupCompletion(
 
     private fun completeWaiting() {
         val requests = generateSequence { waiting.poll() }.toList()
-        if (requests.isEmpty()) return
+        if (requests.isEmpty()) {
+            return
+        }
         try {
             commit(requests.flatMap { it.ids })
             requests.forEach { it.done.complete(Unit) }

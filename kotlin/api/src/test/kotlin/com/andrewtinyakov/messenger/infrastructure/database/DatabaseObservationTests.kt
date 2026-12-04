@@ -146,7 +146,9 @@ class DatabaseObservationTests : MessengerIntegrationTest() {
         val broken = SimpleMeterRegistry()
         broken.config().meterFilter(object : MeterFilter {
             override fun accept(id: Meter.Id): MeterFilterReply {
-                if (id.name != "messenger.database.instrumentation.failures") error("recorder unavailable")
+                if (id.name != "messenger.database.instrumentation.failures") {
+                    error("recorder unavailable")
+                }
                 return MeterFilterReply.NEUTRAL
             }
         })

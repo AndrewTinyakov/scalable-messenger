@@ -105,7 +105,9 @@ class DeletionService(
             replayExistingOperation(chatId, userId, requestId, fingerprint)?.let { return@execute it }
             val chat = deletionRepository.lockChat(chatId, userId) ?: notFound()
             requireChatDeletionAllowed(chat, userId, scope, target)
-            if (chat.deleted) return@execute repairClosedChat(chatId, userId, requestId, scope, target, fingerprint, chat)
+            if (chat.deleted) {
+                return@execute repairClosedChat(chatId, userId, requestId, scope, target, fingerprint, chat)
+            }
             val applied = applyDeletion(chat)
             deletionRepository.saveOperation(
                 chatId = chatId,
@@ -121,7 +123,9 @@ class DeletionService(
             enqueueDeletionEvents(chatId, userId, scope, target, chat, applied.sequences)
             CommittedDeletion(saved(userId, requestId), newlyAccepted = true)
         }
-        if (committed.newlyAccepted) metrics.accepted(scope, target)
+        if (committed.newlyAccepted) {
+            metrics.accepted(scope, target)
+        }
         committed.operation.toResponse()
     }
 
@@ -193,7 +197,9 @@ class DeletionService(
         fingerprint: String,
         chat: DeletionChat,
     ): CommittedDeletion {
-        if (scope != DeletionScope.EVERYONE || target != DeletionTarget.CHAT) notFound()
+        if (scope != DeletionScope.EVERYONE || target != DeletionTarget.CHAT) {
+            notFound()
+        }
         deletionRepository.repairClosedPurge(chatId, chat.lastSequence)
         deletionRepository.saveOperation(
             chatId = chatId,

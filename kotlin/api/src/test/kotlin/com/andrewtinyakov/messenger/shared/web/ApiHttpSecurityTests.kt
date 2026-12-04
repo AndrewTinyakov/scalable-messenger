@@ -411,7 +411,14 @@ class ApiHttpSecurityTests
             if (authorization !=
                 null
             ) {
-                request.header(if (authorization.startsWith("__Host-messenger_session=")) "Cookie" else "Authorization", authorization)
+                request.header(
+                    if (authorization.startsWith("__Host-messenger_session=")) {
+                        "Cookie"
+                    } else {
+                        "Authorization"
+                    },
+                    authorization,
+                )
             }
             return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
         }

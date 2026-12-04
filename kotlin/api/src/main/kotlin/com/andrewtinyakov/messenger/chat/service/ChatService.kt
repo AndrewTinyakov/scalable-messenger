@@ -142,14 +142,18 @@ class ChatService(
             requireUsersAndLock(requested)
             val additions = newMembers(chatId, requested)
             requireMemberLimit(chat, additions)
-            if (additions.isNotEmpty()) addAndAnnounceMembers(chatId, userId, additions)
+            if (additions.isNotEmpty()) {
+                addAndAnnounceMembers(chatId, userId, additions)
+            }
         }
     }
 
     private fun lockOwnedGroup(chatId: ChatId, userId: UserId): Chat {
         val chat = chatRepository.findByIdForUpdate(chatId = chatId)
             ?.takeIf { it.kind == ChatKind.GROUP } ?: notFound()
-        if (chat.ownerId != userId) forbidden("Only the group owner can add members")
+        if (chat.ownerId != userId) {
+            forbidden("Only the group owner can add members")
+        }
         return chat
     }
 
@@ -183,7 +187,9 @@ class ChatService(
     }
 
     private fun requireUsersAndLock(userIds: List<UserId>) {
-        if (groupMembershipRepository.lockUsers(userIds = userIds).size != userIds.size) userNotFound()
+        if (groupMembershipRepository.lockUsers(userIds = userIds).size != userIds.size) {
+            userNotFound()
+        }
     }
 
     private fun requireGroupCapacity(userIds: List<UserId>) {

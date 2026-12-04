@@ -44,7 +44,9 @@ class JooqChatPreferencesRepository(
             .where(CHAT_MEMBERS.USER_ID.eq(userId.value), CHAT_MEMBERS.PINNED_RANK.isNotNull)
             .and(CHAT_MEMBERS.CHAT_ID.notIn(order.map(ChatId::value)))
             .execute()
-        if (order.isEmpty()) return
+        if (order.isEmpty()) {
+            return
+        }
         val ranks = order.mapIndexed { index, chatId ->
             db.update(CHAT_MEMBERS).set(CHAT_MEMBERS.PINNED_RANK, (index + 1).toShort())
                 .where(CHAT_MEMBERS.USER_ID.eq(userId.value), CHAT_MEMBERS.CHAT_ID.eq(chatId.value))

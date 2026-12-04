@@ -9,7 +9,9 @@ object SendStageRecorder {
         get() = probe(false) { type?.isEnabled == true }
 
     fun record(stage: SendStage, requestId: String? = null, eventId: String? = null) {
-        if (!isEnabled) return
+        if (!isEnabled) {
+            return
+        }
         probe(Unit) {
             SendStageEvent().apply {
                 this.stage = stage.value
@@ -21,17 +23,23 @@ object SendStageRecorder {
     }
 
     fun <T> requests(stage: SendStage, values: Iterable<T>, requestId: (T) -> String) {
-        if (!isEnabled) return
+        if (!isEnabled) {
+            return
+        }
         probe(Unit) { values.forEach { record(stage, requestId = requestId(it)) } }
     }
 
     fun <T, K> beginEach(stage: SendStage, values: Iterable<T>, key: (T) -> K): Map<K, SendStageEvent?> {
-        if (!isEnabled) return emptyMap()
+        if (!isEnabled) {
+            return emptyMap()
+        }
         return probe(emptyMap()) { values.associate { key(it) to begin(stage) } }
     }
 
     fun commit(event: SendStageEvent?, requestId: String) {
-        if (event == null) return
+        if (event == null) {
+            return
+        }
         probe(Unit) {
             event.requestId = requestId
             event.end()

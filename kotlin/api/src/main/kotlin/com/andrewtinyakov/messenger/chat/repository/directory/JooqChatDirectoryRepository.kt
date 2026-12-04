@@ -52,7 +52,9 @@ class JooqChatDirectoryRepository(
     }
 
     override fun findSummaries(userId: UserId, chatIds: List<ChatId>): List<MemberChat> {
-        if (chatIds.isEmpty()) return emptyList()
+        if (chatIds.isEmpty()) {
+            return emptyList()
+        }
         val summary = chatSummary(userId, CHAT_MEMBERS)
         val activityAt = DSL.coalesce(CHATS.LAST_ACTIVITY_AT, CHAT_MEMBERS.JOINED_AT)
         val preferences = ChatPreferenceFields(CHAT_MEMBERS)
@@ -84,7 +86,11 @@ class JooqChatDirectoryRepository(
     ) + preferences.all
 
     private fun pinState(pinned: Boolean): Condition =
-        if (pinned) CHAT_MEMBERS.PINNED_RANK.isNotNull else CHAT_MEMBERS.PINNED_RANK.isNull
+        if (pinned) {
+            CHAT_MEMBERS.PINNED_RANK.isNotNull
+        } else {
+            CHAT_MEMBERS.PINNED_RANK.isNull
+        }
 
     private fun activityBefore(
         activityAt: Field<OffsetDateTime>,
@@ -127,7 +133,9 @@ class JooqChatDirectoryRepository(
     )
 
     override fun findMembersByChatIds(chatIds: List<ChatId>): Map<ChatId, List<UserSummary>> {
-        if (chatIds.isEmpty()) return emptyMap()
+        if (chatIds.isEmpty()) {
+            return emptyMap()
+        }
         val rank = DSL.rowNumber()
             .over()
             .partitionBy(CHAT_MEMBERS.CHAT_ID)

@@ -44,7 +44,13 @@ class JooqMessagePinRepository(
 
     private fun removedScopes(condition: Condition): Set<PinScope> = db.deleteFrom(MESSAGE_PINS).where(condition)
         .returningResult(MESSAGE_PINS.VIEWER_ID)
-        .fetch { if (it.value1() == null) PinScope.EVERYONE else PinScope.SELF }
+        .fetch {
+            if (it.value1() == null) {
+                PinScope.EVERYONE
+            } else {
+                PinScope.SELF
+            }
+        }
         .toSet()
 
     override fun page(chatId: ChatId, viewerId: UserId, beforeSequence: Long?, limit: Int): List<PinnedMessage> {

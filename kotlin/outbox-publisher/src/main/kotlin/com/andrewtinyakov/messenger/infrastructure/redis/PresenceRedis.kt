@@ -22,7 +22,9 @@ class PresenceRedis private constructor(
     companion object {
         fun of(properties: RedisPresenceProperties, rooms: ReactiveStringRedisTemplate): PresenceRedis {
             val presenceNodes = nodes(properties.clusterNodes, "messenger.redis.presence.cluster-nodes")
-            if (properties.url.isBlank() && presenceNodes.isEmpty()) return PresenceRedis(rooms, null)
+            if (properties.url.isBlank() && presenceNodes.isEmpty()) {
+                return PresenceRedis(rooms, null)
+            }
             val connections = LettuceConnectionFactory(server(properties, presenceNodes), client(properties))
             connections.afterPropertiesSet()
             connections.initConnection()
@@ -59,7 +61,11 @@ class PresenceRedis private constructor(
 
         private fun client(properties: RedisPresenceProperties): LettuceClientConfiguration {
             val ssl = properties.url.takeIf { it.isNotBlank() }?.let { URI(it).scheme == "rediss" } ?: properties.roomSsl
-            return LettuceClientConfiguration.builder().apply { if (ssl) useSsl() }.build()
+            return LettuceClientConfiguration.builder().apply {
+                if (ssl) {
+                    useSsl()
+                }
+            }.build()
         }
 
         private fun standaloneDatabase(uri: URI): Int =
@@ -68,7 +74,9 @@ class PresenceRedis private constructor(
                 ?: 0
 
         private fun nodes(values: List<String>, name: String): List<String> {
-            if (values.all(String::isBlank)) return emptyList()
+            if (values.all(String::isBlank)) {
+                return emptyList()
+            }
             require(values.none(String::isBlank)) { "$name contains an empty address" }
             return values.map(String::trim)
         }

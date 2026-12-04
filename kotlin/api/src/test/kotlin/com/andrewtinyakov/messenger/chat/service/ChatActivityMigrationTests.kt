@@ -26,7 +26,11 @@ class ChatActivityMigrationTests {
         PostgreSQLContainer<Nothing>("postgres:19-alpine").apply { start() }.use { postgres ->
             fun migration(target: String? = null) = Flyway.configure()
                 .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-                .apply { if (target != null) target(target) }.load()
+                .apply {
+                    if (target != null) {
+                        target(target)
+                    }
+                }.load()
             migration("10").migrate()
             val source = PGSimpleDataSource().apply {
                 setURL(postgres.jdbcUrl)

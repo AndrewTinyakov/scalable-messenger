@@ -140,6 +140,23 @@ val handwrittenKotlin = repositoryDirectory.asFileTree.matching {
     exclude("**/generated/**", "**/.gradle/**", "kotlin/build/**", "kotlin/*/build/**")
 }
 
+val checkKotlinIfBraces = tasks.register<JavaExec>("checkKotlinIfBraces") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Require braces on Kotlin if and else branches"
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    mainClass.set("com.andrewtinyakov.messenger.checks.CheckKotlinIfBracesKt")
+    classpath = sourceSets.main.get().runtimeClasspath
+    inputs.files(handwrittenKotlin)
+    workingDir(repositoryDirectory)
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            handwrittenKotlin.files.map { it.relativeTo(repositoryDirectory.asFile).invariantSeparatorsPath }.sorted()
+        },
+    )
+}
+
+tasks.named("ktlintCheck") { dependsOn(checkKotlinIfBraces) }
+
 tasks.register<JavaExec>("checkKotlinComments") {
     group = LifecycleBasePlugin.VERIFICATION_GROUP
     description = "Reject comments in handwritten Kotlin source and build scripts"

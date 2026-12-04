@@ -80,7 +80,9 @@ class SendMessageListener(
         val message = fragments.first()
         require(fragments.size == 1) { "Producer command batches are unsupported" }
         require(message.body.size <= MAX_COMMAND_BYTES) { "Command exceeds wire byte limit" }
-        if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) return decodeEnvelope(message, received, started)
+        if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) {
+            return decodeEnvelope(message, received, started)
+        }
         val command: SendMessageCommandV1 = reader.readValue(message.body)
         SendStageRecorder.commit(received[message.messageProperties.deliveryTag], command.requestId)
         val target = SendTarget.from(command.toSendRequest())

@@ -12,7 +12,20 @@ const micrometerSeries = {
   Gauge: units,
   DistributionSummary: units.flatMap((unit) => ['_bucket', '_count', '_sum', '_max'].map((series) => `${unit}${series}`)),
 };
-const anyMicrometerSeries = [...new Set(Object.values(micrometerSeries).flat())];
+const micrometerRegistrations = {
+  'Counter.builder': 'Counter',
+  describedCounter: 'Counter',
+  '.counter': 'Counter',
+  'Timer.builder': 'Timer',
+  histogram: 'Timer',
+  'metrics.record': 'Timer',
+  'Gauge.builder': 'Gauge',
+  'DistributionSummary.builder': 'DistributionSummary',
+};
+const micrometerCall = new RegExp(
+  `(${Object.keys(micrometerRegistrations).map((call) => call.replace('.', '\\.')).join('|')})\\(\\s*(?:registry\\s*,\\s*)?(?:"(messenger\\.[a-z0-9_.]+)"|([A-Z][A-Z0-9_]*))`,
+  'g',
+);
 
 function tracked(...patterns) {
   return execFileSync('git', ['ls-files', '--', ...patterns], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
@@ -40,18 +53,11 @@ export function registeredMetrics() {
   }
   for (const path of tracked('kotlin/*/src/main/*.kt')) {
     const text = read(path);
-    const typed = new Set();
-    for (const [, kind, name] of text.matchAll(/(Counter|Timer|Gauge|DistributionSummary)\.builder\(\s*"(messenger\.[a-z0-9_.]+)"/g)) {
-      typed.add(name);
-      add(name.replaceAll('.', '_'), micrometerSeries[kind]);
-    }
-    for (const [, name] of text.matchAll(/\.counter\(\s*"(messenger\.[a-z0-9_.]+)"/g)) {
-      typed.add(name);
-      add(name.replaceAll('.', '_'), micrometerSeries.Counter);
-    }
-    for (const [, name] of text.matchAll(/(?<!@ConfigurationProperties\()"(messenger\.[a-z0-9_.]+)"/g)) {
-      if (!typed.has(name)) {
-        add(name.replaceAll('.', '_'), anyMicrometerSeries);
+    const constants = new Map([...text.matchAll(/const val ([A-Z][A-Z0-9_]*) = "(messenger\.[a-z0-9_.]+)"/g)].map(([, name, value]) => [name, value]));
+    for (const [, call, literal, constant] of text.matchAll(micrometerCall)) {
+      const name = literal ?? constants.get(constant);
+      if (name) {
+        add(name.replaceAll('.', '_'), micrometerSeries[micrometerRegistrations[call]]);
       }
     }
   }

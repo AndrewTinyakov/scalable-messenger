@@ -29,11 +29,12 @@ test('reads reference links, ignores code examples and resolves paths without qu
       '[Example](missing.md)',
       '```',
       '[guide]: docs/missing.md',
+      '[deploy]: <docs/deployment.md>',
       '[bad](docs/%E0%A4%A.md)',
     ].join('\n'),
-  }, ['package.json']), [
+  }, ['package.json', 'docs/deployment.md']), [
     'README.md:5:1: broken link to docs/missing.md',
-    'README.md:6:1: fix the percent-encoding in docs/%E0%A4%A.md',
+    'README.md:7:1: fix the percent-encoding in docs/%E0%A4%A.md',
   ])
 })
 

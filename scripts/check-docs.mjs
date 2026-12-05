@@ -16,7 +16,7 @@ const machinePath = /(^|[\s(`'"<])(file:\/\/|\/Users\/|\/home\/|\/tmp\/|\/privat
 const adrStatus = /^Status: (proposed|accepted|superseded)\b/m
 const fencedBlock = /^```[\s\S]*?^```/gm
 const inlineCode = /`[^`\n]*`/g
-const markdownLink = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:\s*(\S+)/gm
+const markdownLink = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gm
 const external = /^([a-z][a-z0-9+.-]*:|#)/i
 
 function blank(text, pattern) {
@@ -39,7 +39,7 @@ export function checkDocs(files, read, exists) {
     }
     const withoutFences = blank(text, fencedBlock)
     for (const match of blank(withoutFences, inlineCode).matchAll(markdownLink)) {
-      const target = match[1] ?? match[2]
+      const target = match[1] ?? match[2] ?? match[3]
       const at = `${path}:${location(text, match.index)}`
       if (machinePath.test(` ${target}`)) {
         violations.push(`${at}: link to a repository-relative path instead of the machine-local ${target}`)

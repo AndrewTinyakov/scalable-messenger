@@ -1,6 +1,9 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox.monitoring
 
+import com.andrewtinyakov.messenger.infrastructure.outbox.ClaimedOutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
+import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowState
+import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowStates
 import com.andrewtinyakov.messenger.infrastructure.redis.RoomAddress
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.Gauge
@@ -87,16 +90,68 @@ class OutboxMetrics(
         }
     }.toMap()
 
+    private val claims = OutboxClaimTrigger.entries.flatMap { trigger ->
+        OutboxClaimResult.entries.map { result ->
+            (trigger to result) to registry.describedCounter(
+                "messenger.outbox.claims",
+                "Outbox claim transactions by what started them and whether they filled their anchor limit.",
+                "trigger",
+                trigger.metricValue,
+                "result",
+                result.metricValue,
+            )
+        }
+    }.toMap()
+    private val claimWaits = OutboxRoomKind.entries.flatMap { room ->
+        OutboxClaimWaitBasis.entries.map { basis ->
+            (room to basis) to Timer.builder("messenger.outbox.claim.wait")
+                .description("Time from a claimed outbox event's eligibility basis to the start of the claim statements.")
+                .tags("room_kind", room.metricValue, "basis", basis.metricValue)
+                .serviceLevelObjectives(*PUBLICATION_AGE_BUCKETS).register(registry)
+        }
+    }.toMap()
+    private val invalidClaimWaits = OutboxRoomKind.entries.flatMap { room ->
+        OutboxClaimWaitBasis.entries.map { basis ->
+            (room to basis) to registry.describedCounter(
+                "messenger.outbox.claim.wait.invalid",
+                "Claimed outbox events whose eligibility basis was missing or later than the claim start.",
+                "room_kind",
+                room.metricValue,
+                "basis",
+                basis.metricValue,
+            )
+        }
+    }.toMap()
+    private val stateRows = OutboxRowState.entries.associateWith {
+        AtomicLong()
+    }
+    private val stateOldestCreatedAt = OutboxRowState.entries.associateWith {
+        AtomicLong()
+    }
+    private val stateTruncated = AtomicLong()
+    private val stateSampleFailures = registry.describedCounter(
+        "messenger.outbox.backlog.state.sample.failures",
+        "Failed database samples of pending outbox claim states.",
+    )
+
     init {
+        OutboxRowState.entries.forEach { state ->
+            Gauge.builder("messenger.outbox.backlog.state.rows", stateRows.getValue(state), AtomicLong::toDouble)
+                .description("Pending outbox events by claim state among the oldest pending events at the last successful sample.")
+                .tag("state", state.metricValue).register(registry)
+            Gauge.builder("messenger.outbox.backlog.state.oldest.age.seconds", stateOldestCreatedAt.getValue(state)) {
+                it.ageSeconds()
+            }
+                .description("Current age since creation of the oldest sampled pending outbox event in each claim state.")
+                .tag("state", state.metricValue).baseUnit("seconds").register(registry)
+        }
+        Gauge.builder("messenger.outbox.backlog.state.truncated", stateTruncated, AtomicLong::toDouble)
+            .description("Whether the last claim state sample filled its window, so newer pending events may be unclassified.")
+            .register(registry)
         Gauge.builder("messenger.outbox.pending", pending, AtomicLong::toDouble)
             .description("Pending outbox events at the last successful database sample.").register(registry)
-        Gauge.builder("messenger.outbox.oldest.age.seconds", oldestCreatedAt) { timestamp ->
-            val oldest = timestamp.get()
-            if (oldest == 0L) {
-                0.0
-            } else {
-                (Instant.now(clock).epochSecond - oldest).coerceAtLeast(0).toDouble()
-            }
+        Gauge.builder("messenger.outbox.oldest.age.seconds", oldestCreatedAt) {
+            it.ageSeconds()
         }.description("Current age of the oldest event from the last successful outbox backlog sample.")
             .baseUnit("seconds").register(registry)
         Gauge.builder("messenger.outbox.backlog.sample.healthy", sampleHealthy, AtomicLong::toDouble)
@@ -112,14 +167,84 @@ class OutboxMetrics(
         sampleHealthy.set(1)
     }
 
+    fun rowStatesSampled(
+        states: OutboxRowStates,
+    ) {
+        OutboxRowState.entries.forEach { state ->
+            stateRows.getValue(state).set(states.rows[state] ?: 0L)
+            stateOldestCreatedAt.getValue(state).set(states.oldestCreatedAt[state]?.toEpochSecond() ?: 0L)
+        }
+        stateTruncated.set(
+            if (states.truncated) {
+                1
+            } else {
+                0
+            },
+        )
+    }
+
+    fun rowStatesSampleFailed() {
+        try {
+            stateSampleFailures.increment()
+        } catch (_: RuntimeException) {
+        }
+    }
+
     fun backlogSampleFailed() {
         sampleHealthy.set(0)
-        sampleFailures.increment()
+        try {
+            sampleFailures.increment()
+        } catch (_: RuntimeException) {
+        }
     }
 
     fun claimed(
         count: Int,
     ) = claimed.increment(count.toDouble())
+
+    fun claimFinished(
+        trigger: OutboxClaimTrigger,
+        result: OutboxClaimResult,
+    ) {
+        try {
+            claims.getValue(trigger to result).increment()
+        } catch (_: RuntimeException) {
+        }
+    }
+
+    fun claimWaited(
+        row: ClaimedOutboxMessage,
+        statementsStartedAt: OffsetDateTime,
+    ) {
+        try {
+            val room = if (RoomAddress.isGroup(row.message.room)) {
+                OutboxRoomKind.GROUP
+            } else {
+                OutboxRoomKind.USER
+            }
+            val retry = row.attempt > 1 && row.previousLeaseUntil != null
+            val basis = if (retry) {
+                OutboxClaimWaitBasis.LEASE_EXPIRY
+            } else {
+                OutboxClaimWaitBasis.CREATED
+            }
+            val wait = (
+                if (retry) {
+                    row.previousLeaseUntil
+                } else {
+                    row.message.createdAt
+                }
+            )?.let {
+                Duration.between(it, statementsStartedAt)
+            }
+            if (wait == null || wait.isNegative) {
+                invalidClaimWaits.getValue(room to basis).increment()
+            } else {
+                claimWaits.getValue(room to basis).record(wait)
+            }
+        } catch (_: RuntimeException) {
+        }
+    }
 
     fun retained(
         reason: OutboxRetentionReason,
@@ -175,6 +300,15 @@ class OutboxMetrics(
                 publicationAges.getValue(room).record(age)
             }
         } catch (_: RuntimeException) {
+        }
+    }
+
+    private fun AtomicLong.ageSeconds(): Double {
+        val oldest = get()
+        return if (oldest == 0L) {
+            0.0
+        } else {
+            (Instant.now(clock).epochSecond - oldest).coerceAtLeast(0).toDouble()
         }
     }
 

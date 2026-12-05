@@ -2,12 +2,17 @@ package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStage
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStageRecorder
+import com.andrewtinyakov.messenger.infrastructure.outbox.ClaimedOutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.EventId
 import com.andrewtinyakov.messenger.infrastructure.outbox.MAX_EVENT_BYTES
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxBatchOutcome
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimRecorder
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimResult
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTiming
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetrics
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxPublicationOutcome
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxRetentionReason
@@ -37,13 +42,17 @@ class OutboxPublicationService(
 ) {
     private val owner = UUID.randomUUID().toString()
     private val logger = LoggerFactory.getLogger(javaClass)
+    private var claims = 0L
 
     @Synchronized
-    fun publishBatch(): Int {
+    fun publishBatch(
+        trigger: OutboxClaimTrigger,
+        idleWait: Duration,
+    ): Int {
         val sample = metrics.started()
         var outcome = OutboxBatchOutcome.FAILED
         try {
-            val result = publishClaimedBatch()
+            val result = publishClaimedBatch(trigger, idleWait)
             outcome = result.outcome
             return result.completed
         } finally {
@@ -51,13 +60,15 @@ class OutboxPublicationService(
         }
     }
 
-    private fun publishClaimedBatch(): BatchPublication {
+    private fun publishClaimedBatch(
+        trigger: OutboxClaimTrigger,
+        idleWait: Duration,
+    ): BatchPublication {
         val deadline = workDeadline()
-        val rooms = claimRooms()
+        val rooms = claimRooms(trigger, idleWait).map(ClaimedRoom::messages)
         if (rooms.isEmpty()) {
             return BatchPublication(0, OutboxBatchOutcome.EMPTY)
         }
-        recordClaimed(rooms)
         val prepared = hydrate(rooms)
         val published = publishRooms(rooms, prepared, deadline)
         return summarize(published)
@@ -68,39 +79,98 @@ class OutboxPublicationService(
         return System.nanoTime() + properties.lease.minus(completionBudget).toNanos()
     }
 
-    private fun claimRooms(): List<List<OutboxMessage>> {
+    private fun claimRooms(
+        trigger: OutboxClaimTrigger,
+        idleWait: Duration,
+    ): List<ClaimedRoom> {
+        val claimId = ++claims
+        val event = OutboxClaimRecorder.begin()
+        val timing = OutboxClaimTiming()
         val now = OffsetDateTime.now(clock)
         val leaseUntil = now.plus(properties.lease)
         val limit = minOf(properties.batchSize, properties.batchBytes / MAX_EVENT_BYTES)
-        return observePhase(OutboxStage.CLAIM) {
-            tx.execute {
-                claimAnchorsWithGroupTails(now, leaseUntil, limit)
+        val anchorLimit = minOf(limit, properties.concurrency)
+        var statementsStartedAt = now
+        val rooms = try {
+            observePhase(OutboxStage.CLAIM) {
+                try {
+                    tx.execute {
+                        timing.began()
+                        statementsStartedAt = OffsetDateTime.now(clock)
+                        try {
+                            claimAnchorsWithGroupTails(now, leaseUntil, limit, anchorLimit)
+                        } finally {
+                            timing.executed()
+                        }
+                    }
+                } finally {
+                    timing.finished()
+                }
             }
+        } catch (error: Exception) {
+            metrics.claimFinished(trigger, OutboxClaimResult.FAILED)
+            OutboxClaimRecorder.claimed(
+                event,
+                claimId,
+                trigger,
+                idleWait,
+                timing,
+                OutboxClaimResult.FAILED,
+                anchorLimit,
+                emptyList(),
+                emptyList(),
+            )
+            throw error
         }
+        val anchors = rooms.flatMap {
+            it.anchors
+        }
+        val result = when (anchors.size) {
+            0 -> OutboxClaimResult.EMPTY
+            in 0 until anchorLimit -> OutboxClaimResult.PARTIAL
+            else -> OutboxClaimResult.FULL
+        }
+        metrics.claimFinished(trigger, result)
+        OutboxClaimRecorder.claimed(
+            event,
+            claimId,
+            trigger,
+            idleWait,
+            timing,
+            result,
+            anchorLimit,
+            anchors,
+            rooms.flatMap {
+                it.tail
+            },
+        )
+        recordClaimed(rooms, statementsStartedAt)
+        return rooms
     }
 
     private fun claimAnchorsWithGroupTails(
         now: OffsetDateTime,
         leaseUntil: OffsetDateTime,
         limit: Int,
-    ): List<List<OutboxMessage>> {
-        val anchors = outboxClaimRepository.claim(now, minOf(limit, properties.concurrency), owner, leaseUntil)
+        anchorLimit: Int,
+    ): List<ClaimedRoom> {
+        val anchors = outboxClaimRepository.claim(now, anchorLimit, owner, leaseUntil)
         var remaining = limit - anchors.size
         return anchors.groupBy {
-            it.room
+            it.message.room
         }.values.map { roomAnchors ->
             val tail = claimGroupTail(roomAnchors, remaining, leaseUntil)
             remaining -= tail.size
-            roomAnchors + tail
+            ClaimedRoom(roomAnchors, tail)
         }
     }
 
     private fun claimGroupTail(
-        roomAnchors: List<OutboxMessage>,
+        roomAnchors: List<ClaimedOutboxMessage>,
         remaining: Int,
         leaseUntil: OffsetDateTime,
-    ): List<OutboxMessage> {
-        val anchor = roomAnchors.first()
+    ): List<ClaimedOutboxMessage> {
+        val anchor = roomAnchors.first().message
         val wanted = if (anchor.groupPublicationOrder != null) {
             properties.roomBatchSize - roomAnchors.size
         } else {
@@ -113,20 +183,21 @@ class OutboxPublicationService(
     }
 
     private fun recordClaimed(
-        rooms: List<List<OutboxMessage>>,
+        rooms: List<ClaimedRoom>,
+        statementsStartedAt: OffsetDateTime,
     ) {
+        val rows = rooms.flatMap {
+            it.anchors + it.tail
+        }
         if (SendStageRecorder.isEnabled) {
-            rooms.forEach { rows ->
-                rows.forEach { row ->
-                    SendStageRecorder.record(SendStage.OUTBOX_CLAIM_COMMITTED, eventId = row.id.value)
-                }
+            rows.forEach { row ->
+                SendStageRecorder.record(SendStage.OUTBOX_CLAIM_COMMITTED, eventId = row.message.id.value)
             }
         }
-        metrics.claimed(
-            rooms.sumOf {
-                it.size
-            },
-        )
+        rows.forEach {
+            metrics.claimWaited(it, statementsStartedAt)
+        }
+        metrics.claimed(rows.size)
     }
 
     private fun hydrate(
@@ -201,6 +272,11 @@ class OutboxPublicationService(
             try {
                 observePhase(OutboxStage.COMPLETE) {
                     completion.complete(completed)
+                }
+                if (SendStageRecorder.isEnabled) {
+                    completed.forEach {
+                        SendStageRecorder.record(SendStage.OUTBOX_COMPLETED, eventId = it.value)
+                    }
                 }
             } catch (error: Exception) {
                 metrics.retained(OutboxRetentionReason.COMPLETE_FAILURE, completed.size)

@@ -3,6 +3,7 @@ package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 import com.andrewtinyakov.messenger.infrastructure.database.PostgresStatements
 import com.andrewtinyakov.messenger.infrastructure.outbox.OUTBOX_WAKEUP_CHANNEL
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import org.jooq.impl.DSL
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,7 +32,12 @@ class OutboxPublicationWorkerTests {
         val claims = AtomicInteger()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        `when`(publication.publishBatch())
+        `when`(
+            publication.publishBatch(
+                any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
+                any(Duration::class.java) ?: Duration.ZERO,
+            ),
+        )
             .thenAnswer {
                 if (claims.incrementAndGet() == 1) {
                     entered.countDown()
@@ -115,7 +121,12 @@ class OutboxPublicationWorkerTests {
         val claims = CountDownLatch(5)
         val claimTimes = ConcurrentLinkedQueue<Long>()
         val opens = AtomicInteger()
-        `when`(publication.publishBatch())
+        `when`(
+            publication.publishBatch(
+                any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
+                any(Duration::class.java) ?: Duration.ZERO,
+            ),
+        )
             .thenAnswer {
                 claimTimes += System.nanoTime()
                 claims.countDown()
@@ -151,7 +162,12 @@ class OutboxPublicationWorkerTests {
         val opens = AtomicInteger()
         val reopened = CountDownLatch(1)
         val release = CountDownLatch(1)
-        `when`(publication.publishBatch())
+        `when`(
+            publication.publishBatch(
+                any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
+                any(Duration::class.java) ?: Duration.ZERO,
+            ),
+        )
             .thenAnswer {
                 claims.countDown()
                 0
@@ -324,7 +340,12 @@ class OutboxPublicationWorkerTests {
                 emptyArray<PGNotification>()
             }
         `when`(listen.connection.isValid(anyInt())).thenReturn(true)
-        `when`(publication.publishBatch())
+        `when`(
+            publication.publishBatch(
+                any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
+                any(Duration::class.java) ?: Duration.ZERO,
+            ),
+        )
             .thenAnswer {
                 failures.countDown()
                 throw SQLException("PgBouncer unavailable")
@@ -355,6 +376,7 @@ class OutboxPublicationWorkerTests {
         val publication = mock(OutboxPublicationService::class.java)
         val reads = AtomicInteger()
         val claims = AtomicInteger()
+        val triggers = ConcurrentLinkedQueue<OutboxClaimTrigger>()
         val listening = CountDownLatch(1)
         val notify = CountDownLatch(1)
         val delivered = CountDownLatch(1)
@@ -377,11 +399,18 @@ class OutboxPublicationWorkerTests {
                 }
             }
         `when`(listen.connection.isValid(anyInt())).thenReturn(true)
-        `when`(publication.publishBatch())
+        `when`(
+            publication.publishBatch(
+                any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
+                any(Duration::class.java) ?: Duration.ZERO,
+            ),
+        )
             .thenAnswer {
+                triggers.add(it.getArgument(0))
                 when (claims.incrementAndGet()) {
                     1 -> {
                         check(listening.await(5, TimeUnit.SECONDS))
+                        return@thenAnswer 1
                     }
 
                     2 -> {
@@ -403,6 +432,7 @@ class OutboxPublicationWorkerTests {
         publisher.start()
         try {
             assertTrue(nextClaim.await(1, TimeUnit.SECONDS))
+            assertEquals(listOf(OutboxClaimTrigger.STARTED, OutboxClaimTrigger.CONTINUED, OutboxClaimTrigger.NOTIFIED), triggers.take(3))
         } finally {
             release.countDown()
             publisher.stop()

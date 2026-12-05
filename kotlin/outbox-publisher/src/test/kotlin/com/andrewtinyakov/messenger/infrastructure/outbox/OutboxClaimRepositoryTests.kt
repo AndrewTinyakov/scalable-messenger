@@ -2,7 +2,7 @@ package com.andrewtinyakov.messenger.infrastructure.outbox
 
 import com.andrewtinyakov.messenger.MessengerOutboxPublisherApplication
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSENGER_OUTBOX_EVENTS
-import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
+import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowState
 import com.andrewtinyakov.messenger.infrastructure.outbox.publication.OutboxPublicationWorker
 import com.andrewtinyakov.messenger.shared.id.newId
 import org.jooq.DSLContext
@@ -24,6 +24,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -71,38 +72,112 @@ class OutboxClaimRepositoryTests {
             db.update(MESSENGER_OUTBOX_EVENTS).set(MESSENGER_OUTBOX_EVENTS.CREATED_AT, OffsetDateTime.parse("1970-01-01T00:00:00Z"))
                 .where(MESSENGER_OUTBOX_EVENTS.ID.eq(it.value)).execute()
         }
-        val now = OffsetDateTime.now()
-        val anchor = tx.execute {
+        val now = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS)
+        val firstClaim = tx.execute {
             claimRepository.claim(now, 1000, "expired-a", now.plusSeconds(30))
         }
-            .single {
-                it.room == room
+            .filter {
+                it.message.room == room
             }
+        assertEquals(
+            listOf(1 to null),
+            firstClaim.map {
+                it.attempt to it.previousLeaseUntil
+            },
+        )
+        val anchor = firstClaim.single().message
         val tail = tx.execute {
-            claimRepository.claimGroupTail(anchor, now, 2, "expired-a", now.plusSeconds(30))
+            claimRepository.claimGroupTail(anchor, now, 2, "expired-a", now.plusSeconds(30)).messages()
         }
         val future = now.plusSeconds(31)
-        val replacement = tx.execute {
+        val retried = tx.execute {
             claimRepository.claim(future, 1000, "expired-b", future.plusSeconds(30))
         }
             .single {
-                it.room ==
+                it.message.room ==
                     room
             }
-        val replacementTail = tx.execute {
+        assertEquals(2, retried.attempt)
+        assertEquals(now.plusSeconds(30).toInstant(), retried.previousLeaseUntil?.toInstant())
+        val replacement = retried.message
+        val retriedTail = tx.execute {
             claimRepository.claimGroupTail(replacement, future, 2, "expired-b", future.plusSeconds(30))
         }
+        assertEquals(
+            List(2) {
+                2 to now.plusSeconds(30).toInstant()
+            },
+            retriedTail.map {
+                it.attempt to it.previousLeaseUntil?.toInstant()
+            },
+        )
+        val replacementTail = retriedTail.messages()
         assertEquals(listOf(anchor) + tail, listOf(replacement) + replacementTail)
         assertEquals(
             emptyList<OutboxMessage>(),
             tx.execute {
-                claimRepository.claimGroupTail(anchor, future, 2, "expired-a", future.plusSeconds(30))
+                claimRepository.claimGroupTail(anchor, future, 2, "expired-a", future.plusSeconds(30)).messages()
             },
         )
         assertThrows(IllegalStateException::class.java) {
             claimRepository.complete(ids, "expired-a")
         }
         claimRepository.complete(ids, "expired-b")
+    }
+
+    @Test
+    fun `row states classify the oldest pending window by the claim predicate`() {
+        val ancient = OffsetDateTime.parse("1900-01-01T00:00:00Z")
+        val inFlight = "group:${newId()}"
+        val idle = "group:${newId()}"
+        val user = "user:${newId()}"
+        val rows = listOf(inFlight, inFlight, inFlight, idle, idle, user, user)
+            .map {
+                OutboxMessage(EventId(newId()), it, "{}")
+            }
+        outboxRepository.enqueue(rows)
+        rows.forEachIndexed { index, row ->
+            db.update(MESSENGER_OUTBOX_EVENTS).set(MESSENGER_OUTBOX_EVENTS.CREATED_AT, ancient.plusSeconds(index.toLong()))
+                .where(MESSENGER_OUTBOX_EVENTS.ID.eq(row.id.value)).execute()
+        }
+        val now = OffsetDateTime.now()
+
+        fun lease(
+            row: OutboxMessage,
+            until: OffsetDateTime,
+        ) = db.update(MESSENGER_OUTBOX_EVENTS)
+            .set(MESSENGER_OUTBOX_EVENTS.LEASE_OWNER, "states")
+            .set(MESSENGER_OUTBOX_EVENTS.LEASE_UNTIL, until)
+            .where(MESSENGER_OUTBOX_EVENTS.ID.eq(row.id.value)).execute()
+        lease(rows[0], now.plusSeconds(30))
+        lease(rows[5], now.minusSeconds(1))
+        try {
+            val states = claimRepository.oldestRowStates(now, rows.size)
+            assertEquals(
+                mapOf(OutboxRowState.LEASED to 1L, OutboxRowState.BLOCKED to 3L, OutboxRowState.CLAIMABLE to 3L),
+                states.rows,
+            )
+            assertEquals(
+                mapOf(
+                    OutboxRowState.LEASED to ancient.toInstant(),
+                    OutboxRowState.BLOCKED to ancient.plusSeconds(1).toInstant(),
+                    OutboxRowState.CLAIMABLE to ancient.plusSeconds(3).toInstant(),
+                ),
+                states.oldestCreatedAt.mapValues {
+                    it.value.toInstant()
+                },
+            )
+            assertTrue(states.truncated)
+            assertEquals(2L, claimRepository.oldestRowStates(now, 2).examined)
+        } finally {
+            db.deleteFrom(MESSENGER_OUTBOX_EVENTS).where(
+                MESSENGER_OUTBOX_EVENTS.ID.`in`(
+                    rows.map {
+                        it.id.value
+                    },
+                ),
+            ).execute()
+        }
     }
 
     @Test
@@ -119,7 +194,7 @@ class OutboxClaimRepositoryTests {
         val now = OffsetDateTime.now()
         val lease = now.plusSeconds(30)
         val anchor = tx.execute {
-            claimRepository.claim(now, 1000, "barrier-a", lease)
+            claimRepository.claim(now, 1000, "barrier-a", lease).messages()
         }
             .single {
                 it.room == room
@@ -131,13 +206,13 @@ class OutboxClaimRepositoryTests {
         assertEquals(
             emptyList<OutboxMessage>(),
             tx.execute {
-                claimRepository.claimGroupTail(anchor, now, 10, "barrier-a", lease)
+                claimRepository.claimGroupTail(anchor, now, 10, "barrier-a", lease).messages()
             },
         )
         claimRepository.complete(listOf(ids[0]), "barrier-a")
         claimRepository.complete(listOf(ids[1]), "barrier-b")
         val last = tx.execute {
-            claimRepository.claim(now, 1000, "barrier-a", lease)
+            claimRepository.claim(now, 1000, "barrier-a", lease).messages()
         }
             .single {
                 it.room == room
@@ -164,13 +239,13 @@ class OutboxClaimRepositoryTests {
         val now = OffsetDateTime.now()
         val lease = now.plusSeconds(30)
         val anchor = tx.execute {
-            claimRepository.claim(now, 1000, "prefix-a", lease)
+            claimRepository.claim(now, 1000, "prefix-a", lease).messages()
         }
             .single {
                 it.room == room
             }
         val tail = tx.execute {
-            claimRepository.claimGroupTail(anchor, now, 2, "prefix-a", lease)
+            claimRepository.claimGroupTail(anchor, now, 2, "prefix-a", lease).messages()
         }
         assertEquals(
             List(3) {
@@ -194,14 +269,14 @@ class OutboxClaimRepositoryTests {
         assertEquals(
             emptyList<OutboxMessage>(),
             tx.execute {
-                claimRepository.claimGroupTail(anchor, now, 2, "prefix-b", lease)
+                claimRepository.claimGroupTail(anchor, now, 2, "prefix-b", lease).messages()
             },
         )
         claimRepository.complete(listOf(anchor.id), "prefix-a")
         assertEquals(
             emptyList<OutboxMessage>(),
             tx.execute {
-                claimRepository.claim(now, 1000, "prefix-b", lease)
+                claimRepository.claim(now, 1000, "prefix-b", lease).messages()
             }
                 .filter {
                     it.room ==
@@ -215,7 +290,7 @@ class OutboxClaimRepositoryTests {
             "prefix-a",
         )
         val next = tx.execute {
-            claimRepository.claim(now, 1000, "prefix-b", lease)
+            claimRepository.claim(now, 1000, "prefix-b", lease).messages()
         }
             .single {
                 it.room == room
@@ -223,7 +298,7 @@ class OutboxClaimRepositoryTests {
         assertEquals(ids[3], next.id)
         claimRepository.complete(listOf(next.id), "prefix-b")
         val last = tx.execute {
-            claimRepository.claim(now, 1000, "prefix-b", lease)
+            claimRepository.claim(now, 1000, "prefix-b", lease).messages()
         }
             .single {
                 it.room == room
@@ -255,7 +330,12 @@ class OutboxClaimRepositoryTests {
         val release = CountDownLatch(1)
         val first = concurrently {
             tx.execute {
-                val claimed = claimRepository.claim(now = now, limit = 1, owner = "claim-first", leaseUntil = now.plusSeconds(30))
+                val claimed = claimRepository.claim(
+                    now = now,
+                    limit = 1,
+                    owner = "claim-first",
+                    leaseUntil = now.plusSeconds(30),
+                ).messages()
                 locked.countDown()
                 check(release.await(10, TimeUnit.SECONDS))
                 claimed
@@ -266,7 +346,7 @@ class OutboxClaimRepositoryTests {
             assertTrue(locked.await(10, TimeUnit.SECONDS))
             val second = concurrently {
                 tx.execute {
-                    claimRepository.claim(now = now, limit = 2, owner = "claim-second", leaseUntil = now.plusSeconds(30))
+                    claimRepository.claim(now = now, limit = 2, owner = "claim-second", leaseUntil = now.plusSeconds(30)).messages()
                 }
             }.get(5, TimeUnit.SECONDS)
 
@@ -333,7 +413,7 @@ class OutboxClaimRepositoryTests {
         val now = OffsetDateTime.now()
 
         val firstClaim = tx.execute {
-            claimRepository.claim(now, 1000, "group-order-first", now.plusSeconds(30))
+            claimRepository.claim(now, 1000, "group-order-first", now.plusSeconds(30)).messages()
         }
         assertEquals(
             listOf(EventId(ids[0])),
@@ -346,7 +426,7 @@ class OutboxClaimRepositoryTests {
         )
 
         val blockedClaim = tx.execute {
-            claimRepository.claim(now, 1000, "group-order-second", now.plusSeconds(30))
+            claimRepository.claim(now, 1000, "group-order-second", now.plusSeconds(30)).messages()
         }
         assertEquals(
             emptyList<String>(),
@@ -360,7 +440,7 @@ class OutboxClaimRepositoryTests {
 
         claimRepository.complete(listOf(EventId(ids[0])), "group-order-first")
         val secondClaim = tx.execute {
-            claimRepository.claim(now, 1000, "group-order-second", now.plusSeconds(30))
+            claimRepository.claim(now, 1000, "group-order-second", now.plusSeconds(30)).messages()
         }
         assertEquals(
             listOf(EventId(ids[1])),
@@ -372,28 +452,6 @@ class OutboxClaimRepositoryTests {
                 },
         )
         claimRepository.complete(listOf(EventId(ids[1])), "group-order-second")
-    }
-
-    @Test
-    fun `backlog counts pending rows and reports the oldest unpublished timestamp`() {
-        tx.executeWithoutResult { status ->
-            val before = claimRepository.backlog()
-            val oldest = before.oldestCreatedAt?.minusDays(1) ?: OffsetDateTime.parse("2000-01-01T00:00:00Z")
-            db.insertInto(
-                MESSENGER_OUTBOX_EVENTS,
-                MESSENGER_OUTBOX_EVENTS.ID,
-                MESSENGER_OUTBOX_EVENTS.ROOM,
-                MESSENGER_OUTBOX_EVENTS.PAYLOAD,
-                MESSENGER_OUTBOX_EVENTS.CREATED_AT,
-                MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT,
-            )
-                .values(newId(), "user:test", JSONB.valueOf("{}"), oldest, null)
-                .values(newId(), "user:test", JSONB.valueOf("{}"), oldest.minusDays(1), oldest)
-                .execute()
-
-            assertEquals(OutboxBacklog(before.pending + 1, oldest), claimRepository.backlog())
-            status.setRollbackOnly()
-        }
     }
 
     companion object {

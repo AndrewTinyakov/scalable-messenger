@@ -1,11 +1,13 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import jakarta.annotation.PreDestroy
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
+import java.time.Duration
 
 @Component
 class OutboxPublicationWorker(
@@ -79,15 +81,25 @@ class OutboxPublicationWorker(
     }
 
     private fun claim() {
+        var trigger = OutboxClaimTrigger.STARTED
+        var idleWait = Duration.ZERO
         while (running) {
             try {
                 var published: Int
                 do {
                     wakeup.clear()
-                    published = outboxPublicationService.publishBatch()
+                    published = outboxPublicationService.publishBatch(trigger, idleWait)
+                    trigger = OutboxClaimTrigger.CONTINUED
+                    idleWait = Duration.ZERO
                 } while (running && published > 0)
                 if (running) {
-                    wakeup.await(properties.pollInterval)
+                    val started = System.nanoTime()
+                    trigger = if (wakeup.await(properties.pollInterval)) {
+                        OutboxClaimTrigger.NOTIFIED
+                    } else {
+                        OutboxClaimTrigger.POLL
+                    }
+                    idleWait = Duration.ofNanos(System.nanoTime() - started)
                 }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -98,7 +110,10 @@ class OutboxPublicationWorker(
                 }
                 logger.error("Outbox claim failed", error)
                 try {
+                    val started = System.nanoTime()
                     Thread.sleep(properties.pollInterval)
+                    idleWait = Duration.ofNanos(System.nanoTime() - started)
+                    trigger = OutboxClaimTrigger.RETRY
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return

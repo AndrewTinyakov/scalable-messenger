@@ -1,6 +1,7 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox
 
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
+import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowStates
 import java.time.OffsetDateTime
 
 internal class MemoryOutbox(
@@ -17,7 +18,7 @@ internal class MemoryOutbox(
         limit: Int,
         owner: String,
         leaseUntil: OffsetDateTime,
-    ): List<OutboxMessage> =
+    ): List<ClaimedOutboxMessage> =
         rows.values.filter { row ->
             val order = row.groupPublicationOrder
             row.id !in owners && (
@@ -30,8 +31,8 @@ internal class MemoryOutbox(
                 }
             )
         }.take(limit)
-            .onEach {
-                owners[it.id] = owner
+            .map {
+                lease(it, owner)
             }
 
     @Synchronized
@@ -41,7 +42,7 @@ internal class MemoryOutbox(
         limit: Int,
         owner: String,
         leaseUntil: OffsetDateTime,
-    ): List<OutboxMessage> {
+    ): List<ClaimedOutboxMessage> {
         val head = rows.values.firstOrNull {
             it.room == anchor.room
         }
@@ -52,9 +53,17 @@ internal class MemoryOutbox(
             it.room == anchor.room && it.id !in owners
         }
             .take(limit)
-            .onEach {
-                owners[it.id] = owner
+            .map {
+                lease(it, owner)
             }
+    }
+
+    private fun lease(
+        row: OutboxMessage,
+        owner: String,
+    ): ClaimedOutboxMessage {
+        owners[row.id] = owner
+        return ClaimedOutboxMessage(row, attempt = 1, previousLeaseUntil = null)
     }
 
     @Synchronized
@@ -76,6 +85,12 @@ internal class MemoryOutbox(
             it.createdAt
         }.minOrNull(),
     )
+
+    override fun oldestRowStates(
+        now: OffsetDateTime,
+        window: Int,
+    ): OutboxRowStates =
+        throw UnsupportedOperationException("Row states are sampled from PostgreSQL")
 
     @Synchronized
     fun remaining(): List<OutboxMessage> = rows.values.toList()

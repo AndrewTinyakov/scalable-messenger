@@ -36,16 +36,17 @@ class RabbitPropertiesTests {
             "messenger.messaging.quorum-initial-group-size=5",
             "messenger.messaging.failed-delivery-retry-min-delay=500ms",
             "messenger.messaging.failed-delivery-retry-max-delay=1m",
-        ).run { context ->
-            assertThat(context).hasNotFailed()
-            val properties = context.getBean(RabbitProperties::class.java)
-            assertThat(properties.sendBatchSize).isEqualTo(8)
-            assertThat(properties.receiveTimeout).isEqualTo(Duration.ofMillis(2))
-            assertThat(properties.batchReceiveTimeout).isEqualTo(Duration.ofMillis(10))
-            assertThat(properties.quorumInitialGroupSize).isEqualTo(5)
-            assertThat(properties.failedDeliveryRetryMinDelay).isEqualTo(Duration.ofMillis(500))
-            assertThat(properties.failedDeliveryRetryMaxDelay).isEqualTo(Duration.ofMinutes(1))
-        }
+        )
+            .run { context ->
+                assertThat(context).hasNotFailed()
+                val properties = context.getBean(RabbitProperties::class.java)
+                assertThat(properties.sendBatchSize).isEqualTo(8)
+                assertThat(properties.receiveTimeout).isEqualTo(Duration.ofMillis(2))
+                assertThat(properties.batchReceiveTimeout).isEqualTo(Duration.ofMillis(10))
+                assertThat(properties.quorumInitialGroupSize).isEqualTo(5)
+                assertThat(properties.failedDeliveryRetryMinDelay).isEqualTo(Duration.ofMillis(500))
+                assertThat(properties.failedDeliveryRetryMaxDelay).isEqualTo(Duration.ofMinutes(1))
+            }
     }
 
     @Test
@@ -61,9 +62,10 @@ class RabbitPropertiesTests {
             "messenger.messaging.failed-delivery-retry-min-delay=0ms",
             "messenger.messaging.failed-delivery-retry-max-delay=500ms",
         )) {
-            runner.withPropertyValues(property).run { context ->
-                assertThat(context).hasFailed()
-            }
+            runner.withPropertyValues(property)
+                .run { context ->
+                    assertThat(context).hasFailed()
+                }
         }
     }
 }

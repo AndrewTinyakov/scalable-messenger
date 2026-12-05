@@ -22,7 +22,11 @@ internal fun consumeMessage(
             action()
         } catch (error: Exception) {
             val permanent = error is IllegalArgumentException || error is JacksonException
-            val outcome = if (permanent) CommandConsumptionOutcome.PERMANENT_FAILURE else CommandConsumptionOutcome.RETRY
+            val outcome = if (permanent) {
+                CommandConsumptionOutcome.PERMANENT_FAILURE
+            } else {
+                CommandConsumptionOutcome.RETRY
+            }
             metrics.commandConsumed(kind, outcome)
             logger.error(
                 "Message handling failed: routingKey={}, permanent={}",
@@ -30,10 +34,14 @@ internal fun consumeMessage(
                 permanent,
                 error,
             )
-            recordAcknowledgement(metrics, kind, CommandAcknowledgementOperation.REJECT) { channel.basicReject(tag, !permanent) }
+            recordAcknowledgement(metrics, kind, CommandAcknowledgementOperation.REJECT) {
+                channel.basicReject(tag, !permanent)
+            }
             return
         }
-        recordAcknowledgement(metrics, kind, CommandAcknowledgementOperation.ACK) { channel.basicAck(tag, false) }
+        recordAcknowledgement(metrics, kind, CommandAcknowledgementOperation.ACK) {
+            channel.basicAck(tag, false)
+        }
         metrics.commandConsumed(kind, CommandConsumptionOutcome.ACKNOWLEDGED)
         processingOutcome = CommandProcessingOutcome.ACKNOWLEDGED
     } finally {

@@ -1,7 +1,6 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import type { Chat } from '../entities/chat/model'
 import type { ChatRecovery } from '../entities/message/chatRecovery'
-import type { Message } from '../entities/message/model'
 import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
 import { EventType, FrameType } from '../shared/api/generated/socket-vocabulary'
 import { isWaitingFailure, type api } from '../shared/api/http'
@@ -14,6 +13,7 @@ import {
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
 import { reconnectDelay } from '../shared/lib/reconnect'
+import type { RemovalPosition } from './membershipChecks'
 import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 
 const GROUP_RENEWAL_COMMANDS: readonly FrameType[] = [FrameType.SUBSCRIBE, FrameType.SUBSCRIBE_MANY]
@@ -50,11 +50,9 @@ interface MessengerSocketOptions {
   fencePreviews(chatId: string, cutoff: PreviewFence): void
   catchUp(chatId: string, fromStart?: boolean, fresh?: boolean): Promise<void>
   selectResolvedDraft(saved: SavedSend): boolean
-  removeChat(chatId: string): Chat[]
-  closeChat(): void
-  setMessages: Dispatch<SetStateAction<Record<string, Message[]>>>
-  setLatestSequences: Dispatch<SetStateAction<Record<string, string>>>
-  leaveHistory(chatId: string): void
+  suspectRemoval(chatId: string, position?: RemovalPosition): void
+  confirmMembership(chatId: string): void
+  retryMembershipChecks(): void
 }
 
 const PREVIEW_LENGTH = 160
@@ -122,11 +120,9 @@ export function useMessengerSocket({
   fencePreviews,
   catchUp,
   selectResolvedDraft,
-  removeChat,
-  closeChat,
-  setMessages,
-  setLatestSequences,
-  leaveHistory,
+  suspectRemoval,
+  confirmMembership,
+  retryMembershipChecks,
 }: MessengerSocketOptions) {
   const groupRetryRef = useRef<number | undefined>(undefined)
   const groupRetryAttemptsRef = useRef(0)
@@ -149,10 +145,11 @@ export function useMessengerSocket({
       summary = { phase: 'refreshing' }
       const batch = [...summaryChats].slice(0, SUMMARY_BATCH)
       for (const [id] of batch) summaryChats.delete(id)
-      const rows = listChats()
+      const rows = new Map(listChats().map((chat) => [chat.id, chat]))
+      const reasons = new Map(batch)
       const ids = batch
         .filter(([id, sequence]) => {
-          const row = rows.find((chat) => chat.id === id)
+          const row = rows.get(id)
           return row && (sequence === null || BigInt(row.lastSequence) < BigInt(sequence))
         })
         .map(([id]) => id)
@@ -171,7 +168,8 @@ export function useMessengerSocket({
       }
       if (disposed()) return
       for (const { chatId, lastSequence } of superseded)
-        if (requestedSummaries.has(chatId)) invalidateSummary(chatId, false, lastSequence)
+        if (requestedSummaries.has(chatId))
+          invalidateSummary(chatId, false, reasons.get(chatId) === null ? null : lastSequence)
       requestedSummaries = new Set()
       summary = summaryChats.size
         ? {
@@ -215,6 +213,7 @@ export function useMessengerSocket({
         socketRef.current = socket
         recovery.onSocketOpened(selectedRef.current)
         void reconcilePending(true)
+        retryMembershipChecks()
       },
       onEvent: (frame, socket) => {
         if ('userSeq' in frame && typeof frame.userSeq === 'string') {
@@ -247,8 +246,8 @@ export function useMessengerSocket({
             summaryChats.delete(chatId)
             requestedSummaries.delete(chatId)
             discardSummaryResponses(chatId)
-          }
-          void refreshChats(false, true)
+            suspectRemoval(chatId)
+          } else void refreshChats(false, true)
           return
         }
         if (frame.type === 'history_changed' || frame.type === 'message_changed')
@@ -274,12 +273,16 @@ export function useMessengerSocket({
           return
         }
         if (onPresenceEvent(frame) || onFeatureEvent(frame)) return
-        if (frame.type === EventType.SUBSCRIBED) recovery.onSubscribed(frame.chatId)
+        if (frame.type === EventType.SUBSCRIBED) {
+          confirmMembership(frame.chatId)
+          recovery.onSubscribed(frame.chatId)
+        }
         if (frame.type === EventType.SUBSCRIBED && frame.chatId === selectedRef.current) {
           window.clearTimeout(groupRetryRef.current)
           groupRetryRef.current = undefined
           groupRetryAttemptsRef.current = 0
         } else if (frame.type === EventType.CHAT_CREATED) {
+          confirmMembership(frame.chatId)
           if (frame.chatId === selectedRef.current) createdChatRef.current = frame.chatId
           void refreshChats(false, true).then((list) => {
             if (disposed() || socketRef.current !== socket) return
@@ -383,15 +386,10 @@ export function useMessengerSocket({
             void refreshChats(false, true)
             return
           }
-          const removedId = frame.chatId
-          removeChat(removedId)
-          if (selectedRef.current === removedId) closeChat()
-          requests.forget(removedId)
-          recovery.forget(removedId)
-          setMessages(recovery.visibleWindows())
-          setLatestSequences(recovery.latestSequences())
-          leaveHistory(removedId)
-          void refreshChats(false, true)
+          suspectRemoval(frame.chatId, {
+            room: frame.room,
+            sequence: (frame.seq ?? frame.userSeq)!,
+          })
         }
       },
       onClose: () => {
@@ -434,8 +432,8 @@ export function useMessengerSocket({
     discardSummaryResponses,
     applyActivity,
     fencePreviews,
-    removeChat,
-    leaveHistory,
-    closeChat,
+    suspectRemoval,
+    confirmMembership,
+    retryMembershipChecks,
   ])
 }

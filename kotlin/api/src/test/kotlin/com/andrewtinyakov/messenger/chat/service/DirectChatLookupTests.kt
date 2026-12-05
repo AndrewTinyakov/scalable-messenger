@@ -85,7 +85,13 @@ class DirectChatLookupTests
                 assertEquals("DIRECT", chat.path("kind").stringValue())
                 assertEquals("1", chat.path("lastSequence").stringValue())
                 assertEquals(2, chat.path("memberCount").intValue())
-                assertEquals(setOf(left.first, right.first), chat.path("members").toList().map { it.path("id").stringValue() }.toSet())
+                assertEquals(
+                    setOf(left.first, right.first),
+                    chat.path("members").toList()
+                        .map {
+                            it.path("id").stringValue()
+                        }.toSet(),
+                )
             }
 
             assertEquals(before, durableCounts(left.first, right.first))
@@ -99,7 +105,11 @@ class DirectChatLookupTests
                 Triple(newId(), 404, "NOT_FOUND"),
                 Triple("invalid", 400, "VALIDATION_FAILED"),
             )
-            val users = (listOf(sender.first) + cases.map { it.first }).toTypedArray()
+            val users = (
+                listOf(sender.first) + cases.map {
+                    it.first
+                }
+            ).toTypedArray()
             val before = durableCounts(*users)
 
             for ((recipient, status, code) in cases) {
@@ -142,18 +152,28 @@ class DirectChatLookupTests
             return credentials.user.id.value to "__Host-messenger_session=${credentials.token.value}"
         }
 
-        private fun get(recipient: String, cookie: String? = null): HttpResponse<String> {
+        private fun get(
+            recipient: String,
+            cookie: String? = null,
+        ): HttpResponse<String> {
             val request = HttpRequest.newBuilder(URI.create("http://localhost:$port/api/v1/chats/direct/$recipient"))
                 .timeout(Duration.ofSeconds(10))
-            cookie?.let { request.header("Cookie", it) }
+            cookie?.let {
+                request.header("Cookie", it)
+            }
             return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
         }
 
-        private fun durableCounts(vararg ids: String): List<Int> {
+        private fun durableCounts(
+            vararg ids: String,
+        ): List<Int> {
             val users = ids.filter(::isValidId).map(::UserId).distinct()
             val userIds = users.map(UserId::value)
             val pairKeys = users.flatMapIndexed { index, user ->
-                users.drop(index + 1).map { directPairKey(user, it) }
+                users.drop(index + 1)
+                    .map {
+                        directPairKey(user, it)
+                    }
             }
             val memberships = db.select(CHAT_MEMBERS.CHAT_ID).from(CHAT_MEMBERS).where(CHAT_MEMBERS.USER_ID.`in`(userIds))
             val chatFilter = CHATS.ID.`in`(memberships).or(CHATS.DIRECT_PAIR_KEY.`in`(pairKeys))

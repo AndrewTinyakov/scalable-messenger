@@ -71,11 +71,21 @@ class ScopedDeletionTests
                 deletions.deleteMessages(ChatId(chat), UserId(owner), input, DeletionScope.SELF, listOf(MessageId(first.id))).state,
             )
             val secondDevice = history.messages(ChatId(chat), UserId(owner), null, null, 100)
-            assertEquals(listOf("reply"), secondDevice.messages.map { it.body })
+            assertEquals(
+                listOf("reply"),
+                secondDevice.messages.map {
+                    it.body
+                },
+            )
             assertEquals(first.id, secondDevice.messages.single().replyToMessageId)
             assertNull(secondDevice.messages.single().replyBody)
             assertEquals("1", secondDevice.visibilitySeq)
-            assertEquals(listOf("first", "reply"), history.messages(ChatId(chat), UserId(member), null, null, 100).messages.map { it.body })
+            assertEquals(
+                listOf("first", "reply"),
+                history.messages(ChatId(chat), UserId(member), null, null, 100).messages.map {
+                    it.body
+                },
+            )
             assertEquals("first", history.messages(ChatId(chat), UserId(member), null, null, 100).messages.last().replyBody)
             assertTrue(history.resolve(ChatId(chat), UserId(owner), listOf(MessageId(first.id))).messages.isEmpty())
             assertNull(messages.findReply(ChatId(chat), UserId(owner), MessageId(first.id)))
@@ -106,16 +116,37 @@ class ScopedDeletionTests
             val first = send(owner, chat, "old")
             delete(chat, member, DeletionScope.SELF, DeletionTarget.HISTORY)
             assertTrue(history.messages(ChatId(chat), UserId(member), null, null, 10).messages.isEmpty())
-            assertTrue(chats.list(UserId(member), null, 100).chats.any { it.id == chat })
+            assertTrue(
+                chats.list(UserId(member), null, 100).chats.any {
+                    it.id == chat
+                },
+            )
             delete(chat, member, DeletionScope.SELF, DeletionTarget.CHAT)
             assertTrue(history.visibility(ChatId(chat), UserId(member)).hidden)
-            assertFalse(chats.list(UserId(member), null, 100).chats.any { it.id == chat })
+            assertFalse(
+                chats.list(UserId(member), null, 100).chats.any {
+                    it.id == chat
+                },
+            )
             edits.edit(ChatId(chat), UserId(owner), MessageId(first.id), "old edited", 1L)
-            assertFalse(chats.list(UserId(member), null, 100).chats.any { it.id == chat })
+            assertFalse(
+                chats.list(UserId(member), null, 100).chats.any {
+                    it.id == chat
+                },
+            )
             send(owner, chat, "new")
-            assertTrue(chats.list(UserId(member), null, 100).chats.any { it.id == chat })
+            assertTrue(
+                chats.list(UserId(member), null, 100).chats.any {
+                    it.id == chat
+                },
+            )
             assertFalse(history.visibility(ChatId(chat), UserId(member)).hidden)
-            assertEquals(listOf("new"), history.messages(ChatId(chat), UserId(member), null, null, 10).messages.map { it.body })
+            assertEquals(
+                listOf("new"),
+                history.messages(ChatId(chat), UserId(member), null, null, 10).messages.map {
+                    it.body
+                },
+            )
             assertEquals(0, db.fetchCount(HIDDEN_MESSAGE_RANGES, HIDDEN_MESSAGE_RANGES.CHAT_ID.eq(chat)))
         }
 
@@ -132,12 +163,21 @@ class ScopedDeletionTests
             delete(chat, owner, DeletionScope.EVERYONE, DeletionTarget.MESSAGES, listOf(target.id))
             assertEquals(0, db.fetchCount(MESSAGES, MESSAGES.ID.eq(target.id)))
             val rows = history.messages(ChatId(chat), UserId(member), 0L, null, 100)
-            assertEquals(listOf("3"), rows.messages.map { it.sequence })
+            assertEquals(
+                listOf("3"),
+                rows.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals("4", rows.nextSequence)
             assertFalse(rows.hasMore)
             assertNull(rows.messages.single().replyBody)
             val changes = history.changes(ChatId(chat), UserId(member), 0L, 100)
-            assertTrue(changes.changes.all { it.kind == MessageChangeKind.REMOVED && it.message == null && it.messageId == target.id })
+            assertTrue(
+                changes.changes.all {
+                    it.kind == MessageChangeKind.REMOVED && it.message == null && it.messageId == target.id
+                },
+            )
             assertEquals(CommandResult.DUPLICATE, sends.process(request))
             assertEquals(target.id, messageSendStatusService.status(UserId(member), RequestId(request.requestId)).messageId)
             assertEquals(1, db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat)))
@@ -179,7 +219,9 @@ class ScopedDeletionTests
 
         @Test
         fun `large clear acceptance is compact and purge advances bounded committed chunks while newer sends survive`() {
-            repeat(100) { purge.runBatch() }
+            repeat(100) {
+                purge.runBatch()
+            }
             val owner = user("scope-purge-owner")
             val member = user("scope-purge-member")
             val chat = group(owner, member)
@@ -197,15 +239,34 @@ class ScopedDeletionTests
             send(owner, chat, "after cutoff")
             assertEquals(500, purge.runBatch())
             assertEquals(701, db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat), MESSAGES.SEQUENCE.le(1201L)))
-            val workers = List(2) { concurrently { purge.runBatch() } }.map { it.get(10, TimeUnit.SECONDS) }
-            assertTrue(workers.filterNotNull().all { it in 0..500 })
-            repeat(4) { purge.runBatch() }
+            val workers = List(2) {
+                concurrently {
+                    purge.runBatch()
+                }
+            }
+                .map {
+                    it.get(10, TimeUnit.SECONDS)
+                }
+            assertTrue(
+                workers.filterNotNull()
+                    .all {
+                        it in 0..500
+                    },
+            )
+            repeat(4) {
+                purge.runBatch()
+            }
             assertEquals(DeletionState.COMPLETED, deletions.status(ChatId(chat), UserId(owner), input).state)
             assertEquals(
                 accepted.clearedThroughSequence,
                 deletions.clearHistory(ChatId(chat), UserId(owner), input, DeletionScope.EVERYONE).clearedThroughSequence,
             )
-            assertEquals(listOf("after cutoff"), history.messages(ChatId(chat), UserId(member), null, null, 50).messages.map { it.body })
+            assertEquals(
+                listOf("after cutoff"),
+                history.messages(ChatId(chat), UserId(member), null, null, 50).messages.map {
+                    it.body
+                },
+            )
             assertEquals(
                 1,
                 db.fetchCount(MESSAGE_CHANGES, MESSAGE_CHANGES.CHAT_ID.eq(chat), MESSAGE_CHANGES.KIND.eq(MessageChangeKind.CLEARED.name)),
@@ -232,11 +293,23 @@ class ScopedDeletionTests
                 PostgresStatements.execute(connection, PostgresStatements.analyze(HIDDEN_MESSAGE_RANGES))
             }
             val page = history.messages(ChatId(chat), UserId(member), 0L, null, 50)
-            assertEquals((1L..10L).map(Long::toString) + (99991L..100000L).map(Long::toString), page.messages.map { it.sequence })
+            assertEquals(
+                (1L..10L).map(Long::toString) + (99991L..100000L).map(Long::toString),
+                page.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals("100000", page.nextSequence)
             assertFalse(page.hasMore)
             val backward = history.messages(ChatId(chat), UserId(member), null, null, 50)
-            assertEquals(page.messages.map { it.id }, backward.messages.map { it.id })
+            assertEquals(
+                page.messages.map {
+                    it.id
+                },
+                backward.messages.map {
+                    it.id
+                },
+            )
             val query = db.selectFrom(MESSAGES)
                 .where(MESSAGES.CHAT_ID.eq(chat), MESSAGES.SEQUENCE.gt(99990L), MESSAGES.SEQUENCE.le(100000L))
                 .orderBy(MESSAGES.SEQUENCE)
@@ -262,7 +335,12 @@ class ScopedDeletionTests
             assertTrue(bounded.hasMore)
             assertTrue(bounded.messages.size <= 8)
             assertEquals("16", bounded.nextSequence)
-            assertEquals(listOf("2", "4", "6", "8", "10", "12", "14", "16"), bounded.messages.map { it.sequence })
+            assertEquals(
+                listOf("2", "4", "6", "8", "10", "12", "14", "16"),
+                bounded.messages.map {
+                    it.sequence
+                },
+            )
         }
 
         @Test
@@ -282,8 +360,15 @@ class ScopedDeletionTests
                 assertThrows(RuntimeException::class.java) {
                     delete(chat, owner, DeletionScope.EVERYONE, DeletionTarget.MESSAGES, listOf(first.id))
                 }
-                assertThrows(RuntimeException::class.java) { delete(chat, owner, DeletionScope.EVERYONE, DeletionTarget.HISTORY) }
-                assertEquals(listOf("retained"), history.messages(ChatId(chat), UserId(member), null, null, 10).messages.map { it.body })
+                assertThrows(RuntimeException::class.java) {
+                    delete(chat, owner, DeletionScope.EVERYONE, DeletionTarget.HISTORY)
+                }
+                assertEquals(
+                    listOf("retained"),
+                    history.messages(ChatId(chat), UserId(member), null, null, 10).messages.map {
+                        it.body
+                    },
+                )
                 assertEquals("1", history.visibility(ChatId(chat), UserId(member)).snapshotSequence)
                 assertEquals("0", history.visibility(ChatId(chat), UserId(member)).globalClearedThroughSequence)
                 assertEquals(0, db.fetchCount(DELETION_OPERATIONS, DELETION_OPERATIONS.CHAT_ID.eq(chat)))
@@ -300,10 +385,15 @@ class ScopedDeletionTests
             val chat = group(owner, member)
             val first = send(owner, chat, "one")
             val second = send(owner, chat, "two")
-            val attempts = listOf(first, second).map { row ->
-                concurrently { delete(chat, member, DeletionScope.SELF, DeletionTarget.MESSAGES, listOf(row.id)) }
+            val attempts = listOf(first, second)
+                .map { row ->
+                    concurrently {
+                        delete(chat, member, DeletionScope.SELF, DeletionTarget.MESSAGES, listOf(row.id))
+                    }
+                }
+            attempts.forEach {
+                it.get(10, TimeUnit.SECONDS)
             }
-            attempts.forEach { it.get(10, TimeUnit.SECONDS) }
             assertEquals(
                 1,
                 db.fetchCount(
@@ -326,7 +416,9 @@ class ScopedDeletionTests
 
         @Test
         fun `purge failure rolls back content removal and durable progress before a later worker retries`() {
-            repeat(100) { purge.runBatch() }
+            repeat(100) {
+                purge.runBatch()
+            }
             val owner = user("scope-worker-rollback-owner")
             val member = user("scope-worker-rollback-member")
             val chat = group(owner, member)
@@ -335,14 +427,21 @@ class ScopedDeletionTests
             val constraint = DSL.name("reject_${newId()}")
             db.alterTable(CHATS).add(DSL.constraint(constraint).check(CHATS.ID.ne(chat).or(CHATS.PURGED_ROWS.eq(0L)))).execute()
             try {
-                assertThrows(RuntimeException::class.java) { purge.runBatch() }
+                assertThrows(RuntimeException::class.java) {
+                    purge.runBatch()
+                }
                 assertEquals(600, db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat)))
                 assertEquals(0L, db.select(CHATS.PURGED_THROUGH_SEQUENCE).from(CHATS).where(CHATS.ID.eq(chat)).fetchSingle().value1())
                 assertEquals(1, db.fetchCount(HISTORY_PURGE_JOBS, HISTORY_PURGE_JOBS.CHAT_ID.eq(chat)))
             } finally {
                 db.alterTable(CHATS).dropConstraint(constraint).execute()
             }
-            assertEquals(500, concurrently { purge.runBatch() }.get(10, TimeUnit.SECONDS))
+            assertEquals(
+                500,
+                concurrently {
+                    purge.runBatch()
+                }.get(10, TimeUnit.SECONDS),
+            )
             assertEquals(100, purge.runBatch())
             assertEquals(DeletionState.COMPLETED, deletions.status(ChatId(chat), UserId(owner), RequestId(operation.operationId)).state)
         }
@@ -368,7 +467,12 @@ class ScopedDeletionTests
                 val cutoff = cleared.get(10, TimeUnit.SECONDS).clearedThroughSequence.toLong()
                 val sequence = messageSendStatusService.status(UserId(owner), RequestId(command.requestId)).sequence!!.toLong()
                 val rows = history.messages(ChatId(chat), UserId(member), 0L, null, 10).messages
-                assertEquals(sequence > cutoff, rows.any { it.sequence.toLong() == sequence })
+                assertEquals(
+                    sequence > cutoff,
+                    rows.any {
+                        it.sequence.toLong() == sequence
+                    },
+                )
                 val fresh = send(owner, chat, "later")
                 assertTrue(fresh.sequence.toLong() > cutoff)
             }
@@ -407,12 +511,19 @@ class ScopedDeletionTests
             )
             assertEquals(2, db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat)))
             assertEquals("2", history.visibility(ChatId(chat), UserId(member)).snapshotSequence)
-            assertEquals(listOf("mine", "theirs"), history.messages(ChatId(chat), UserId(owner), null, null, 10).messages.map { it.body })
+            assertEquals(
+                listOf("mine", "theirs"),
+                history.messages(ChatId(chat), UserId(owner), null, null, 10).messages.map {
+                    it.body
+                },
+            )
         }
 
         @Test
         fun `repeating deletion of a legacy closed chat repairs missing purge work once`() {
-            repeat(100) { purge.runBatch() }
+            repeat(100) {
+                purge.runBatch()
+            }
             val owner = user("scope-legacy-repair-owner")
             val member = user("scope-legacy-repair-member")
             val chat = group(owner, member)
@@ -458,7 +569,12 @@ class ScopedDeletionTests
             assertTrue(middle.hasMore)
             assertEquals("32", middle.nextSequence)
             val survivor = history.messages(ChatId(chat), UserId(member), middle.nextSequence.toLong(), null, 50)
-            assertEquals(listOf("41"), survivor.messages.map { it.sequence })
+            assertEquals(
+                listOf("41"),
+                survivor.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals("42", survivor.coverageThroughSequence)
             assertFalse(survivor.hasMore)
         }
@@ -481,7 +597,12 @@ class ScopedDeletionTests
             delete(chat, owner, DeletionScope.EVERYONE, DeletionTarget.MESSAGES, everyone)
 
             val around = history.around(ChatId(chat), UserId(member), MessageId(savedId), 50L, 50)
-            assertEquals(listOf("1"), around.messages.map { it.sequence })
+            assertEquals(
+                listOf("1"),
+                around.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals(around.messages.single().id, around.anchorMessageId)
             assertEquals("0", around.coverageAfterSequence)
             assertEquals("65", around.coverageThroughSequence)
@@ -489,7 +610,12 @@ class ScopedDeletionTests
             assertTrue(around.hasNewer)
 
             val next = history.messages(ChatId(chat), UserId(member), around.coverageThroughSequence.toLong(), null, 1)
-            assertEquals(listOf("71"), next.messages.map { it.sequence })
+            assertEquals(
+                listOf("71"),
+                next.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals("65", next.coverageAfterSequence)
             assertEquals("71", next.coverageThroughSequence)
             assertEquals("71", next.nextSequence)
@@ -497,13 +623,20 @@ class ScopedDeletionTests
             assertTrue(next.messages.single().sequence.toLong() - 50 < 50 - around.messages.single().sequence.toLong())
         }
 
-        private fun group(owner: String, member: String): String = chats.createGroup(
+        private fun group(
+            owner: String,
+            member: String,
+        ): String = chats.createGroup(
             UserId(owner),
             "Scoped deletion",
             listOf(member).map(::UserId),
         ).id
 
-        private fun send(sender: String, chat: String, body: String): MessageResponse {
+        private fun send(
+            sender: String,
+            chat: String,
+            body: String,
+        ): MessageResponse {
             sends.process(command(sender, newId(), body, chat = chat))
             return history.messages(ChatId(chat), UserId(sender), null, null, 1).messages.single()
         }
@@ -525,14 +658,21 @@ class ScopedDeletionTests
             }
         }
 
-        private fun messageIds(chat: String, condition: Condition): List<String> = db.select(MESSAGES.ID)
+        private fun messageIds(
+            chat: String,
+            condition: Condition,
+        ): List<String> = db.select(MESSAGES.ID)
             .from(MESSAGES)
             .where(MESSAGES.CHAT_ID.eq(chat), condition)
             .orderBy(MESSAGES.SEQUENCE)
             .fetch(MESSAGES.ID)
             .filterNotNull()
 
-        private fun seed(chat: String, sender: String, count: Int) {
+        private fun seed(
+            chat: String,
+            sender: String,
+            count: Int,
+        ) {
             val series = DSL.generateSeries(1, count).`as`("series", "i")
             val sequence = series.field(0, SQLDataType.INTEGER)!!
             val id = DSL.concat(DSL.inline(chat.take(20)), DSL.lpad(sequence.cast(SQLDataType.VARCHAR), 6, "0"))

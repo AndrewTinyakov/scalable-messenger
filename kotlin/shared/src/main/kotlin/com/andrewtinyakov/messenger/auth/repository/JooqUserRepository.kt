@@ -4,6 +4,7 @@ import com.andrewtinyakov.messenger.auth.model.User
 import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.auth.model.UserSummary
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.UsersRecord
 import org.jooq.DSLContext
 import org.jooq.Record2
 import org.springframework.stereotype.Repository
@@ -14,7 +15,9 @@ private const val SEARCH_RESULT_LIMIT = 30
 class JooqUserRepository(
     private val db: DSLContext,
 ) : UserRepository {
-    override fun insertUser(user: User) {
+    override fun insertUser(
+        user: User,
+    ) {
         val inserted = db.insertInto(USERS)
             .set(USERS.ID, user.id.value)
             .set(USERS.USERNAME, user.username)
@@ -23,51 +26,77 @@ class JooqUserRepository(
         check(inserted == 1)
     }
 
-    override fun findUserByUsername(username: String): User? =
+    override fun findUserByUsername(
+        username: String,
+    ): User? =
         db.selectFrom(USERS)
             .where(USERS.USERNAME.eq(username))
-            .fetchOne()?.let { row ->
-                User(id = UserId(row.id!!), username = row.username!!, passwordHash = row.passwordHash!!)
-            }
+            .fetchOne()?.toModel()
 
-    override fun findUser(userId: UserId): User? =
+    override fun findUser(
+        userId: UserId,
+    ): User? =
         db.selectFrom(USERS)
             .where(USERS.ID.eq(userId.value))
-            .fetchOne()?.let { row ->
-                User(id = UserId(row.id!!), username = row.username!!, passwordHash = row.passwordHash!!)
-            }
+            .fetchOne()?.toModel()
 
-    override fun findPasswordHashForUpdate(userId: UserId): String? =
+    override fun findPasswordHashForUpdate(
+        userId: UserId,
+    ): String? =
         db.select(USERS.PASSWORD_HASH)
             .from(USERS)
             .where(USERS.ID.eq(userId.value))
             .forUpdate()
             .fetchOne(USERS.PASSWORD_HASH)
 
-    override fun replacePasswordHash(userId: UserId, expectedHash: String, newHash: String): Boolean =
+    override fun replacePasswordHash(
+        userId: UserId,
+        expectedHash: String,
+        newHash: String,
+    ): Boolean =
         db.update(USERS)
             .set(USERS.PASSWORD_HASH, newHash)
             .where(USERS.ID.eq(userId.value), USERS.PASSWORD_HASH.eq(expectedHash))
             .execute() == 1
 
-    override fun findSummary(userId: UserId): UserSummary? =
+    override fun findSummary(
+        userId: UserId,
+    ): UserSummary? =
         db.select(USERS.ID, USERS.USERNAME)
             .from(USERS)
             .where(USERS.ID.eq(userId.value))
-            .fetchOne { it.toUserSummary() }
+            .fetchOne {
+                it.toModel()
+            }
 
-    override fun findSummaries(userIds: Collection<UserId>): List<UserSummary> {
-        if (userIds.isEmpty()) return emptyList()
+    override fun findSummaries(
+        userIds: Collection<UserId>,
+    ): List<UserSummary> {
+        if (userIds.isEmpty()) {
+            return emptyList()
+        }
         return db.select(USERS.ID, USERS.USERNAME)
             .from(USERS)
-            .where(USERS.ID.`in`(userIds.map { it.value }))
-            .fetch { it.toUserSummary() }
+            .where(
+                USERS.ID.`in`(
+                    userIds.map {
+                        it.value
+                    },
+                ),
+            )
+            .fetch {
+                it.toModel()
+            }
     }
 
-    override fun existsById(userId: UserId): Boolean =
+    override fun existsById(
+        userId: UserId,
+    ): Boolean =
         db.fetchExists(db.selectOne().from(USERS).where(USERS.ID.eq(userId.value)))
 
-    override fun search(query: String): List<UserSummary> =
+    override fun search(
+        query: String,
+    ): List<UserSummary> =
         db.select(USERS.ID, USERS.USERNAME)
             .from(USERS)
             .where(
@@ -75,10 +104,16 @@ class JooqUserRepository(
             )
             .orderBy(USERS.USERNAME)
             .limit(SEARCH_RESULT_LIMIT)
-            .fetch { it.toUserSummary() }
+            .fetch {
+                it.toModel()
+            }
 
-    override fun allocateEventSequences(userIds: Collection<UserId>): Map<UserId, Long> {
-        if (userIds.isEmpty()) return emptyMap()
+    override fun allocateEventSequences(
+        userIds: Collection<UserId>,
+    ): Map<UserId, Long> {
+        if (userIds.isEmpty()) {
+            return emptyMap()
+        }
         val ids = userIds.map(UserId::value).distinct()
         db.select(USERS.ID).from(USERS).where(USERS.ID.`in`(ids)).orderBy(USERS.ID).forNoKeyUpdate().execute()
         return db.update(USERS)
@@ -86,23 +121,37 @@ class JooqUserRepository(
             .where(USERS.ID.`in`(ids))
             .returning(USERS.ID, USERS.EVENT_SEQ)
             .fetch()
-            .associate { UserId(it.id!!) to it.eventSeq!! }
-            .also { check(it.size == ids.size) { "Account sequence allocation found ${it.size} of ${ids.size} users" } }
+            .associate {
+                UserId(it.id!!) to it.eventSeq!!
+            }
+            .also {
+                check(it.size == ids.size) {
+                    "Account sequence allocation found ${it.size} of ${ids.size} users"
+                }
+            }
     }
 
-    override fun allocateEventSequences(userId: UserId, count: Int): Long {
+    override fun allocateEventSequences(
+        userId: UserId,
+        count: Int,
+    ): Long {
         require(count > 0)
         val last = db.update(USERS)
             .set(USERS.EVENT_SEQ, USERS.EVENT_SEQ.plus(count.toLong()))
             .where(USERS.ID.eq(userId.value))
             .returning(USERS.EVENT_SEQ)
             .fetchOne()?.eventSeq
-        return checkNotNull(last) { "Account sequence allocation found no user" } - count + 1
+        return checkNotNull(last) {
+            "Account sequence allocation found no user"
+        } - count + 1
     }
 }
 
-private fun Record2<String?, String?>.toUserSummary(): UserSummary =
+private fun Record2<String?, String?>.toModel(): UserSummary =
     UserSummary(
         id = UserId(get(USERS.ID)!!),
         username = get(USERS.USERNAME)!!,
     )
+
+private fun UsersRecord.toModel(): User =
+    User(id = UserId(id!!), username = username!!, passwordHash = passwordHash!!)

@@ -6,7 +6,13 @@ import org.springframework.transaction.support.TransactionTemplate
 class GoodService {
     fun renderExample() = "org.jooq.impl.DSL.selectOne()"
 
-    fun keepException(ex: org.jooq.exception.DataAccessException) = ex
+    fun keepException(
+        ex: org.jooq.exception.DataAccessException,
+    ) = ex
 
-    fun runTransaction(tx: TransactionTemplate) = tx.execute { Unit }
+    fun runTransaction(
+        tx: TransactionTemplate,
+    ) = tx.execute {
+        Unit
+    }
 }

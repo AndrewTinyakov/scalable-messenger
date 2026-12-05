@@ -8,7 +8,15 @@ data class WebCorsProperties(
 ) {
     init {
         require(allowedOrigins.isNotEmpty())
-        require(allowedMethods.all { it.isNotBlank() })
-        require(allowedHeaders.all { it.isNotBlank() })
+        require(
+            allowedMethods.all {
+                it.isNotBlank()
+            },
+        )
+        require(
+            allowedHeaders.all {
+                it.isNotBlank()
+            },
+        )
     }
 }

@@ -49,35 +49,12 @@ func (r *Rooms) listen(ctx context.Context, entry *localRoom) {
 			if ctx.Err() != nil {
 				return
 			}
-			r.failRoomEntry(entry, monitoring.RoomFeedStopped, err)
+			recovered := r.loseFeed(entry, err)
 			_ = listener.Close()
-			attempt := 0
-			for {
-				if ctx.Err() != nil {
-					return
-				}
-				timer := time.NewTimer(subscriptionRetryDelay(attempt))
-				if attempt < 5 {
-					attempt++
-				}
-				select {
-				case <-timer.C:
-				case <-ctx.Done():
-					timer.Stop()
-					return
-				}
-				next, subscribeErr := r.redis.Subscribe(ctx, entry.name)
-				if subscribeErr != nil {
-					continue
-				}
-				epoch, last, tailErr := r.redis.Tail(ctx, entry.name)
-				if tailErr != nil {
-					_ = next.Close()
-					continue
-				}
-				listener = next
-				r.reconcileAfterResubscribe(ctx, entry, epoch, last)
-				break
+			listener = r.resubscribe(ctx, entry)
+			r.finishRecovery(entry, recovered, ctx.Err())
+			if listener == nil {
+				return
 			}
 			continue
 		}
@@ -85,7 +62,51 @@ func (r *Rooms) listen(ctx context.Context, entry *localRoom) {
 	}
 }
 
-func (r *Rooms) reconcileAfterResubscribe(ctx context.Context, entry *localRoom, epoch, last string) {
+func (r *Rooms) resubscribe(ctx context.Context, entry *localRoom) roomFeed {
+	attempt := 0
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		timer := time.NewTimer(subscriptionRetryDelay(attempt))
+		if attempt < 5 {
+			attempt++
+		}
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		}
+		next, subscribeErr := r.redis.Subscribe(ctx, entry.name)
+		if subscribeErr != nil {
+			continue
+		}
+		sampledAfter := r.markPosition(entry)
+		epoch, last, tailErr := r.redis.Tail(ctx, entry.name)
+		if tailErr != nil {
+			_ = next.Close()
+			continue
+		}
+		r.reconcileAfterResubscribe(ctx, entry, sampledAfter, epoch, last)
+		return next
+	}
+}
+
+type positionMark struct {
+	ready      chan struct{}
+	epoch      string
+	last       string
+	lastLiveAt time.Time
+}
+
+func (r *Rooms) markPosition(entry *localRoom) positionMark {
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	return positionMark{ready: entry.ready, epoch: entry.epoch, last: entry.lastID, lastLiveAt: entry.lastLiveAt}
+}
+
+func (r *Rooms) reconcileAfterResubscribe(ctx context.Context, entry *localRoom, sampledAfter positionMark, epoch, last string) {
 	entry.positionMu.Lock()
 	defer entry.positionMu.Unlock()
 	current, oldEpoch, oldLast := r.roomPosition(entry.name)
@@ -93,7 +114,41 @@ func (r *Rooms) reconcileAfterResubscribe(ctx context.Context, entry *localRoom,
 		return
 	}
 	entry.mu.Lock()
+	if entry.ready != sampledAfter.ready {
+		entry.mu.Unlock()
+		return
+	}
 	entry.lastPositionAt = time.Now()
+	moved := entry.epoch != sampledAfter.epoch || entry.lastID != sampledAfter.last || !entry.lastLiveAt.Equal(sampledAfter.lastLiveAt)
 	entry.mu.Unlock()
-	r.reconcileRoomPosition(ctx, entry, oldEpoch, oldLast, epoch, last)
+	if moved && oldEpoch == epoch && !streamAfter(last, oldLast) {
+		return
+	}
+	r.reconcileRoomPosition(ctx, entry, sampledAfter.ready, oldEpoch, oldLast, epoch, last)
+}
+
+func (r *Rooms) loseFeed(entry *localRoom, cause error) chan struct{} {
+	entry.mu.Lock()
+	if entry.state == roomRetired {
+		entry.mu.Unlock()
+		return nil
+	}
+	recovered := make(chan struct{})
+	entry.ready = recovered
+	targets := entry.targetsLocked(true)
+	entry.mu.Unlock()
+	r.failTargets(entry.name, targets, monitoring.RoomFeedStopped, cause)
+	return recovered
+}
+
+func (r *Rooms) finishRecovery(entry *localRoom, recovered chan struct{}, abandoned error) {
+	if recovered == nil {
+		return
+	}
+	entry.mu.Lock()
+	if abandoned != nil && entry.ready == recovered {
+		entry.err = abandoned
+	}
+	entry.mu.Unlock()
+	close(recovered)
 }

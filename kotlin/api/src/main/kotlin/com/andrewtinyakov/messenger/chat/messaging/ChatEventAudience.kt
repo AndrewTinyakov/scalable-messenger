@@ -11,7 +11,11 @@ import org.springframework.stereotype.Component
 class ChatEventAudience(
     private val chatRepository: ChatRepository,
 ) {
-    fun rooms(chatId: ChatId, kind: ChatKind, personalViewer: UserId? = null): List<String> = when {
+    fun rooms(
+        chatId: ChatId,
+        kind: ChatKind,
+        personalViewer: UserId? = null,
+    ): List<String> = when {
         personalViewer != null -> listOf(RoomAddress.user(personalViewer))
         kind == ChatKind.GROUP -> listOf(RoomAddress.group(chatId))
         else -> chatRepository.findMemberIds(chatId).map(RoomAddress::user)

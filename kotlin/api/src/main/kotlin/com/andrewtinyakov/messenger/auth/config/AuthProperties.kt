@@ -12,7 +12,9 @@ data class AuthProperties(
     val loginThrottle: LoginThrottleProperties = LoginThrottleProperties(),
 ) {
     init {
-        require(sessionCleanupBatchSize > 0) { "Session cleanup batch size must be positive" }
+        require(sessionCleanupBatchSize > 0) {
+            "Session cleanup batch size must be positive"
+        }
         require(!sessionRenewalInterval.isNegative && sessionRenewalInterval < sessionLifetime) {
             "Session renewal interval must be shorter than the session lifetime"
         }

@@ -4,13 +4,24 @@ import org.jetbrains.kotlin.lexer.KotlinLexer
 import org.jetbrains.kotlin.lexer.KtTokens
 import java.io.File
 
-fun main(args: Array<String>) {
-    check(args.isNotEmpty()) { "No Kotlin sources to scan" }
-    val comments = args.flatMap { path -> kotlinComments(path, File(path).readText()) }
-    check(comments.isEmpty()) { comments.joinToString("\n", prefix = "Kotlin source comments:\n") }
+fun main(
+    args: Array<String>,
+) {
+    check(args.isNotEmpty()) {
+        "No Kotlin sources to scan"
+    }
+    val comments = args.flatMap { path ->
+        kotlinComments(path, File(path).readText())
+    }
+    check(comments.isEmpty()) {
+        comments.joinToString("\n", prefix = "Kotlin source comments:\n")
+    }
 }
 
-internal fun kotlinComments(path: String, source: String): List<String> = buildList {
+internal fun kotlinComments(
+    path: String,
+    source: String,
+): List<String> = buildList {
     val lexer = KotlinLexer()
     lexer.start(source)
     var line = 1
@@ -28,7 +39,11 @@ internal fun kotlinComments(path: String, source: String): List<String> = buildL
                 }
                 offset++
             }
-            val token = if (shebang) KtTokens.SHEBANG_COMMENT else lexer.tokenType
+            val token = if (shebang) {
+                KtTokens.SHEBANG_COMMENT
+            } else {
+                lexer.tokenType
+            }
             add("$path:$line:${lexer.tokenStart - lineStart + 1}: $token")
         }
         lexer.advance()

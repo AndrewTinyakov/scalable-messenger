@@ -83,7 +83,9 @@ class RoomEventPublisherIntegrationTests {
         withRedis { factory ->
             val mapper = JsonMapper.builder().build()
             val chatId = newId()
-            val members = List(3) { newId() }
+            val members = List(3) {
+                newId()
+            }
             val chats = mock(ChatRepository::class.java)
             `when`(chats.findMemberIds(ChatId(chatId))).thenReturn(members.map(::UserId))
             val room = "group:$chatId"
@@ -94,14 +96,24 @@ class RoomEventPublisherIntegrationTests {
                 mapper.writeValueAsString(ChatDeletedEventV1.create(eventId = eventId, room = room, chatId = chatId, seq = "3")),
             )
             val revoked = mutableListOf<Any?>()
-            withLiveMessages(factory, *members.map { "presence:${PresenceBuckets.of(it)}" }.distinct().toTypedArray()) { received ->
+            withLiveMessages(
+                factory,
+                *members.map {
+                    "presence:${PresenceBuckets.of(it)}"
+                }.distinct().toTypedArray(),
+            ) { received ->
                 roomPublisher(ReactiveStringRedisTemplate(factory), chatRepository = chats).publish(deletion)
                 while (true) {
                     val message = received.poll(500, TimeUnit.MILLISECONDS) ?: break
                     revoked.addAll(mapper.readValue(message, Map::class.java)["r"] as List<*>)
                 }
             }
-            assertEquals(members.sorted(), revoked.map { it as String }.sorted())
+            assertEquals(
+                members.sorted(),
+                revoked.map {
+                    it as String
+                }.sorted(),
+            )
         }
     }
 
@@ -115,7 +127,11 @@ class RoomEventPublisherIntegrationTests {
             val activity = mapper.readTree(Path.of("../../contracts/fixtures/valid/latest-envelope.json").readText()).path("data")
             val latestValue = mapper.writeValueAsString(mapOf("data" to activity))
 
-            fun saved(order: Long, sequence: String, latest: String? = null): OutboxMessage {
+            fun saved(
+                order: Long,
+                sequence: String,
+                latest: String? = null,
+            ): OutboxMessage {
                 val eventId = newId()
                 val event = mapper.readTree(Path.of("../../contracts/fixtures/valid/message-saved.json").readText()) as ObjectNode
                 event.put("room", room).put("eventId", eventId).put("chatId", chatId).put("sequence", sequence)
@@ -180,14 +196,21 @@ class RoomEventPublisherIntegrationTests {
                 publisher.publish(edit)
                 publisher.publish(pin)
                 publisher.publish(deletion)
-                val messages = generateSequence { received.poll(500, TimeUnit.MILLISECONDS) }.toList()
+                val messages = generateSequence {
+                    received.poll(500, TimeUnit.MILLISECONDS)
+                }.toList()
                 assertEquals(
-                    List(6) { listOf("messenger:{$room}:live", "messenger:{$room}:latest") }.flatten(),
-                    messages.map { it.first },
+                    List(6) {
+                        listOf("messenger:{$room}:live", "messenger:{$room}:latest")
+                    }.flatten(),
+                    messages.map {
+                        it.first
+                    },
                 )
-                val pairs = messages.chunked(2).map { (live, latest) ->
-                    mapper.readValue(live.second, Map::class.java) to mapper.readValue(latest.second, Map::class.java)
-                }
+                val pairs = messages.chunked(2)
+                    .map { (live, latest) ->
+                        mapper.readValue(live.second, Map::class.java) to mapper.readValue(latest.second, Map::class.java)
+                    }
                 pairs.forEachIndexed { index, (live, latest) ->
                     for (field in listOf(
                         "epoch",
@@ -220,14 +243,32 @@ class RoomEventPublisherIntegrationTests {
                 assertEquals(listOf(removed), pairs[1].second["userIds"])
                 assertEquals(mapOf("chatId" to chatId, "sequence" to "4"), pairs[2].second["data"])
                 assertEquals(true, pairs[3].second["stale"])
-                assertTrue(pairs[3].second.keys.none { it in setOf("data", "control", "userIds") })
-                assertTrue(pairs[4].second.keys.none { it in setOf("data", "control", "userIds", "stale") })
+                assertTrue(
+                    pairs[3].second.keys.none {
+                        it in setOf("data", "control", "userIds")
+                    },
+                )
+                assertTrue(
+                    pairs[4].second.keys.none {
+                        it in setOf("data", "control", "userIds", "stale")
+                    },
+                )
                 assertEquals("CLOSE", pairs[5].second["control"])
-                assertTrue(pairs[5].second.keys.none { it in setOf("data", "userIds", "stale") })
+                assertTrue(
+                    pairs[5].second.keys.none {
+                        it in setOf("data", "userIds", "stale")
+                    },
+                )
                 val retained = StringRedisTemplate(
                     factory,
                 ).opsForStream<String, String>().range("messenger:{$room}:stream", Range.unbounded())
-                assertTrue(retained!!.none { record -> record.value.values.any { it.contains("preview") } })
+                assertTrue(
+                    retained!!.none { record ->
+                        record.value.values.any {
+                            it.contains("preview")
+                        }
+                    },
+                )
                 assertEquals(false, StringRedisTemplate(factory).hasKey("messenger:{$room}:latest"))
             }
         }
@@ -242,12 +283,17 @@ class RoomEventPublisherIntegrationTests {
                 assertEquals(null, received.poll(300, TimeUnit.MILLISECONDS))
             }
             val group = outboxEvent("group:${newId()}").copy(latestPayload = """{"data":null}""")
-            val failure = assertThrows(RuntimeException::class.java) { roomPublisher(ReactiveStringRedisTemplate(factory)).publish(group) }
+            val failure = assertThrows(RuntimeException::class.java) {
+                roomPublisher(ReactiveStringRedisTemplate(factory)).publish(group)
+            }
             assertTrue(
-                generateSequence<Throwable>(failure) { it.cause }.any {
-                    it.message?.contains("latest publication contains null") ==
-                        true
-                },
+                generateSequence<Throwable>(failure) {
+                    it.cause
+                }
+                    .any {
+                        it.message?.contains("latest publication contains null") ==
+                            true
+                    },
             )
             assertEquals(false, StringRedisTemplate(factory).hasKey("messenger:{${group.room}}:stream"))
         }
@@ -256,14 +302,20 @@ class RoomEventPublisherIntegrationTests {
     @Test
     fun `body-bearing replay is rejected before retained history changes`() {
         withRedis { factory ->
-            val row = outboxEvent().let { it.copy(payload = it.payload.dropLast(1) + ",\"body\":\"content\"}") }
+            val row = outboxEvent()
+                .let {
+                    it.copy(payload = it.payload.dropLast(1) + ",\"body\":\"content\"}")
+                }
             val failure = assertThrows(RuntimeException::class.java) {
                 roomPublisher(ReactiveStringRedisTemplate(factory)).publish(row)
             }
             assertTrue(
                 generateSequence<Throwable>(failure) {
                     it.cause
-                }.any { it.message?.contains("replay content is forbidden") == true },
+                }
+                    .any {
+                        it.message?.contains("replay content is forbidden") == true
+                    },
             )
             assertEquals(false, StringRedisTemplate(factory).hasKey("messenger:{${row.room}}:stream"))
         }
@@ -288,7 +340,12 @@ class RoomEventPublisherIntegrationTests {
             }
             val retained = StringRedisTemplate(factory).opsForStream<String, String>()
                 .range("messenger:{$room}:stream", Range.unbounded())!!
-            assertEquals(listOf(hint), retained.map { it.value["event"] })
+            assertEquals(
+                listOf(hint),
+                retained.map {
+                    it.value["event"]
+                },
+            )
             assertEquals(
                 hint.toByteArray().size.toString(),
                 StringRedisTemplate(factory).opsForValue().get("messenger:{$room}:history-bytes"),
@@ -301,7 +358,9 @@ class RoomEventPublisherIntegrationTests {
         withRedis { factory ->
             val room = "group:test-${newId()}"
             val publisher = roomPublisher(ReactiveStringRedisTemplate(factory))
-            repeat(1100) { publisher.publish(outboxEvent(room)) }
+            repeat(1100) {
+                publisher.publish(outboxEvent(room))
+            }
             val history = StringRedisTemplate(factory).opsForStream<String, String>()
             assertEquals(1100L, history.size("messenger:{$room}:stream"))
         }
@@ -323,19 +382,38 @@ class RoomEventPublisherIntegrationTests {
             rows.forEach(publisher::publish)
             val key = "messenger:{$room}:stream"
             val retained = redis.opsForStream<String, String>().range(key, Range.unbounded())!!
-            assertEquals(rows.takeLast(2).map { it.payload }, retained.map { it.value["event"] })
-            assertTrue(retained.sumOf { it.value.getValue("event").toByteArray().size } <= 65536)
             assertEquals(
-                retained.sumOf { it.value.getValue("event").toByteArray().size }.toString(),
+                rows.takeLast(2)
+                    .map {
+                        it.payload
+                    },
+                retained.map {
+                    it.value["event"]
+                },
+            )
+            assertTrue(
+                retained.sumOf {
+                    it.value.getValue("event").toByteArray().size
+                } <= 65536,
+            )
+            assertEquals(
+                retained.sumOf {
+                    it.value.getValue("event").toByteArray().size
+                }.toString(),
                 redis.opsForValue().get("messenger:{$room}:history-bytes"),
             )
-            val small = List(6) { outboxEvent(room) }
+            val small = List(6) {
+                outboxEvent(room)
+            }
             small.forEach(publisher::publish)
             assertEquals(
-                small.takeLast(3).map {
-                    it.payload
+                small.takeLast(3)
+                    .map {
+                        it.payload
+                    },
+                redis.opsForStream<String, String>().range(key, Range.unbounded())!!.map {
+                    it.value["event"]
                 },
-                redis.opsForStream<String, String>().range(key, Range.unbounded())!!.map { it.value["event"] },
             )
             Thread.sleep(1100)
             val latest = outboxEvent(room)
@@ -354,7 +432,9 @@ class RoomEventPublisherIntegrationTests {
     fun `late group publications cannot append behind a newer prefix`() {
         withRedis { factory ->
             val room = "group:test-${newId()}"
-            val rows = List(3) { outboxEvent(room).copy(groupPublicationOrder = 9007199254740993L + it) }
+            val rows = List(3) {
+                outboxEvent(room).copy(groupPublicationOrder = 9007199254740993L + it)
+            }
             val publisher = roomPublisher(ReactiveStringRedisTemplate(factory))
             val mapper = JsonMapper.builder().build()
             withLiveMessages(factory, room) { messages ->
@@ -377,7 +457,14 @@ class RoomEventPublisherIntegrationTests {
                 val history = StringRedisTemplate(
                     factory,
                 ).opsForStream<String, String>().range("messenger:{$room}:stream", Range.unbounded())!!
-                assertEquals((rows + last).map { it.payload }, history.map { it.value["event"] })
+                assertEquals(
+                    (rows + last).map {
+                        it.payload
+                    },
+                    history.map {
+                        it.value["event"]
+                    },
+                )
             }
         }
     }
@@ -418,7 +505,13 @@ class RoomEventPublisherIntegrationTests {
                     val envelope = mapper.readTree(checkNotNull(messages.poll(3, TimeUnit.SECONDS)))
                     val history = redis.opsForStream<String, String>().range("messenger:{$room}:stream", Range.unbounded())!!
                     assertEquals(event, envelope.path("event"), name)
-                    assertEquals(listOf(replay), history.map { it.value["event"] }, name)
+                    assertEquals(
+                        listOf(replay),
+                        history.map {
+                            it.value["event"]
+                        },
+                        name,
+                    )
                     assertEquals(history.single().id.value, envelope.path("streamId").stringValue(), name)
                     assertEquals(redis.opsForValue().get("messenger:{$room}:epoch"), envelope.path("epoch").stringValue(), name)
                     assertEquals("", envelope.path("previousStreamId").stringValue(), name)
@@ -441,7 +534,9 @@ class RoomEventPublisherIntegrationTests {
                 publisher.publish(outboxEvent(room))
                 val first = mapper.readTree(checkNotNull(messages.poll(3, TimeUnit.SECONDS)))
 
-                factory.connection.use { it.scriptingCommands().scriptFlush() }
+                factory.connection.use {
+                    it.scriptingCommands().scriptFlush()
+                }
                 publisher.publish(outboxEvent(room))
                 val second = mapper.readTree(checkNotNull(messages.poll(3, TimeUnit.SECONDS)))
 
@@ -474,10 +569,20 @@ class RoomEventPublisherIntegrationTests {
             val rows = listOf(wrongRoom, wrongIdentity)
             val repository = MemoryOutbox(initial = rows)
             val publisher = roomPublisher(redis = ReactiveStringRedisTemplate(factory))
-            rows.zip(listOf("event room mismatch", "event identity mismatch")).forEach { (row, reason) ->
-                val failure = assertThrows(RuntimeException::class.java) { publisher.publish(row) }
-                assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it.message?.contains(reason) == true })
-            }
+            rows.zip(listOf("event room mismatch", "event identity mismatch"))
+                .forEach { (row, reason) ->
+                    val failure = assertThrows(RuntimeException::class.java) {
+                        publisher.publish(row)
+                    }
+                    assertTrue(
+                        generateSequence<Throwable>(failure) {
+                            it.cause
+                        }
+                            .any {
+                                it.message?.contains(reason) == true
+                            },
+                    )
+                }
             val service = OutboxPublicationService(
                 outboxClaimRepository = repository,
                 tx = outboxTransactions(),
@@ -504,7 +609,9 @@ class RoomEventPublisherIntegrationTests {
             val connections = object : ReactiveRedisConnectionFactory by factory {
                 override fun getReactiveConnection(): ReactiveRedisConnection {
                     started.countDown()
-                    check(started.await(1, TimeUnit.SECONDS)) { "Independent publication did not start" }
+                    check(started.await(1, TimeUnit.SECONDS)) {
+                        "Independent publication did not start"
+                    }
                     return factory.reactiveConnection
                 }
             }
@@ -525,7 +632,12 @@ class RoomEventPublisherIntegrationTests {
             val redis = StringRedisTemplate(factory)
             rows.forEach { row ->
                 val history = redis.opsForStream<String, String>().range("messenger:{${row.room}}:stream", Range.unbounded())!!
-                assertEquals(listOf(row.payload), history.map { it.value["event"] })
+                assertEquals(
+                    listOf(row.payload),
+                    history.map {
+                        it.value["event"]
+                    },
+                )
             }
         }
     }
@@ -534,8 +646,12 @@ class RoomEventPublisherIntegrationTests {
     fun `events from one room keep their order while other rooms publish`() {
         withRedis { factory ->
             val room = "user:test-${newId()}"
-            val ordered = List(8) { outboxEvent(targetRoom = room) }
-            val rows = ordered + List(8) { outboxEvent() }
+            val ordered = List(8) {
+                outboxEvent(targetRoom = room)
+            }
+            val rows = ordered + List(8) {
+                outboxEvent()
+            }
             val repository = MemoryOutbox(initial = rows)
             val redis = StringRedisTemplate(factory)
             val service = OutboxPublicationService(
@@ -549,7 +665,14 @@ class RoomEventPublisherIntegrationTests {
 
             assertEquals(16, service.publishBatch())
             val history = redis.opsForStream<String, String>().range("messenger:{$room}:stream", Range.unbounded())!!
-            assertEquals(ordered.map { it.payload }, history.map { it.value["event"] })
+            assertEquals(
+                ordered.map {
+                    it.payload
+                },
+                history.map {
+                    it.value["event"]
+                },
+            )
         }
     }
 
@@ -616,7 +739,9 @@ class RoomEventPublisherIntegrationTests {
                             continue
                         }
                     }
-                    return factory.reactiveConnection.also { acquired.countDown() }
+                    return factory.reactiveConnection.also {
+                        acquired.countDown()
+                    }
                 }
             }
             val row = outboxEvent()
@@ -658,7 +783,9 @@ class RoomEventPublisherIntegrationTests {
             properties = properties,
             outboxPublisherProperties = OutboxPublisherProperties(publishTimeout = timeout),
             mapper = JsonMapper.builder()
-                .changeDefaultPropertyInclusion { it.withValueInclusion(JsonInclude.Include.NON_NULL) }.build(),
+                .changeDefaultPropertyInclusion {
+                    it.withValueInclusion(JsonInclude.Include.NON_NULL)
+                }.build(),
             publicationHydration = PublicationHydration(
                 mock(MessageRepository::class.java),
                 mock(UserRepository::class.java),
@@ -667,21 +794,34 @@ class RoomEventPublisherIntegrationTests {
             ),
             chatRepository = chatRepository,
             presenceRedis = PresenceRedis.of(RedisPresenceProperties(), redis),
-        ).also { publishers.add(it) }
+        )
+            .also {
+                publishers.add(it)
+            }
 
-    private fun withLiveMessages(factory: LettuceConnectionFactory, vararg rooms: String, action: (LinkedBlockingQueue<String>) -> Unit) {
-        (factory.nativeClient as RedisClient).connectPubSub().use { connection ->
-            val messages = LinkedBlockingQueue<String>()
-            connection.addListener(
-                object : RedisPubSubAdapter<String, String>() {
-                    override fun smessage(shardChannel: String, message: String) {
-                        messages.add(message)
-                    }
-                },
-            )
-            rooms.forEach { connection.sync().ssubscribe("messenger:{$it}:live") }
-            action(messages)
-        }
+    private fun withLiveMessages(
+        factory: LettuceConnectionFactory,
+        vararg rooms: String,
+        action: (LinkedBlockingQueue<String>) -> Unit,
+    ) {
+        (factory.nativeClient as RedisClient).connectPubSub()
+            .use { connection ->
+                val messages = LinkedBlockingQueue<String>()
+                connection.addListener(
+                    object : RedisPubSubAdapter<String, String>() {
+                        override fun smessage(
+                            shardChannel: String,
+                            message: String,
+                        ) {
+                            messages.add(message)
+                        }
+                    },
+                )
+                rooms.forEach {
+                    connection.sync().ssubscribe("messenger:{$it}:live")
+                }
+                action(messages)
+            }
     }
 
     private fun withShardMessages(
@@ -689,25 +829,38 @@ class RoomEventPublisherIntegrationTests {
         vararg channels: String,
         action: (LinkedBlockingQueue<Pair<String, String>>) -> Unit,
     ) {
-        (factory.nativeClient as RedisClient).connectPubSub().use { connection ->
-            val messages = LinkedBlockingQueue<Pair<String, String>>()
-            connection.addListener(
-                object : RedisPubSubAdapter<String, String>() {
-                    override fun smessage(shardChannel: String, message: String) {
-                        messages.add(shardChannel to message)
-                    }
-                },
-            )
-            connection.sync().ssubscribe(*channels)
-            action(messages)
-        }
+        (factory.nativeClient as RedisClient).connectPubSub()
+            .use { connection ->
+                val messages = LinkedBlockingQueue<Pair<String, String>>()
+                connection.addListener(
+                    object : RedisPubSubAdapter<String, String>() {
+                        override fun smessage(
+                            shardChannel: String,
+                            message: String,
+                        ) {
+                            messages.add(shardChannel to message)
+                        }
+                    },
+                )
+                connection.sync().ssubscribe(*channels)
+                action(messages)
+            }
     }
 
-    private fun withRedis(action: (LettuceConnectionFactory) -> Unit) {
+    private fun withRedis(
+        action: (LettuceConnectionFactory) -> Unit,
+    ) {
         val raw = System.getenv("REDIS_TEST_URL")
         assumeTrue(!raw.isNullOrBlank(), "REDIS_TEST_URL is not set")
         val address = URI(raw!!)
-        val configuration = RedisStandaloneConfiguration(address.host, if (address.port < 0) 6379 else address.port)
+        val configuration = RedisStandaloneConfiguration(
+            address.host,
+            if (address.port < 0) {
+                6379
+            } else {
+                address.port
+            },
+        )
         val client = LettuceClientConfiguration.builder().commandTimeout(Duration.ofMillis(250)).build()
         val factory = LettuceConnectionFactory(configuration, client)
         factory.afterPropertiesSet()
@@ -716,7 +869,9 @@ class RoomEventPublisherIntegrationTests {
         try {
             action(factory)
         } finally {
-            publishers.forEach { it.close() }
+            publishers.forEach {
+                it.close()
+            }
             factory.destroy()
         }
     }

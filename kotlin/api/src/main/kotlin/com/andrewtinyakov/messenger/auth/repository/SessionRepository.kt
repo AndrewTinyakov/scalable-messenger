@@ -18,11 +18,21 @@ interface SessionRepository {
         expiresAt: OffsetDateTime,
     )
 
-    fun findSession(sessionId: SessionId, now: OffsetDateTime): AuthenticatedSession?
+    fun findSession(
+        sessionId: SessionId,
+        now: OffsetDateTime,
+    ): AuthenticatedSession?
 
-    fun findSessions(sessionIds: Collection<SessionId>, now: OffsetDateTime): List<AuthenticatedSession>
+    fun findSessions(
+        sessionIds: Collection<SessionId>,
+        now: OffsetDateTime,
+    ): List<AuthenticatedSession>
 
-    fun findUserSessions(userId: UserId, now: OffsetDateTime, limit: Int): List<SessionSummary>
+    fun findUserSessions(
+        userId: UserId,
+        now: OffsetDateTime,
+        limit: Int,
+    ): List<SessionSummary>
 
     fun renewSession(
         sessionId: SessionId,
@@ -31,11 +41,22 @@ interface SessionRepository {
         expiresAt: OffsetDateTime,
     ): AuthenticatedSession?
 
-    fun deleteSession(sessionId: SessionId): AuthenticatedSession?
+    fun deleteSession(
+        sessionId: SessionId,
+    ): AuthenticatedSession?
 
-    fun deleteUserSession(userId: UserId, sessionId: SessionId): AuthenticatedSession?
+    fun deleteUserSession(
+        userId: UserId,
+        sessionId: SessionId,
+    ): AuthenticatedSession?
 
-    fun deleteOtherUserSessions(userId: UserId, keptSessionId: SessionId): List<SessionId>
+    fun deleteOtherUserSessions(
+        userId: UserId,
+        keptSessionId: SessionId,
+    ): List<SessionId>
 
-    fun deleteExpired(now: OffsetDateTime, limit: Int): Int
+    fun deleteExpired(
+        now: OffsetDateTime,
+        limit: Int,
+    ): Int
 }

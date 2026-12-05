@@ -15,7 +15,11 @@ import tools.jackson.databind.ObjectMapper
 class DirectChatOutbox(
     private val mapper: ObjectMapper,
 ) {
-    fun chatCreatedMessages(chatId: ChatId, userSeqs: Map<UserId, Long>, requestId: RequestId): List<OutboxMessage> =
+    fun chatCreatedMessages(
+        chatId: ChatId,
+        userSeqs: Map<UserId, Long>,
+        requestId: RequestId,
+    ): List<OutboxMessage> =
         userSeqs.map { (userId, userSeq) ->
             ChatCreatedEventV1.create(
                 eventId = newId(),

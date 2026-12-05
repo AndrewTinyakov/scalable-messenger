@@ -6,9 +6,13 @@ import org.jooq.impl.DSL
 import org.jooq.impl.SQLDataType.INTEGER
 
 class TypedFieldFixture : CustomField<Int>(DSL.name("typed_expression"), INTEGER) {
-    override fun accept(ctx: Context<*>) {
+    override fun accept(
+        ctx: Context<*>,
+    ) {
         ctx.sql('(').visit(DSL.inline(42)).sql(")")
     }
 
-    fun rawElsewhere(ctx: Context<*>) = ctx.sql("select 1")
+    fun rawElsewhere(
+        ctx: Context<*>,
+    ) = ctx.sql("select 1")
 }

@@ -10,7 +10,9 @@ internal class SendChatContext(
     val replyTargets: Map<Pair<UserId, MessageId>, Message>,
     val forwardSources: Map<Pair<UserId, ForwardSource>, Message>,
 ) {
-    fun rejection(request: SendRequest): SendRejectionReason? = when {
+    fun rejection(
+        request: SendRequest,
+    ): SendRejectionReason? = when {
         chat == null -> SendRejectionReason.CHAT_NOT_FOUND
         request.senderId !in members -> SendRejectionReason.NOT_A_MEMBER
         request.forwardSource != null && request.replyToMessageId != null -> SendRejectionReason.INVALID_FORWARD_SOURCE
@@ -19,8 +21,16 @@ internal class SendChatContext(
         else -> null
     }
 
-    fun replyTarget(request: SendRequest): MessageReply? =
-        request.replyToMessageId?.let { replyTargets[request.senderId to it] }?.asReply()
+    fun replyTarget(
+        request: SendRequest,
+    ): MessageReply? =
+        request.replyToMessageId?.let {
+            replyTargets[request.senderId to it]
+        }?.asReply()
 
-    fun forwardSource(request: SendRequest): Message? = request.forwardSource?.let { forwardSources[request.senderId to it] }
+    fun forwardSource(
+        request: SendRequest,
+    ): Message? = request.forwardSource?.let {
+        forwardSources[request.senderId to it]
+    }
 }

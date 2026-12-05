@@ -32,7 +32,9 @@ class GrpcServerLifecycle(
 
     @Synchronized
     override fun start() {
-        if (state != GrpcServerState.Stopped) return
+        if (state != GrpcServerState.Stopped) {
+            return
+        }
         val tls = GrpcSslContexts.forServer(File(properties.certFile), File(properties.keyFile))
             .trustManager(File(properties.caFile))
             .clientAuth(ClientAuth.REQUIRE)
@@ -51,7 +53,11 @@ class GrpcServerLifecycle(
     override fun stop() {
         val stopping = when (val current = state) {
             GrpcServerState.Stopped -> return
-            is GrpcServerState.Running -> current.server.also { state = GrpcServerState.Stopping(it) }
+
+            is GrpcServerState.Running -> current.server.also {
+                state = GrpcServerState.Stopping(it)
+            }
+
             is GrpcServerState.Stopping -> current.server
         }
         stopping.shutdown()
@@ -75,7 +81,9 @@ class GrpcServerLifecycle(
             }
             throw error
         } finally {
-            if (stopping.isTerminated) state = GrpcServerState.Stopped
+            if (stopping.isTerminated) {
+                state = GrpcServerState.Stopped
+            }
         }
     }
 

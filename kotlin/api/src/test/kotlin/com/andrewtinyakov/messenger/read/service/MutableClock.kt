@@ -11,7 +11,9 @@ internal class MutableClock(
 ) : Clock() {
     private val value = AtomicReference(Instant.parse(initial))
 
-    fun set(next: String) {
+    fun set(
+        next: String,
+    ) {
         value.set(Instant.parse(next))
     }
 
@@ -19,5 +21,7 @@ internal class MutableClock(
 
     override fun getZone(): ZoneId = ZoneOffset.UTC
 
-    override fun withZone(zone: ZoneId): Clock = Clock.fixed(instant(), zone)
+    override fun withZone(
+        zone: ZoneId,
+    ): Clock = Clock.fixed(instant(), zone)
 }

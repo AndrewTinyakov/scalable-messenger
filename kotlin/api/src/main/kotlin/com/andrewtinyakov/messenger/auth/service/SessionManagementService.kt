@@ -25,16 +25,23 @@ class SessionManagementService(
     private val clock: Clock,
     private val tx: TransactionTemplate,
 ) {
-    fun listSessions(userId: UserId): List<SessionSummary> =
+    fun listSessions(
+        userId: UserId,
+    ): List<SessionSummary> =
         sessionRepository.findUserSessions(userId = userId, now = OffsetDateTime.now(clock), limit = LISTED_SESSIONS_LIMIT)
 
-    fun revokeSession(caller: AuthenticatedSession, sessionId: SessionId) = tx.executeWithoutResult {
+    fun revokeSession(
+        caller: AuthenticatedSession,
+        sessionId: SessionId,
+    ) = tx.executeWithoutResult {
         lockAccountForCaller(caller)
         sessionRepository.deleteUserSession(userId = caller.userId, sessionId = sessionId) ?: notFound()
         sessionOutbox.enqueueRevoked(userId = caller.userId, sessionIds = listOf(sessionId))
     }
 
-    fun revokeOtherSessions(caller: AuthenticatedSession): Int =
+    fun revokeOtherSessions(
+        caller: AuthenticatedSession,
+    ): Int =
         tx.execute {
             lockAccountForCaller(caller)
             val revoked = sessionRepository.deleteOtherUserSessions(userId = caller.userId, keptSessionId = caller.sessionId)
@@ -42,10 +49,14 @@ class SessionManagementService(
             revoked.size
         }
 
-    private fun lockAccountForCaller(caller: AuthenticatedSession) {
+    private fun lockAccountForCaller(
+        caller: AuthenticatedSession,
+    ) {
         userRepository.findPasswordHashForUpdate(userId = caller.userId) ?: callerRevoked()
         val current = sessionRepository.findSession(sessionId = caller.sessionId, now = OffsetDateTime.now(clock))
-        if (current?.userId != caller.userId) callerRevoked()
+        if (current?.userId != caller.userId) {
+            callerRevoked()
+        }
     }
 
     private fun callerRevoked(): Nothing = unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")

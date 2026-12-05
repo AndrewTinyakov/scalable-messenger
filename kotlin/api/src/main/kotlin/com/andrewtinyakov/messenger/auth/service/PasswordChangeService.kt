@@ -51,7 +51,9 @@ class PasswordChangeService(
         }
         val user = userRepository.findUser(userId = userId) ?: unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")
         val attempt = loginThrottleService.reserveAttempt(username = user.username, clientIp = clientIp)
-        if (attempt is LoginAttempt.Blocked) tooManyAttempts(attempt.retryAfter)
+        if (attempt is LoginAttempt.Blocked) {
+            tooManyAttempts(attempt.retryAfter)
+        }
         if (!passwordEncoder.matches(currentPassword, user.passwordHash)) {
             throw ApiException(HttpStatus.FORBIDDEN, ApiErrorCode.INVALID_CREDENTIALS, "Current password is incorrect")
         }
@@ -61,7 +63,9 @@ class PasswordChangeService(
                 conflict(ApiErrorCode.PASSWORD_CHANGED, "Your password was changed elsewhere. Try again.")
             }
             val current = sessionRepository.deleteUserSession(userId = user.id, sessionId = currentSessionId)
-                ?.takeIf { it.expiresAt > clock.instant() }
+                ?.takeIf {
+                    it.expiresAt > clock.instant()
+                }
                 ?: unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")
             val others = sessionRepository.deleteOtherUserSessions(userId = user.id, keptSessionId = currentSessionId)
             sessionOutbox.enqueueRevoked(userId = user.id, sessionIds = others + currentSessionId)

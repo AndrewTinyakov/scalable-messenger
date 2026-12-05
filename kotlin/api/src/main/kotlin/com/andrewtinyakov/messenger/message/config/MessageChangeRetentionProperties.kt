@@ -9,7 +9,11 @@ data class MessageChangeRetentionProperties(
     val pruneBatchSize: Int = 1000,
 ) {
     init {
-        require(retention.isPositive) { "Message change retention must be positive" }
-        require(pruneBatchSize in 1..1000) { "Message change prune batch size must be between 1 and 1000" }
+        require(retention.isPositive) {
+            "Message change retention must be positive"
+        }
+        require(pruneBatchSize in 1..1000) {
+            "Message change prune batch size must be between 1 and 1000"
+        }
     }
 }

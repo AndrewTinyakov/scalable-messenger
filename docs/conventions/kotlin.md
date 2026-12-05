@@ -1,6 +1,6 @@
 # Kotlin conventions
 
-These rules apply to the `api`, `command-processor`, `outbox-publisher` and `shared` modules. The architecture tests and the `checkKotlinComments` and `checkJooqPlainSql` tasks enforce the rules marked _checked_. Review covers the rest.
+These rules apply to the `api`, `command-processor`, `outbox-publisher` and `shared` modules. The architecture tests and the Kotlin checks in `npm run check:rules` enforce the rules marked _checked_. Review covers the rest.
 
 ## Packages and files
 
@@ -41,7 +41,7 @@ These rules apply to the `api`, `command-processor`, `outbox-publisher` and `sha
 - Build every query from the jOOQ tables generated from Flyway migrations and jOOQ's typed DSL. When jOOQ has no builder for a PostgreSQL construct, compose a typed expression: `postgresFunction(name, SQLDataType, args...)`, `DSL.cast` or a generated routine. jOOQ's plain-SQL entry points, such as `DSL.field(String)`, `DSL.condition(String)`, `resultQuery(String)` and `execute(String)`, stay out of the codebase, including templates with bound placeholders. So do SQL strings sent through JDBC `Statement`, `Connection.prepareStatement` or Spring's `JdbcTemplate`. _Checked._
 - A statement jOOQ has no builder for, such as `LISTEN`, `ANALYZE` or `EXPLAIN (ANALYZE, BUFFERS)`, gets a typed function in `infrastructure/database/PostgresStatements`, which takes generated tables, `Name`s and `Query`s. It is the only class allowed to write SQL keywords and run rendered SQL over JDBC. Prefer a PostgreSQL function through `postgresFunction`, such as `pg_notify` or `set_config`, when one exists. _Checked._
 - When a PostgreSQL feature can only be written as plain SQL, keep the typed alternative and record the trade-off in the PR.
-- SQL and record mapping live in repositories. Repositories take typed inputs and return domain models through private `toModel()` mappers. jOOQ types stay out of services. _Checked for services._
+- SQL and record mapping live in repositories. Read projected values by typed field, name, or generated record property. Reuse typed references for computed projections in both the select list and the mapper. Build models in private `toModel()` functions that take the record. jOOQ types stay out of services. _Checked within the scope below._
 - A repository returns what it fetched and lets the service decide. Each method does the one persistence operation its name describes. The service coordinates multiple steps, unless one atomic query is deliberate.
 - Repository interfaces sit at the persistence seam, and `Jooq*Repository` implements the interface of the same name without the prefix. _Checked._
 - Name repositories after the data they own, such as `UserRepository` and `SessionRepository`. Related repositories share a domain prefix, such as `MessageVisibilityRepository`.
@@ -49,6 +49,14 @@ These rules apply to the `api`, `command-processor`, `outbox-publisher` and `sha
 - Avoid round trips. Reuse rows already fetched or returned, and batch writes where measurements support it.
 - Database observability is global, through the jOOQ listener. Repositories use plain `tx.execute { ... }` without per-call labels.
 - Database routing stays generic. A service chooses the read consistency it needs through `ReadTransactions`, and features never touch connection pools directly. Application work goes through PgBouncer in transaction pooling mode. Flyway and the publisher's `LISTEN` connection use direct PostgreSQL connections. See [chat sequences and replica reads](../adr/0005-chat-sequences-and-replica-reads.md).
+
+### Repository mapping checks
+
+`checkJooqRepositoryMappings` runs in `npm run check:rules` and Kotlin CI. It checks production Kotlin bytecode in feature repository packages and infrastructure `Jooq*Repository` classes and their file-level helpers.
+
+- The column rule rejects jOOQ record `valueN()` and `componentN()`, indexed `get`, `getValue` and `original`, `Records.mapping`, column-index overloads of result and query fetch methods, and direct indexing of arrays and lists exported from a record. SQL expression field lookups and indexes that select whole result rows are valid.
+- The mapper rule checks constructors and data class copies in feature model packages, plus `ChatSummary`, `OutboxMessage` and `OutboxBacklog`. It follows values read from records through local variables and value operations within each compiled method, including mapper lambda bodies. When those values feed a model construction, the method must be a private `toModel` with a record parameter. Scalar fetches by field and model construction from ordinary arguments are valid.
+- Review mappings that rely on branching alone to derive a value from a record, values passed through helper methods or stored in objects or collections before construction, and reflective or library-managed mappings. The check cannot infer the selected field for a position or validate that a field matches the intended model property.
 
 ## Transactions and events
 

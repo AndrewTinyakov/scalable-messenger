@@ -16,15 +16,31 @@ data class GrpcProperties(
     val shutdownTimeout: Duration = Duration.ofSeconds(5),
 ) {
     init {
-        require(port in 0..65535) { "gRPC port must be between 0 and 65535" }
-        require(bindAddress.isNotBlank()) { "gRPC bind address must be set" }
-        require(allowedClientIdentity.isNotBlank()) { "Allowed gRPC client identity must be set" }
-        require(maxInboundMessageBytes > 0) { "gRPC maximum inbound message size must be positive" }
-        require(shutdownTimeout.isPositive) { "gRPC shutdown timeout must be positive" }
+        require(port in 0..65535) {
+            "gRPC port must be between 0 and 65535"
+        }
+        require(bindAddress.isNotBlank()) {
+            "gRPC bind address must be set"
+        }
+        require(allowedClientIdentity.isNotBlank()) {
+            "Allowed gRPC client identity must be set"
+        }
+        require(maxInboundMessageBytes > 0) {
+            "gRPC maximum inbound message size must be positive"
+        }
+        require(shutdownTimeout.isPositive) {
+            "gRPC shutdown timeout must be positive"
+        }
         if (enabled) {
-            require(caFile.isNotBlank()) { "gRPC CA file must be set when gRPC is enabled" }
-            require(certFile.isNotBlank()) { "gRPC certificate file must be set when gRPC is enabled" }
-            require(keyFile.isNotBlank()) { "gRPC key file must be set when gRPC is enabled" }
+            require(caFile.isNotBlank()) {
+                "gRPC CA file must be set when gRPC is enabled"
+            }
+            require(certFile.isNotBlank()) {
+                "gRPC certificate file must be set when gRPC is enabled"
+            }
+            require(keyFile.isNotBlank()) {
+                "gRPC key file must be set when gRPC is enabled"
+            }
         }
     }
 }

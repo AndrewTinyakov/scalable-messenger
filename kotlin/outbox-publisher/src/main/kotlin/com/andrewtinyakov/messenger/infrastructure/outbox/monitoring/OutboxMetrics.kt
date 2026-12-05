@@ -92,14 +92,21 @@ class OutboxMetrics(
             .description("Pending outbox events at the last successful database sample.").register(registry)
         Gauge.builder("messenger.outbox.oldest.age.seconds", oldestCreatedAt) { timestamp ->
             val oldest = timestamp.get()
-            if (oldest == 0L) 0.0 else (Instant.now(clock).epochSecond - oldest).coerceAtLeast(0).toDouble()
+            if (oldest == 0L) {
+                0.0
+            } else {
+                (Instant.now(clock).epochSecond - oldest).coerceAtLeast(0).toDouble()
+            }
         }.description("Current age of the oldest event from the last successful outbox backlog sample.")
             .baseUnit("seconds").register(registry)
         Gauge.builder("messenger.outbox.backlog.sample.healthy", sampleHealthy, AtomicLong::toDouble)
             .description("Whether the most recent outbox backlog sample succeeded.").register(registry)
     }
 
-    fun backlogSampled(count: Long, oldest: OffsetDateTime?) {
+    fun backlogSampled(
+        count: Long,
+        oldest: OffsetDateTime?,
+    ) {
         pending.set(count)
         oldestCreatedAt.set(oldest?.toEpochSecond() ?: 0L)
         sampleHealthy.set(1)
@@ -110,15 +117,27 @@ class OutboxMetrics(
         sampleFailures.increment()
     }
 
-    fun claimed(count: Int) = claimed.increment(count.toDouble())
+    fun claimed(
+        count: Int,
+    ) = claimed.increment(count.toDouble())
 
-    fun retained(reason: OutboxRetentionReason, count: Int) = retained.getValue(reason).increment(count.toDouble())
+    fun retained(
+        reason: OutboxRetentionReason,
+        count: Int,
+    ) = retained.getValue(reason).increment(count.toDouble())
 
     fun started(): Long = System.nanoTime()
 
-    fun batchFinished(started: Long, outcome: OutboxBatchOutcome) = batches.getValue(outcome).recordSince(started)
+    fun batchFinished(
+        started: Long,
+        outcome: OutboxBatchOutcome,
+    ) = batches.getValue(outcome).recordSince(started)
 
-    fun stageFinished(started: Long, stage: OutboxStage, outcome: OutboxStageOutcome) = stages.getValue(
+    fun stageFinished(
+        started: Long,
+        stage: OutboxStage,
+        outcome: OutboxStageOutcome,
+    ) = stages.getValue(
         stage to outcome,
     ).recordSince(started)
 
@@ -126,14 +145,32 @@ class OutboxMetrics(
 
     fun publishFailed() = publishFailures.increment()
 
-    fun publicationFinished(started: Long, outcome: OutboxPublicationOutcome) = publications.getValue(outcome).recordSince(started)
+    fun publicationFinished(
+        started: Long,
+        outcome: OutboxPublicationOutcome,
+    ) = publications.getValue(outcome).recordSince(started)
 
-    fun publicationAttempted(row: OutboxMessage, now: OffsetDateTime) {
+    fun publicationAttempted(
+        row: OutboxMessage,
+        now: OffsetDateTime,
+    ) {
         try {
-            val room = if (RoomAddress.isGroup(row.room)) OutboxRoomKind.GROUP else OutboxRoomKind.USER
-            val age = row.createdAt?.let { Duration.between(it, now) }
+            val room = if (RoomAddress.isGroup(row.room)) {
+                OutboxRoomKind.GROUP
+            } else {
+                OutboxRoomKind.USER
+            }
+            val age = row.createdAt?.let {
+                Duration.between(it, now)
+            }
             if (age == null || age.isNegative) {
-                invalidAges.getValue(room to if (age == null) OutboxInvalidAge.MISSING else OutboxInvalidAge.FUTURE).increment()
+                invalidAges.getValue(
+                    room to if (age == null) {
+                        OutboxInvalidAge.MISSING
+                    } else {
+                        OutboxInvalidAge.FUTURE
+                    },
+                ).increment()
             } else {
                 publicationAges.getValue(room).record(age)
             }
@@ -141,16 +178,26 @@ class OutboxMetrics(
         }
     }
 
-    private fun Timer.recordSince(started: Long) = record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
+    private fun Timer.recordSince(
+        started: Long,
+    ) = record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
 
     private companion object {
         val PUBLICATION_AGE_BUCKETS = longArrayOf(1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
             .map(Duration::ofMillis).toTypedArray()
 
-        fun MeterRegistry.describedCounter(name: String, description: String, vararg tags: String): Counter =
+        fun MeterRegistry.describedCounter(
+            name: String,
+            description: String,
+            vararg tags: String,
+        ): Counter =
             Counter.builder(name).description(description).tags(*tags).register(this)
 
-        fun MeterRegistry.histogram(name: String, description: String, vararg tags: String): Timer =
+        fun MeterRegistry.histogram(
+            name: String,
+            description: String,
+            vararg tags: String,
+        ): Timer =
             Timer.builder(name).description(description).tags(*tags)
                 .publishPercentileHistogram().minimumExpectedValue(Duration.ofMillis(1))
                 .maximumExpectedValue(Duration.ofMinutes(2)).register(this)

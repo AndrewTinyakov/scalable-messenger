@@ -36,7 +36,9 @@ class OutboxWakeup(
     }
 
     private fun signal() {
-        if (requested.compareAndSet(false, true)) executor.execute(::notifyPublishers)
+        if (requested.compareAndSet(false, true)) {
+            executor.execute(::notifyPublishers)
+        }
     }
 
     private fun notifyPublishers() {

@@ -156,6 +156,9 @@ func TestLatestWatchAuthorizesAfterFeedReadinessAndDeliversInChannelOrder(t *tes
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	d.mu.Lock()
+	d.denied = map[string]bool{channel: true}
+	d.mu.Unlock()
 	feed.updates <- latest.Update{Epoch: "e", StreamID: "1-0", Data: []byte(`{"sequence":"1"}`)}
 	feed.updates <- latest.Update{Epoch: "e", StreamID: "2-0", PreviousStreamID: "1-0", Control: latest.ControlRevoke, UserIDs: []string{removed.session.UserID}}
 	feed.updates <- latest.Update{Epoch: "e", StreamID: "3-0", PreviousStreamID: "2-0", Data: []byte(`{"sequence":"2"}`)}
@@ -163,6 +166,9 @@ func TestLatestWatchAuthorizesAfterFeedReadinessAndDeliversInChannelOrder(t *tes
 	items := first["items"].([]any)
 	if first["type"] != "latest" || len(items) != 1 || items[0].(map[string]any)["data"].(map[string]any)["sequence"] != "1" {
 		t.Fatalf("first frame = %v", first)
+	}
+	if channels := receive(t, d.requests, "the removed member's recheck"); len(channels) != 1 || channels[0] != channel {
+		t.Fatalf("rechecked channels = %v", channels)
 	}
 	if notice := nextLatestFrame(t, removed); notice["type"] != "unsubscribed" || notice["reason"] != "revoked" || notice["channel"] != channel {
 		t.Fatalf("revocation frame = %v", notice)

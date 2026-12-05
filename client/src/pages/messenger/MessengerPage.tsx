@@ -195,6 +195,14 @@ export function MessengerPage({ session, onSignOut, onSessionRevoked }: Props) {
               </button>
             </div>
           )}
+          {messenger.pendingPersistence === 'memory' && (
+            <div className="toast toast-persistent" role="alert">
+              <span>
+                Changes to unsent messages could not be saved on this device. Keep this tab open
+                until this notice clears.
+              </span>
+            </div>
+          )}
           {messenger.loading && (
             <div className="loading-bar" role="progressbar" aria-label="Loading chats" />
           )}

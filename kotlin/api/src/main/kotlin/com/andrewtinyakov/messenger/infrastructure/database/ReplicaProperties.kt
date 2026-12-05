@@ -11,7 +11,11 @@ data class ReplicaProperties(
     val checkInterval: Duration = Duration.ofSeconds(1),
 ) {
     init {
-        require(!maxLag.isNegative) { "Replica lag limit must not be negative" }
-        require(checkInterval.isPositive) { "Replica check interval must be positive" }
+        require(!maxLag.isNegative) {
+            "Replica lag limit must not be negative"
+        }
+        require(checkInterval.isPositive) {
+            "Replica check interval must be positive"
+        }
     }
 }

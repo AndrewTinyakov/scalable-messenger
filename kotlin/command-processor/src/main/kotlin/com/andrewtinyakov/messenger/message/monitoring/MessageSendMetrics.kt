@@ -48,16 +48,25 @@ class MessageSendMetrics(
         )
     }
 
-    fun commandCompleted(result: CommandResult) = commandResults.getValue(result).increment()
+    fun commandCompleted(
+        result: CommandResult,
+    ) = commandResults.getValue(result).increment()
 
-    fun batchCompleted(size: Int, outcome: SendBatchOutcome, transactionDuration: Duration, completionDuration: Duration) {
+    fun batchCompleted(
+        size: Int,
+        outcome: SendBatchOutcome,
+        transactionDuration: Duration,
+        completionDuration: Duration,
+    ) {
         val meters = batches.getValue(outcome)
         meters.transaction.record(transactionDuration)
         meters.completion.record(completionDuration)
         meters.size.record(size.toDouble())
     }
 
-    fun <T> timeChatLock(acquire: () -> T): T {
+    fun <T> timeChatLock(
+        acquire: () -> T,
+    ): T {
         val started = System.nanoTime()
         try {
             return acquire()
@@ -66,9 +75,15 @@ class MessageSendMetrics(
         }
     }
 
-    internal fun transactionStarted(requests: Int = 1) = TransactionWindow(requests, transaction, hold, completion)
+    internal fun transactionStarted(
+        requests: Int = 1,
+    ) = TransactionWindow(requests, transaction, hold, completion)
 
-    private fun histogram(registry: MeterRegistry, name: String, description: String): Timer =
+    private fun histogram(
+        registry: MeterRegistry,
+        name: String,
+        description: String,
+    ): Timer =
         Timer.builder(name)
             .description(description)
             .publishPercentileHistogram()

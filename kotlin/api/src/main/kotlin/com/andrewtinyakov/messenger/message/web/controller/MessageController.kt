@@ -68,7 +68,9 @@ class MessageController(
         chatId = ChatId.parse(id),
         userId = session.userId,
         messageId = messageId?.let(MessageId::parse),
-        anchorSequence = anchorSequence?.let { sequence("anchorSequence", it, positive = true) },
+        anchorSequence = anchorSequence?.let {
+            sequence("anchorSequence", it, positive = true)
+        },
         limit = limit,
     )
 
@@ -107,20 +109,38 @@ class MessageController(
         @RequestParam(defaultValue = "50") limit: Int,
     ): MessageHistoryResponse {
         val chatId = ChatId.parse(id)
-        if (afterSeq != null && beforeSeq != null) invalidInput(null, "Use either afterSeq or beforeSeq")
+        if (afterSeq != null && beforeSeq != null) {
+            invalidInput(null, "Use either afterSeq or beforeSeq")
+        }
         return messageHistoryService.messages(
             chatId = chatId,
             userId = session.userId,
-            afterSeq = afterSeq?.let { sequence("afterSeq", it) },
-            beforeSeq = beforeSeq?.let { sequence("beforeSeq", it, positive = true) },
+            afterSeq = afterSeq?.let {
+                sequence("afterSeq", it)
+            },
+            beforeSeq = beforeSeq?.let {
+                sequence("beforeSeq", it, positive = true)
+            },
             limit = limit,
         )
     }
 
-    private fun sequence(field: String, value: String, positive: Boolean = false): Long =
-        parseSequence(value)?.takeIf { !positive || it > 0 } ?: invalidInput(field, "$field must be a decimal sequence")
+    private fun sequence(
+        field: String,
+        value: String,
+        positive: Boolean = false,
+    ): Long =
+        parseSequence(value)
+            ?.takeIf {
+                !positive || it > 0
+            } ?: invalidInput(field, "$field must be a decimal sequence")
 
-    private fun messageVersion(value: String): Long =
-        parseSequence(value)?.takeIf { it > 0 }
+    private fun messageVersion(
+        value: String,
+    ): Long =
+        parseSequence(value)
+            ?.takeIf {
+                it > 0
+            }
             ?: invalidInput("expectedVersion", "expectedVersion must be a positive decimal integer")
 }

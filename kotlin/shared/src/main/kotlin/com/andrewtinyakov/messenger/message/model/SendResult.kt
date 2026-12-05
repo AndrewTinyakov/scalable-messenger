@@ -16,7 +16,9 @@ data class SendResult(
     val reason: SendRejectionReason?,
 ) {
     init {
-        require(chatId != null || recipientId != null) { "Send result must have a target" }
+        require(chatId != null || recipientId != null) {
+            "Send result must have a target"
+        }
         when (status) {
             SendResultStatus.SAVED -> {
                 require(messageId != null && sequence != null && sequence > 0 && reason == null) {

@@ -21,7 +21,9 @@ class MessageTests {
     @Test
     fun `message requires a positive sequence`() {
         for (sequence in listOf(0L, -1L)) {
-            assertThrows(IllegalArgumentException::class.java) { message.copy(sequence = sequence) }
+            assertThrows(IllegalArgumentException::class.java) {
+                message.copy(sequence = sequence)
+            }
         }
         assertEquals(Long.MAX_VALUE, message.copy(sequence = Long.MAX_VALUE).sequence)
     }
@@ -29,7 +31,9 @@ class MessageTests {
     @Test
     fun `message rejects blank and overlimit bodies`() {
         for (body in listOf("", " ", "\t\n", "m".repeat(4001), "🙂".repeat(4001))) {
-            assertThrows(IllegalArgumentException::class.java) { message.copy(body = body) }
+            assertThrows(IllegalArgumentException::class.java) {
+                message.copy(body = body)
+            }
         }
     }
 

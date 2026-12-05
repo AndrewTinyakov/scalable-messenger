@@ -20,22 +20,23 @@ class OutboxPublisherPropertiesTests {
             "messenger.publisher.room-batch-size=3",
             "messenger.publisher.worker-join-timeout=3s",
             "messenger.publisher.room-publication-queue-capacity=50",
-        ).run { context ->
-            assertThat(context).hasNotFailed()
-            assertThat(context.getBean(OutboxPublisherProperties::class.java)).isEqualTo(
-                OutboxPublisherProperties(
-                    pollInterval = Duration.ofMillis(250),
-                    batchSize = 20,
-                    lease = Duration.ofSeconds(10),
-                    concurrency = 4,
-                    batchBytes = 131072,
-                    publishTimeout = Duration.ofMillis(2500),
-                    roomBatchSize = 3,
-                    workerJoinTimeout = Duration.ofSeconds(3),
-                    roomPublicationQueueCapacity = 50,
-                ),
-            )
-        }
+        )
+            .run { context ->
+                assertThat(context).hasNotFailed()
+                assertThat(context.getBean(OutboxPublisherProperties::class.java)).isEqualTo(
+                    OutboxPublisherProperties(
+                        pollInterval = Duration.ofMillis(250),
+                        batchSize = 20,
+                        lease = Duration.ofSeconds(10),
+                        concurrency = 4,
+                        batchBytes = 131072,
+                        publishTimeout = Duration.ofMillis(2500),
+                        roomBatchSize = 3,
+                        workerJoinTimeout = Duration.ofSeconds(3),
+                        roomPublicationQueueCapacity = 50,
+                    ),
+                )
+            }
     }
 
     @Test
@@ -53,9 +54,10 @@ class OutboxPublisherPropertiesTests {
             "messenger.publisher.worker-join-timeout=0s",
             "messenger.publisher.room-publication-queue-capacity=0",
         )) {
-            runner.withPropertyValues(property).run { context ->
-                assertThat(context).hasFailed()
-            }
+            runner.withPropertyValues(property)
+                .run { context ->
+                    assertThat(context).hasFailed()
+                }
         }
     }
 }

@@ -1,6 +1,6 @@
 # Repository rules
 
-Run `npm run check:rules` and the tests for the code you touched before committing. CI runs [verify.yaml](.github/workflows/verify.yaml). Check failures state the rule and the fix.
+Run `npm run check:rules` and the tests for the code you touched before committing.
 
 ## Delivery guarantees
 
@@ -21,6 +21,7 @@ Read [CONTEXT.md](CONTEXT.md) for terms and [the broker decision](docs/adr/0001-
 - Services expose one public method per operation. They validate raw client input in one pipeline for single and batch requests, then work in typed IDs. Models report validity; the service picks the HTTP error.
 - A repository performs the one persistence operation its name describes and returns what it fetched; the service coordinates steps. Reuse rows already fetched and batch writes where measurements support it.
 - Durable events go through the feature's outbox class in the transaction that changes the data. `Publisher` names code that sends to a transport. Record a write's success metric after its transaction commits.
+- Tunable values and their defaults live in `application.yaml`, bound through a `@ConfigurationProperties` class. A shared bound is a named constant in the module that owns its meaning.
 - Choose read consistency through `ReadTransactions` ([ADR 0005](docs/adr/0005-chat-sequences-and-replica-reads.md)).
 - Error codes exist for outcomes the client acts on. Field validation uses `VALIDATION_FAILED` with per-field details. Closed vocabularies are Kotlin enums backed by PostgreSQL enums.
 - Code used by one module stays in that module. Split a crowded layer package into sub-feature packages named for a responsibility.
@@ -35,5 +36,5 @@ Read [CONTEXT.md](CONTEXT.md) for terms and [the broker decision](docs/adr/0001-
 ## Tests
 
 - Prove transaction, broker and recovery guarantees against real PostgreSQL, RabbitMQ and Redis. Broker tests go through the consumer and assert ACK and rejection outcomes.
-- A change that crosses a wire or persistence boundary gets a regression test, sharing fixtures with `contracts/` where possible.
+- A change that crosses a wire or persistence boundary gets a regression test.
 - Load workloads are deterministic for a seed, treat outcomes the real client treats as normal as normal, and compare equivalent profiles.

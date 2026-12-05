@@ -6,8 +6,9 @@ Run from the repository root against a disposable Compose deployment:
 scripts/dev-up.sh
 npm run test:system
 npm run test:resilience
-npm run monitoring:check
 ```
+
+Run the live monitoring check with the [monitoring recipe](../docs/monitoring.md).
 
 The resilience suite stops and restarts services. For a named project, give the test process the same Compose project, override and environment as the deployment. Set the expected gateway count if you scaled it. See the [runtime settings](support/runtime.mjs) and [capacity guide](../docs/scalability.md).
 

@@ -3,9 +3,13 @@
 Start these services in the application's Compose project using the same project and environment flags:
 
 ```sh
+npm ci
 docker compose up -d monitoring-access cadvisor redis-exporter postgres-exporter nginx-exporter-api nginx-exporter-ws
+set -a; . ./.env; set +a
 npm run monitoring:check
 ```
+
+Naming `cadvisor` starts it despite its opt-in profile. Loading `.env` gives the check the generated Grafana password.
 
 For a named deployment, give the live check that project's Prometheus and Grafana URLs, credentials and replica count. Configure a reachable production notification destination and test delivery. [Live check](../tests/monitoring/check.mjs) · [Notification routing](../deploy/alertmanager/alertmanager.yaml)
 

@@ -49,11 +49,15 @@ class KotlinSourceRulesTests {
             class Settings(
                 @Value($$"${'$'}{spring.application.name}") val application: String,
                 @Value($$"${'$'}{messenger.chat.limit:10}") val limit: Int,
+                @field:Value($$"${'$'}{spring.application.name}:${'$'}{messenger.chat.name}") val name: String,
             )
             """.trimIndent()
 
         assertEquals(
-            listOf("$CONFIG:3:5: bind application settings through a @ConfigurationProperties class"),
+            listOf(
+                "$CONFIG:3:5: bind application settings through a @ConfigurationProperties class",
+                "$CONFIG:4:5: bind application settings through a @ConfigurationProperties class",
+            ),
             violations(CONFIG, source),
         )
         assertEquals(emptyList<String>(), violations(TEST, source))
@@ -63,9 +67,18 @@ class KotlinSourceRulesTests {
     fun `reports raw string identifiers in non-private repository functions`() {
         val source =
             """
-            class JooqChatRepository {
+            class JooqChatRepository(private val chatId: String) {
                 fun find(chatId: String, memberIds: List<String>, typed: ChatId, name: String) = Unit
                 private fun lock(chatId: String) = Unit
+                fun load(
+                    userId: kotlin.String?,
+                    deviceIds: kotlin.collections.List<
+                        String
+                    >,
+                ) {
+                    fun row(messageId: String) = messageId
+                    rows.map { chatId: String -> chatId }
+                }
             }
             """.trimIndent()
 
@@ -73,6 +86,8 @@ class KotlinSourceRulesTests {
             listOf(
                 "$REPOSITORY:2:14: use the typed ID for chatId, converting at the transport boundary",
                 "$REPOSITORY:2:30: use the typed ID for memberIds, converting at the transport boundary",
+                "$REPOSITORY:5:9: use the typed ID for userId, converting at the transport boundary",
+                "$REPOSITORY:6:9: use the typed ID for deviceIds, converting at the transport boundary",
             ),
             violations(REPOSITORY, source),
         )

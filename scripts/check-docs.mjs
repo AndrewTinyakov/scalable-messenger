@@ -15,8 +15,13 @@ const placementMessage =
 const machinePath = /(^|[\s(`'"<])(file:\/\/|\/Users\/|\/home\/|\/tmp\/|\/private\/var\/)/
 const adrStatus = /^Status: (proposed|accepted|superseded)\b/m
 const fencedBlock = /^```[\s\S]*?^```/gm
-const markdownLink = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+const inlineCode = /`[^`\n]*`/g
+const markdownLink = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:\s*(\S+)/gm
 const external = /^([a-z][a-z0-9+.-]*:|#)/i
+
+function blank(text, pattern) {
+  return text.replace(pattern, (match) => match.replace(/[^\n]/g, ' '))
+}
 
 function location(text, index) {
   const before = text.slice(0, index)
@@ -32,8 +37,9 @@ export function checkDocs(files, read, exists) {
     if (!placements.some((pattern) => pattern.test(path))) {
       violations.push(`${path}: ${placementMessage}`)
     }
-    for (const match of text.matchAll(markdownLink)) {
-      const target = match[1]
+    const withoutFences = blank(text, fencedBlock)
+    for (const match of blank(withoutFences, inlineCode).matchAll(markdownLink)) {
+      const target = match[1] ?? match[2]
       const at = `${path}:${location(text, match.index)}`
       if (machinePath.test(` ${target}`)) {
         violations.push(`${at}: link to a repository-relative path instead of the machine-local ${target}`)
@@ -42,13 +48,19 @@ export function checkDocs(files, read, exists) {
       if (external.test(target)) {
         continue
       }
-      const file = decodeURIComponent(target.replace(/#.*$/, '').replace(/:\d+(:\d+)?$/, ''))
+      let file
+      try {
+        file = decodeURIComponent(target.replace(/[?#].*$/, '').replace(/:\d+(:\d+)?$/, ''))
+      } catch {
+        violations.push(`${at}: fix the percent-encoding in ${target}`)
+        continue
+      }
       const resolved = normalize(join(dirname(path), file))
       if (resolved.startsWith('..') || !exists(resolved)) {
         violations.push(`${at}: broken link to ${target}`)
       }
     }
-    const prose = text.replace(fencedBlock, (block) => block.replace(/[^\n]/g, ' ')).replace(markdownLink, (link) => ' '.repeat(link.length))
+    const prose = blank(withoutFences, markdownLink)
     const machine = prose.match(machinePath)
     if (machine) {
       violations.push(`${path}:${location(text, machine.index + machine[1].length)}: remove the machine-local path`)

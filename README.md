@@ -2,7 +2,7 @@
 
 Scalable Messenger is a chat showcase with durable history, live WebSocket delivery, multi-device presence and reconnect recovery.
 
-From the repository root, with Node.js, Go, Docker Compose and Portless installed:
+Run these commands from the repository root with Node.js, Go, Docker Compose and Portless installed. The launcher keeps an existing `.env`; in one created for HTTP, set `MESSENGER_PUBLIC_SCHEME=https`, `MESSENGER_SESSION_COOKIE_SECURE=true` and `MESSENGER_CLIENT_ORIGIN=https://messenger.localhost` first.
 
 ```sh
 scripts/dev-up.sh

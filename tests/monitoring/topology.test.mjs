@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { alertExpression, expectedScrapeTargets, minimumScrapeTargets } from './topology.mjs';
 
-const { expected, unknownHosts } = expectedScrapeTargets({ env: {} });
+const { expected, unknownHosts, unreachable } = expectedScrapeTargets({ env: {} });
 const minimums = minimumScrapeTargets();
 
 test('every scrape target names a Compose service or alias', () => {
   assert.deepEqual(unknownHosts, []);
+});
+
+test('Prometheus and relaying exporters share a network with every target', () => {
+  assert.deepEqual(unreachable, []);
+});
+
+test('a target on a network Prometheus does not join is reported', () => {
+  const prometheus = parse(readFileSync(new URL('../../deploy/prometheus/prometheus.yaml', import.meta.url), 'utf8'));
+  prometheus.scrape_configs.find((job) => job.job_name === 'postgres').static_configs[0].targets = ['postgres:9187'];
+  assert.deepEqual(expectedScrapeTargets({ prometheus, env: {} }).unreachable, ['postgres: prometheus cannot reach postgres']);
 });
 
 test('recording-rule minimums match the scrape targets of the default Compose deployment', () => {

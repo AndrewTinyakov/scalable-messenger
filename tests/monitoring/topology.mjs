@@ -11,40 +11,58 @@ function resolveVariables(value, env) {
   return String(value).replace(/\$\{([A-Z0-9_]+)(?::-([^}]*))?\}/g, (_, name, fallback = '') => env[name] ?? fallback);
 }
 
+function serviceNetworks(service) {
+  return new Set(Array.isArray(service.networks) ? service.networks : Object.keys(service.networks ?? { default: null }));
+}
+
 function composeHosts(compose, env) {
   const hosts = new Map();
   for (const [name, service] of Object.entries(compose.services)) {
     const replicas = Number(resolveVariables(service.deploy?.replicas ?? 1, env));
-    const aliases = Object.values(service.networks ?? {}).flatMap((network) => network?.aliases ?? []);
+    const aliases = Array.isArray(service.networks) ? [] : Object.values(service.networks ?? {}).flatMap((network) => network?.aliases ?? []);
     for (const host of [name, service.hostname, ...aliases].filter(Boolean)) {
-      hosts.set(host, replicas);
+      hosts.set(host, { replicas, networks: serviceNetworks(service) });
     }
   }
   return hosts;
 }
 
+function hostOf(target) {
+  return target.replace(/^[a-z]+:\/\//, '').replace(/:\d+$/, '');
+}
+
+function shareNetwork(first, second) {
+  return [...first.networks].some((network) => second.networks.has(network));
+}
+
 export function expectedScrapeTargets({ compose = readYaml('compose.yaml'), prometheus = readYaml('deploy/prometheus/prometheus.yaml'), env = process.env } = {}) {
   const hosts = composeHosts(compose, env);
+  const scraper = hosts.get('prometheus');
   const expected = {};
   const unknownHosts = [];
+  const unreachable = [];
   for (const job of prometheus.scrape_configs) {
-    let count = 0;
-    for (const target of (job.static_configs ?? []).flatMap((config) => config.targets)) {
-      const host = target.replace(/^[a-z]+:\/\//, '').replace(/:\d+$/, '');
-      if (host !== 'localhost' && !hosts.has(host)) {
-        unknownHosts.push(`${job.job_name}: ${host}`);
-      }
-      count += 1;
+    const relay = (job.relabel_configs ?? []).find((rule) => rule.target_label === '__address__' && rule.replacement);
+    const relayHost = relay ? hosts.get(hostOf(relay.replacement)) : undefined;
+    if (relay && !relayHost) {
+      unknownHosts.push(`${job.job_name}: ${hostOf(relay.replacement)}`);
     }
-    for (const name of (job.dns_sd_configs ?? []).flatMap((config) => config.names)) {
-      if (!hosts.has(name)) {
+    if (relayHost && !shareNetwork(scraper, relayHost)) {
+      unreachable.push(`${job.job_name}: prometheus cannot reach ${hostOf(relay.replacement)}`);
+    }
+    const staticHosts = (job.static_configs ?? []).flatMap((config) => config.targets).map(hostOf);
+    const dnsHosts = (job.dns_sd_configs ?? []).flatMap((config) => config.names);
+    for (const name of [...staticHosts, ...dnsHosts].filter((name) => name !== 'localhost')) {
+      const host = hosts.get(name);
+      if (!host) {
         unknownHosts.push(`${job.job_name}: ${name}`);
+      } else if (relayHost ? !shareNetwork(relayHost, host) : !shareNetwork(scraper, host)) {
+        unreachable.push(`${job.job_name}: ${relay ? hostOf(relay.replacement) : 'prometheus'} cannot reach ${name}`);
       }
-      count += hosts.get(name) ?? 0;
     }
-    expected[job.job_name] = count;
+    expected[job.job_name] = staticHosts.length + dnsHosts.reduce((count, name) => count + (hosts.get(name)?.replicas ?? 0), 0);
   }
-  return { expected, unknownHosts };
+  return { expected, unknownHosts, unreachable };
 }
 
 export function minimumScrapeTargets(rules = readYaml('deploy/prometheus/alerts.yaml')) {

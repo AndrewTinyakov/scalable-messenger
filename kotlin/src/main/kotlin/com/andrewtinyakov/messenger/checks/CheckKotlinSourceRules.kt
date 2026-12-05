@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtPsiUtil
@@ -95,22 +96,21 @@ internal class KotlinSourceRules : AutoCloseable {
         if (shortName?.asString() != "Value") {
             return false
         }
-        val key = valueArguments.firstOrNull()
-            ?.getArgumentExpression()
-            ?.text
-            ?.let {
-                PLACEHOLDER.find(it)
-            }
-            ?.groupValues
-            ?.get(1)
-        return key == null || FRAMEWORK_KEY_PREFIXES.none(key::startsWith)
+        val keys = PLACEHOLDER.findAll(valueArguments.firstOrNull()?.getArgumentExpression()?.text.orEmpty())
+            .map {
+                it.groupValues[1]
+            }.toList()
+        return keys.isEmpty() || keys.any { key ->
+            FRAMEWORK_KEY_PREFIXES.none(key::startsWith)
+        }
     }
 
     private fun KtParameter.isRawIdentifier(): Boolean {
         val parameterName = name ?: return false
-        val type = typeReference?.text?.replace(" ", "") ?: return false
-        val owner = ownerFunction ?: return false
-        return !owner.hasModifier(KtTokens.PRIVATE_KEYWORD) && IDENTIFIER_NAME.matches(parameterName) && type in RAW_IDENTIFIER_TYPES
+        val type = typeReference?.text?.replace(WHITESPACE, "")?.replace(KOTLIN_PACKAGE, "") ?: return false
+        val owner = ownerFunction as? KtNamedFunction ?: return false
+        val exposed = !owner.isLocal && !owner.hasModifier(KtTokens.PRIVATE_KEYWORD)
+        return exposed && IDENTIFIER_NAME.matches(parameterName) && type in RAW_IDENTIFIER_TYPES
     }
 
     private fun violation(
@@ -130,6 +130,8 @@ internal class KotlinSourceRules : AutoCloseable {
         val FRAMEWORK_KEY_PREFIXES = listOf("spring.", "local.")
         val PLACEHOLDER = Regex("""\$\{([^}:]+)""")
         val IDENTIFIER_NAME = Regex("""(id|ids|[a-z][A-Za-z]*Ids?)""")
+        val WHITESPACE = Regex("""\s+""")
+        val KOTLIN_PACKAGE = Regex("""kotlin\.(collections\.)?""")
         val RAW_IDENTIFIER_TYPES = setOf("String", "String?", "List<String>", "Set<String>", "Collection<String>")
     }
 }

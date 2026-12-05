@@ -21,6 +21,22 @@ test('accepts placed docs with resolvable relative links', () => {
   }, ['ws/main.go', 'docs/benchmarks/2026-11-27-presence.html']), [])
 })
 
+test('reads reference links, ignores code examples and resolves paths without queries', () => {
+  assert.deepEqual(check({
+    'README.md': [
+      '[Scripts](package.json?plain=1#L2) and `[inline](missing.md)`.',
+      '```md',
+      '[Example](missing.md)',
+      '```',
+      '[guide]: docs/missing.md',
+      '[bad](docs/%E0%A4%A.md)',
+    ].join('\n'),
+  }, ['package.json']), [
+    'README.md:5:1: broken link to docs/missing.md',
+    'README.md:6:1: fix the percent-encoding in docs/%E0%A4%A.md',
+  ])
+})
+
 test('rejects research notes, reports and other unplaced markdown', () => {
   assert.deepEqual(check({
     'docs/research/options.md': 'notes',

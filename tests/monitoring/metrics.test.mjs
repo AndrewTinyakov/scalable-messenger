@@ -10,15 +10,20 @@ test('dashboards and alerts query only metrics that the services register', () =
   assert.deepEqual(unregisteredMetrics(queried, registered), []);
 });
 
-test('gateway metrics match their registered names, histogram series included', () => {
+test('queried series must match the registered meter type', () => {
   const queried = new Map([
     ['messenger_ws_connections', ['a.json']],
     ['messenger_ws_command_queue_wait_seconds_bucket', ['a.json']],
+    ['messenger_database_query_seconds_bucket', ['a.json']],
     ['messenger_ws_connectionz', ['a.json']],
+    ['messenger_ws_connections_count', ['a.json']],
+    ['messenger_database_query_secodns_bucket', ['a.json']],
     ['messenger_history_body_bytes_total', ['b.json']],
   ]);
   assert.deepEqual(unregisteredMetrics(queried, registered), [
     'messenger_ws_connectionz in a.json',
+    'messenger_ws_connections_count in a.json',
+    'messenger_database_query_secodns_bucket in a.json',
     'messenger_history_body_bytes_total in b.json',
   ]);
 });

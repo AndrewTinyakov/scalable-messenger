@@ -39,7 +39,7 @@ Check load balancer reachability and TLS after deployment.
 ## Ordered send envelopes
 
 1. Deploy envelope-aware processors on every send partition, including any processors that can start during a rollback window.
-2. Enable `WS_SEND_BATCH_MAX_ITEMS` on the gateways and restart them.
+2. Set `WS_SEND_BATCH_MAX_ITEMS` to a value from 8 to 16 on the gateways and restart them. The default 0 keeps single sends; other values fail gateway startup.
 3. Deploy the client that offers the envelope capability. It can also deploy earlier because it falls back to single sends.
 
 To roll back, set `WS_SEND_BATCH_MAX_ITEMS=0` and restart the gateways. Confirm that `messenger_ws_send_batch_items_count` stops rising, then drain every send partition and the dead-letter queue, including delayed and unacknowledged deliveries, before reverting processors. Older processors cannot decode an envelope or record rejection for its exhausted items.

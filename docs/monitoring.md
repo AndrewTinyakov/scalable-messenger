@@ -67,7 +67,7 @@ Subscribe replay counts recipient queue admissions. Continuity replay counts roo
 
 Size Redis maxmemory and container memory together. Leave headroom for object overhead, cluster buffers and the process. Keep `noeviction` to preserve security and admission leases, and keep memory and publication alerts enabled. Refused Redis writes can increase SQL backlog. [Deployment](../compose.yaml) · [Alerts](../deploy/prometheus/alerts.yaml)
 
-The publisher's application configuration sets the room history cap to 1,000 entries. Estimate coverage using the deployed configuration, event rate and payload size. A room can exhaust an entry or byte budget before its time window. The gateway can fall back to SQL with a longer history still in Redis. Correlate fallback, SQL page volume and pending ACK age. [Publisher settings](../kotlin/outbox-publisher/src/main/resources/application.yaml)
+Estimate room history coverage from the publisher's configured cap, event rate and payload size. A room can exhaust an entry or byte budget before its time window. The gateway can fall back to SQL with a longer history still in Redis. Correlate fallback, SQL page volume and pending ACK age. [Publisher settings](../kotlin/outbox-publisher/src/main/resources/application.yaml)
 
 For upgrades from before stream byte accounting, coordinate publisher rollout. Resetting old streams can temporarily increase SQL recovery.
 

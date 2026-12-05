@@ -30,10 +30,8 @@ test('replica alerts use the recorded minimums', () => {
     [...alertExpression('MessengerReplicaMissing').matchAll(/count\(up\{job="([^"]+)"\}\) or vector\(0\)\) < (\d+)/g)]
       .map(([, job, minimum]) => [job, Number(minimum)]),
   );
-  assert.ok(Object.keys(thresholds).length > 0);
-  for (const [job, minimum] of Object.entries(thresholds)) {
-    assert.equal(minimum, minimums[job], `MessengerReplicaMissing threshold for ${job}`);
-  }
+  const applicationJobs = ['api', 'command-processor', 'outbox-publisher', 'ws'];
+  assert.deepEqual(thresholds, Object.fromEntries(applicationJobs.map((job) => [job, minimums[job]])));
 });
 
 test('target-down alert covers every scraped job except Prometheus itself', () => {

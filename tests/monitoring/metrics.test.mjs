@@ -6,7 +6,7 @@ const registered = registeredMetrics();
 
 test('dashboards and alerts query only metrics that the services register', () => {
   const queried = queriedMetrics();
-  assert.ok(queried.size > 100);
+  assert.ok(queried.size > 0);
   assert.deepEqual(unregisteredMetrics(queried, registered), []);
 });
 

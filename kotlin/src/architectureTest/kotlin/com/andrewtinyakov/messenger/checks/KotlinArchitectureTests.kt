@@ -178,22 +178,31 @@ class KotlinArchitectureTests {
     }
 
     @Test
-    fun `each monitoring package records through one metrics class`() {
+    fun `each feature records through one metrics class per module`() {
         val invalid = production.classes()
             .filter {
                 it.name.endsWith("Metrics")
             }
-            .groupBy {
-                "${File(it.containingFile.path).parentFile.canonicalFile.relativeTo(repository).invariantSeparatorsPath}/"
+            .groupBy { clazz ->
+                val module = clazz.containingFile.relativePath().split('/')[1]
+                val parts = clazz.containingFile.packageParts.orEmpty()
+                val feature = parts.take(
+                    if (parts.firstOrNull() == "infrastructure") {
+                        2
+                    } else {
+                        1
+                    },
+                ).joinToString(".")
+                "$module $feature"
             }
             .filterValues {
                 it.size > 1
             }
-            .map { (directory, classes) ->
+            .map { (owner, classes) ->
                 val names = classes.map {
                     it.name
                 }.sorted()
-                "$directory: $names"
+                "$owner: merge $names into one Metrics class with a method per domain event"
             }
         assertNone(invalid)
     }

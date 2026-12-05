@@ -14,6 +14,8 @@ npm ci
 portless run --name messenger --prefix '' npm run dev
 ```
 
+PostgreSQL data lives in the `postgres19-data` volume; history from the older `postgres-data` volume is not migrated.
+
 Open [Messenger](https://messenger.localhost). If the browser rejects the local HTTPS certificate, run `portless trust` on the browser host. The launcher also shares development service keys with your primary host group. Use a group whose members you trust with those keys.
 
 `--prefix ''` keeps `https://messenger.localhost` inside a Git worktree. To run a second stack from another worktree, give its `.env` a unique `COMPOSE_PROJECT_NAME`, a matching `MESSENGER_CLIENT_ORIGIN` such as `https://feature.messenger.localhost`, and unused host ports and Compose subnets, then run `scripts/dev-up.sh` there. Alias `api.feature.messenger` and `ws.feature.messenger` to its ports, set `VITE_API_BASE_URL` and `VITE_WS_URL` to those aliases, and use `--prefix feature`.

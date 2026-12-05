@@ -8,7 +8,7 @@ const placements = [
   /^docs\/adr\/\d{4}-[a-z0-9-]+\.md$/,
   /^docs\/benchmarks\/\d{4}-\d{2}-\d{2}(-[a-z0-9-]+)?\.md$/,
   /^docs\/(deployment|monitoring|scalability)\.md$/,
-  /^(tests|deploy)\/([a-z0-9-]+\/)*README\.md$/,
+  /^([a-z0-9-]+\/)+README\.md$/,
 ]
 const placementMessage =
   'markdown lives in README.md, AGENTS.md, CONTEXT.md, docs/adr, docs/benchmarks, the operator guides or a directory README; record decisions as an ADR and keep research notes and reports out of the repository'

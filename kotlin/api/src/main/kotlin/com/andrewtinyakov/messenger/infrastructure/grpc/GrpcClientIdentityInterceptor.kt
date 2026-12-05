@@ -16,7 +16,9 @@ class GrpcClientIdentityInterceptor(
     private val allowedClientIdentity: String,
 ) : ServerInterceptor {
     init {
-        require(allowedClientIdentity.isNotBlank()) { "Allowed gRPC client identity must be set" }
+        require(allowedClientIdentity.isNotBlank()) {
+            "Allowed gRPC client identity must be set"
+        }
     }
 
     override fun <ReqT : Any, RespT : Any> interceptCall(
@@ -31,7 +33,9 @@ class GrpcClientIdentityInterceptor(
             null
         }
         val authorized = try {
-            certificate?.subjectAlternativeNames?.any { it[0] == URI_SUBJECT_ALTERNATIVE_NAME && it[1] == allowedClientIdentity } == true
+            certificate?.subjectAlternativeNames?.any {
+                it[0] == URI_SUBJECT_ALTERNATIVE_NAME && it[1] == allowedClientIdentity
+            } == true
         } catch (_: CertificateParsingException) {
             false
         }

@@ -61,25 +61,44 @@ class ChannelAuthorizationTests
             val channel = groupChannel(newId())
             assertStatus(Status.Code.INVALID_ARGUMENT, viewer.session.sessionId.value, listOf(channel, channel))
             assertStatus(Status.Code.INVALID_ARGUMENT, viewer.session.sessionId.value, listOf("group:${newId()}:live"))
-            assertStatus(Status.Code.INVALID_ARGUMENT, viewer.session.sessionId.value, List(101) { groupChannel(newId()) })
+            assertStatus(
+                Status.Code.INVALID_ARGUMENT,
+                viewer.session.sessionId.value,
+                List(101) {
+                    groupChannel(newId())
+                },
+            )
             authentication.logout(viewer.token)
             assertStatus(Status.Code.UNAUTHENTICATED, viewer.session.sessionId.value, listOf(channel))
         }
 
         private fun credentials() = authentication.register("latest_${newId().lowercase()}", "test-password")
 
-        private fun groupChannel(chatId: String) = "group:$chatId:latest"
+        private fun groupChannel(
+            chatId: String,
+        ) = "group:$chatId:latest"
 
-        private fun call(session: String, channels: List<String>) = RecordingObserver<AuthorizeChannelsResponse>().also {
-            authorization.authorizeChannels(
-                AuthorizeChannelsRequest.newBuilder().setSessionId(session).addAllChannels(channels).build(),
-                it,
-            )
-        }
+        private fun call(
+            session: String,
+            channels: List<String>,
+        ) = RecordingObserver<AuthorizeChannelsResponse>()
+            .also {
+                authorization.authorizeChannels(
+                    AuthorizeChannelsRequest.newBuilder().setSessionId(session).addAllChannels(channels).build(),
+                    it,
+                )
+            }
 
-        private fun authorize(session: String, channels: List<String>) = call(session, channels).require().authorizedChannelsList
+        private fun authorize(
+            session: String,
+            channels: List<String>,
+        ) = call(session, channels).require().authorizedChannelsList
 
-        private fun assertStatus(code: Status.Code, session: String, channels: List<String>) {
+        private fun assertStatus(
+            code: Status.Code,
+            session: String,
+            channels: List<String>,
+        ) {
             assertEquals(code, Status.fromThrowable(requireNotNull(call(session, channels).error)).code)
         }
     }

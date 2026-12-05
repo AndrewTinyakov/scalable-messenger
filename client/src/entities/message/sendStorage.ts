@@ -70,33 +70,145 @@ export function retainSends(sends: PendingSend[]): PendingSend[] {
   )
 }
 
-export function readStoredSends(storage: Pick<Storage, 'getItem'>, key: string): PendingSend[] {
+export const SEND_SNAPSHOT_VERSION = 2
+const MAX_RETIRED_SENDS = 512
+
+export type SendStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & {
+  keys(): string[]
+}
+
+export interface SendSnapshot {
+  sends: PendingSend[]
+  retired: string[]
+  legacyImports: string[]
+  discardedTargets: [string, number][]
+  legacyArray?: true
+}
+
+function isDiscardedTarget(value: unknown): value is [string, number] {
+  if (!Array.isArray(value) || value.length !== 2) return false
+  const [target, cutoff] = value
+  return (
+    (isId(target) ||
+      (typeof target === 'string' && target.startsWith('draft:') && isId(target.slice(6)))) &&
+    typeof cutoff === 'number' &&
+    Number.isSafeInteger(cutoff) &&
+    cutoff >= 0
+  )
+}
+
+function storedSends(parsed: unknown): PendingSend[] {
+  if (!Array.isArray(parsed)) return []
+  const seen = new Set<string>()
+  return retainSends(
+    parsed.filter(isStoredSend).filter((send) => {
+      if (send.status === 'saved' || seen.has(send.requestId)) return false
+      seen.add(send.requestId)
+      return true
+    }),
+  )
+}
+
+export function readSendSnapshot(
+  storage: Pick<Storage, 'getItem'>,
+  key: string,
+): SendSnapshot | null {
   try {
     const value = storage.getItem(key)
-    const parsed: unknown = value ? JSON.parse(value) : []
-    if (!Array.isArray(parsed)) return []
-    const seen = new Set<string>()
-    let unresolved = 0
-    return retainSends(
-      parsed.filter(isStoredSend).filter((send) => {
-        if (send.status === 'saved') return false
-        if (seen.has(send.requestId)) return false
-        if (send.status !== 'rejected' && ++unresolved > MAX_UNRESOLVED_SENDS) return false
-        seen.add(send.requestId)
-        return true
-      }),
-    )
+    if (!value) return null
+    const parsed: unknown = JSON.parse(value)
+    if (Array.isArray(parsed)) {
+      const sends = storedSends(parsed)
+      return {
+        sends,
+        retired: [],
+        legacyImports: sends.map((send) => send.requestId),
+        discardedTargets: [],
+        legacyArray: true,
+      }
+    }
+    if (!isRecord(parsed) || parsed.version !== SEND_SNAPSHOT_VERSION) return null
+    return {
+      sends: storedSends(parsed.sends),
+      retired: Array.isArray(parsed.retired)
+        ? parsed.retired.filter(isId).slice(-MAX_RETIRED_SENDS)
+        : [],
+      legacyImports: Array.isArray(parsed.legacyImports) ? parsed.legacyImports.filter(isId) : [],
+      discardedTargets: Array.isArray(parsed.discardedTargets)
+        ? parsed.discardedTargets.filter(isDiscardedTarget)
+        : [],
+    }
   } catch {
-    return []
+    return null
   }
 }
 
-export function writeStoredSends(
-  storage: Pick<Storage, 'setItem'>,
+export function writeSendSnapshot(
+  storage: Pick<Storage, 'setItem' | 'removeItem'>,
   key: string,
-  sends: PendingSend[],
-): void {
+  snapshot: SendSnapshot,
+): boolean {
   try {
-    storage.setItem(key, JSON.stringify(sends.filter((send) => send.status !== 'saved')))
-  } catch {}
+    const sends = snapshot.sends.filter((send) => send.status !== 'saved')
+    if (snapshot.legacyArray) storage.setItem(key, JSON.stringify(sends))
+    else if (
+      !sends.length &&
+      !snapshot.retired.length &&
+      !snapshot.legacyImports.length &&
+      !snapshot.discardedTargets.length
+    )
+      storage.removeItem(key)
+    else
+      storage.setItem(key, JSON.stringify({ ...snapshot, version: SEND_SNAPSHOT_VERSION, sends }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function clearSendSnapshot(storage: SendStorage, key: string): boolean {
+  try {
+    storage.removeItem(key)
+    return true
+  } catch {
+    try {
+      storage.setItem(
+        key,
+        JSON.stringify({
+          version: SEND_SNAPSHOT_VERSION,
+          sends: [],
+          retired: [],
+          legacyImports: [],
+          discardedTargets: [],
+        }),
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+export function retire(retired: string[], requestIds: Iterable<string>): string[] {
+  const next = [...retired]
+  const known = new Set(next)
+  for (const requestId of requestIds)
+    if (!known.has(requestId)) {
+      known.add(requestId)
+      next.push(requestId)
+    }
+  return next.slice(-MAX_RETIRED_SENDS)
+}
+
+export function mergeByCreation(own: PendingSend[], adopted: PendingSend[]): PendingSend[] {
+  const merged: PendingSend[] = []
+  let left = 0
+  let right = 0
+  while (left < own.length && right < adopted.length)
+    merged.push(
+      Date.parse(adopted[right].createdAt) < Date.parse(own[left].createdAt)
+        ? adopted[right++]
+        : own[left++],
+    )
+  return [...merged, ...own.slice(left), ...adopted.slice(right)]
 }

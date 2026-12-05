@@ -11,12 +11,16 @@ import org.junit.jupiter.api.Test
 import java.time.Duration
 
 class CommandMetricsTests {
-    private val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT).apply {
-        config().meterFilter(object : MeterFilter {
-            override fun configure(id: Meter.Id, config: DistributionStatisticConfig): DistributionStatisticConfig =
-                DistributionStatisticConfig.builder().percentilesHistogram(true).build().merge(config)
-        })
-    }
+    private val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+        .apply {
+            config().meterFilter(object : MeterFilter {
+                override fun configure(
+                    id: Meter.Id,
+                    config: DistributionStatisticConfig,
+                ): DistributionStatisticConfig =
+                    DistributionStatisticConfig.builder().percentilesHistogram(true).build().merge(config)
+            })
+        }
     private val metrics = CommandMetrics(registry)
 
     @Test
@@ -88,8 +92,12 @@ class CommandMetricsTests {
         )
     }
 
-    private fun assertScraped(vararg samples: String) {
+    private fun assertScraped(
+        vararg samples: String,
+    ) {
         val scrape = registry.scrape().lineSequence().toSet()
-        samples.forEach { sample -> assertTrue(sample in scrape, "missing $sample") }
+        samples.forEach { sample ->
+            assertTrue(sample in scrape, "missing $sample")
+        }
     }
 }

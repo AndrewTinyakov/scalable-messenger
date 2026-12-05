@@ -51,8 +51,12 @@ class MessageSendServiceTests
             )
 
             invalid.forEach { malformed ->
-                assertThrows(IllegalArgumentException::class.java) { service.process(malformed) }
-                assertThrows(IllegalArgumentException::class.java) { service.rejectExhausted(malformed) }
+                assertThrows(IllegalArgumentException::class.java) {
+                    service.process(malformed)
+                }
+                assertThrows(IllegalArgumentException::class.java) {
+                    service.rejectExhausted(malformed)
+                }
             }
 
             assertEquals(SendLookupStatus.UNKNOWN, messageSendStatusService.status(UserId(sender), RequestId(requestId)).status)
@@ -106,7 +110,9 @@ class MessageSendServiceTests
             val body = "quoted ' body \\ 🦊\nsecond line"
             val send = command(sender, request, body, chat = chat)
             try {
-                assertThrows(RuntimeException::class.java) { service.process(send) }
+                assertThrows(RuntimeException::class.java) {
+                    service.process(send)
+                }
                 assertEquals(0, db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat)))
                 assertEquals(
                     0,
@@ -163,8 +169,12 @@ class MessageSendServiceTests
         fun `opposite first sends share one direct chat`() {
             val left = user("direct-left")
             val right = user("direct-right")
-            val first = concurrently { service.process(command(left, newId(), "from left", recipient = right)) }
-            val second = concurrently { service.process(command(right, newId(), "from right", recipient = left)) }
+            val first = concurrently {
+                service.process(command(left, newId(), "from left", recipient = right))
+            }
+            val second = concurrently {
+                service.process(command(right, newId(), "from right", recipient = left))
+            }
             CompletableFuture.allOf(first, second).join()
 
             val pair = listOf(left, right).sorted().joinToString(":")
@@ -185,11 +195,12 @@ class MessageSendServiceTests
             val chat = chatService.createGroup(UserId(owner), "Group", listOf(member).map(::UserId))
             val requestId = newId()
 
-            listOf(" " to SendRejectionReason.EMPTY_BODY, "x".repeat(4001) to SendRejectionReason.BODY_TOO_LONG).forEach { (body, reason) ->
-                val invalidRequest = newId()
-                service.process(command(member, invalidRequest, body, chat = chat.id))
-                assertEquals(reason, messageSendStatusService.status(UserId(member), RequestId(invalidRequest)).reason)
-            }
+            listOf(" " to SendRejectionReason.EMPTY_BODY, "x".repeat(4001) to SendRejectionReason.BODY_TOO_LONG)
+                .forEach { (body, reason) ->
+                    val invalidRequest = newId()
+                    service.process(command(member, invalidRequest, body, chat = chat.id))
+                    assertEquals(reason, messageSendStatusService.status(UserId(member), RequestId(invalidRequest)).reason)
+                }
             chatMembershipService.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
             service.process(command(member, requestId, "after removal", chat = chat.id))
 
@@ -256,18 +267,32 @@ class MessageSendServiceTests
             service.process(command(owner, target, "target", chat = chat))
             val targetId = messageSendStatusService.status(UserId(owner), RequestId(target)).messageId!!
 
-            fun replyAndForward(sender: String, body: String, chatId: String = chat) =
+            fun replyAndForward(
+                sender: String,
+                body: String,
+                chatId: String = chat,
+            ) =
                 command(sender, newId(), body, chat = chatId).copy(
                     replyToMessageId = targetId,
                     forwardFromChatId = chat,
                     forwardFromMessageId = targetId,
                 )
 
-            assertRejectedAlike(SendRejectionReason.EMPTY_BODY) { replyAndForward(member, " ") }
-            assertRejectedAlike(SendRejectionReason.BODY_TOO_LONG) { replyAndForward(outsider, "x".repeat(4001)) }
-            assertRejectedAlike(SendRejectionReason.CHAT_NOT_FOUND) { replyAndForward(member, "missing chat", chatId = newId()) }
-            assertRejectedAlike(SendRejectionReason.NOT_A_MEMBER) { replyAndForward(outsider, "outsider") }
-            assertRejectedAlike(SendRejectionReason.INVALID_FORWARD_SOURCE) { replyAndForward(member, "both references") }
+            assertRejectedAlike(SendRejectionReason.EMPTY_BODY) {
+                replyAndForward(member, " ")
+            }
+            assertRejectedAlike(SendRejectionReason.BODY_TOO_LONG) {
+                replyAndForward(outsider, "x".repeat(4001))
+            }
+            assertRejectedAlike(SendRejectionReason.CHAT_NOT_FOUND) {
+                replyAndForward(member, "missing chat", chatId = newId())
+            }
+            assertRejectedAlike(SendRejectionReason.NOT_A_MEMBER) {
+                replyAndForward(outsider, "outsider")
+            }
+            assertRejectedAlike(SendRejectionReason.INVALID_FORWARD_SOURCE) {
+                replyAndForward(member, "both references")
+            }
             assertRejectedAlike(SendRejectionReason.INVALID_REPLY_TARGET) {
                 command(member, newId(), "missing reply", chat = chat).copy(replyToMessageId = newId())
             }
@@ -282,9 +307,15 @@ class MessageSendServiceTests
             val recipient = user("direct-invalid-recipient")
             val pair = listOf(sender, recipient).sorted().joinToString(":")
 
-            assertRejectedAlike(SendRejectionReason.INVALID_RECIPIENT) { command(sender, newId(), "self", recipient = sender) }
-            assertRejectedAlike(SendRejectionReason.RECIPIENT_NOT_FOUND) { command(sender, newId(), "nobody", recipient = newId()) }
-            assertRejectedAlike(SendRejectionReason.EMPTY_BODY) { command(sender, newId(), " ", recipient = recipient) }
+            assertRejectedAlike(SendRejectionReason.INVALID_RECIPIENT) {
+                command(sender, newId(), "self", recipient = sender)
+            }
+            assertRejectedAlike(SendRejectionReason.RECIPIENT_NOT_FOUND) {
+                command(sender, newId(), "nobody", recipient = newId())
+            }
+            assertRejectedAlike(SendRejectionReason.EMPTY_BODY) {
+                command(sender, newId(), " ", recipient = recipient)
+            }
             assertRejectedAlike(SendRejectionReason.INVALID_REPLY_TARGET) {
                 command(sender, newId(), "reply", recipient = recipient).copy(replyToMessageId = newId())
             }
@@ -297,14 +328,18 @@ class MessageSendServiceTests
             assertEquals(0, db.fetchCount(CHATS, CHATS.DIRECT_PAIR_KEY.eq(pair)))
         }
 
-        private fun assertRejectedAlike(reason: SendRejectionReason, send: () -> SendMessageCommandV1) {
+        private fun assertRejectedAlike(
+            reason: SendRejectionReason,
+            send: () -> SendMessageCommandV1,
+        ) {
             val single = send()
             val batched = send()
             assertEquals(CommandResult.REJECTED, service.process(single))
             assertEquals(listOf(CommandResult.REJECTED), batches.process(listOf(batched)))
-            listOf(single, batched).forEach { command ->
-                assertEquals(reason, messageSendStatusService.status(UserId(command.senderId), RequestId(command.requestId)).reason)
-            }
+            listOf(single, batched)
+                .forEach { command ->
+                    assertEquals(reason, messageSendStatusService.status(UserId(command.senderId), RequestId(command.requestId)).reason)
+                }
         }
 
         @Test

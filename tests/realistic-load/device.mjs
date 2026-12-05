@@ -105,6 +105,7 @@ export class Device {
   connectionWork = Promise.resolve();
   sessionWork = Promise.resolve();
   connectionRevision = 0;
+  connectionRecovery = new AbortController();
   appRevision = 0;
   rosterRevision = 0;
   dirtyRosters = new WeakSet();
@@ -601,8 +602,9 @@ export class Device {
     return next;
   }
 
-  connect(revision = this.connectionRevision) {
+  connect(revision = this.connectionRevision, capacitySignal = this.connectionRecovery.signal) {
     return this.connectionChange(async () => {
+      capacitySignal.throwIfAborted();
       check(revision === this.connectionRevision, 'socketClosed');
       if (this.socket) {
         this.connection++;
@@ -615,6 +617,8 @@ export class Device {
         const closing = this.socket.close();
         this.reportConnectionPhase();
         await closing;
+        this.socket = null;
+        capacitySignal.throwIfAborted();
       }
       const socket = new Socket(this.state.http, this.credentials, frame => {
         if (this.socket === socket && revision === this.connectionRevision) this.onFrame(frame);
@@ -626,9 +630,11 @@ export class Device {
         this.reportConnectionPhase();
       };
       try {
-        await socket.open(advance);
+        await socket.open(capacitySignal, advance);
+        capacitySignal.throwIfAborted();
         check(revision === this.connectionRevision, 'socketClosed');
         if (!this.foreground) this.send({ type: 'activity', active: false, visible: false });
+        this.subscribe(this.selected);
         this.reportConnectionPhase();
         for (const ready of this.connectionWaiters) ready();
       } catch (error) {
@@ -643,8 +649,14 @@ export class Device {
     });
   }
 
+  cancelConnectionRecovery() {
+    this.connectionRecovery.abort(new Fault('socketClosed'));
+    this.connectionRecovery = new AbortController();
+  }
+
   disconnect() {
     this.connectionRevision++;
+    this.cancelConnectionRecovery();
     this.connection++;
     this.socket?.retire?.();
     this.endSelection();
@@ -662,16 +674,19 @@ export class Device {
 
   async startup(restore, started, revision = this.connectionRevision) {
     check(revision === this.connectionRevision, 'socketClosed');
+    const capacitySignal = this.connectionRecovery.signal;
     this.phase = 'opening';
     this.foreground = true;
     if (restore) {
-      const result = await this.get('/auth/session');
+      const result = await this.state.http.request(this.credentials, '/auth/session', 'GET', undefined, { capacitySignal });
+      capacitySignal.throwIfAborted();
       check(result?.userId === this.credentials.userId && result.deviceId === this.credentials.deviceId, 'wrongSession');
     }
     await join([
       this.refreshDirectory().then(() => this.state.metrics.observe('appOpen.sidebarReady', performance.now() - started)),
-      this.connect(revision),
+      this.connect(revision, capacitySignal),
     ]);
+    capacitySignal.throwIfAborted();
     check(revision === this.connectionRevision, 'socketClosed');
     this.phase = 'open';
     this.refreshPresence();

@@ -25,15 +25,27 @@ class GroupCompletionTests {
                 check(release.await(5, TimeUnit.SECONDS))
             }
         }
-        val rooms = List(4) { listOf(EventId(newId())) }
-        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
-            val first = executor.submit { completion.complete(rooms[0]) }
-            assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
-            val others = rooms.drop(1).map { room -> executor.submit { completion.complete(room) } }
-            Thread.sleep(100)
-            release.countDown()
-            (listOf(first) + others).forEach { it.get(5, TimeUnit.SECONDS) }
+        val rooms = List(4) {
+            listOf(EventId(newId()))
         }
+        Executors.newVirtualThreadPerTaskExecutor()
+            .use { executor ->
+                val first = executor.submit {
+                    completion.complete(rooms[0])
+                }
+                assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
+                val others = rooms.drop(1)
+                    .map { room ->
+                        executor.submit {
+                            completion.complete(room)
+                        }
+                    }
+                Thread.sleep(100)
+                release.countDown()
+                (listOf(first) + others).forEach {
+                    it.get(5, TimeUnit.SECONDS)
+                }
+            }
         assertEquals(listOf(rooms[0].toSet(), rooms.drop(1).flatten().toSet()), commits.toList())
     }
 
@@ -51,18 +63,28 @@ class GroupCompletionTests {
                 check(blocker.await(5, TimeUnit.SECONDS))
                 return@GroupCompletion
             }
-            check(lost !in ids) { "Lease lost" }
+            check(lost !in ids) {
+                "Lease lost"
+            }
             committed.addAll(ids)
         }
-        val first = CompletableFuture.runAsync { completion.complete(listOf(blockerId)) }
+        val first = CompletableFuture.runAsync {
+            completion.complete(listOf(blockerId))
+        }
         assertTrue(blocked.await(2, TimeUnit.SECONDS))
-        val failing = CompletableFuture.runAsync { completion.complete(listOf(lost)) }
-        val succeeding = CompletableFuture.runAsync { completion.complete(listOf(healthy)) }
+        val failing = CompletableFuture.runAsync {
+            completion.complete(listOf(lost))
+        }
+        val succeeding = CompletableFuture.runAsync {
+            completion.complete(listOf(healthy))
+        }
         Thread.sleep(100)
         blocker.countDown()
         first.get(5, TimeUnit.SECONDS)
         succeeding.get(5, TimeUnit.SECONDS)
-        assertThrows(Exception::class.java) { failing.get(5, TimeUnit.SECONDS) }
+        assertThrows(Exception::class.java) {
+            failing.get(5, TimeUnit.SECONDS)
+        }
         assertEquals(listOf(healthy), committed.toList())
     }
 }

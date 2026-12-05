@@ -9,6 +9,10 @@ data class PasswordProperties(
 ) {
     init {
         require(idForEncode in pbkdf2)
-        require(pbkdf2.keys.all { it.isNotBlank() && it != "bcrypt" && '{' !in it && '}' !in it })
+        require(
+            pbkdf2.keys.all {
+                it.isNotBlank() && it != "bcrypt" && '{' !in it && '}' !in it
+            },
+        )
     }
 }

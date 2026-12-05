@@ -48,19 +48,44 @@ class TelegramFeatureHttpTests
         fun `pinned chats lead the first page in rank order and reorder only the current set`() {
             val owner = account()
             val member = account()
-            val groups = (1..4).map { chats.createGroup(UserId(owner.first), "Pins $it", listOf(member.first).map(::UserId)).id }
+            val groups = (1..4).map {
+                chats.createGroup(UserId(owner.first), "Pins $it", listOf(member.first).map(::UserId)).id
+            }
             assertEquals(listOf(groups[0]), ids(request("/${groups[0]}/pin", owner.second, "PUT")))
             assertEquals(listOf(groups[2], groups[0]), ids(request("/${groups[2]}/pin", owner.second, "PUT")))
             assertEquals(listOf(groups[2], groups[0]), ids(request("/${groups[2]}/pin", owner.second, "PUT")))
             assertEquals(1, outbox(owner.first, "chat_preferences_changed", groups[2]))
 
             val first = page("?limit=1", owner.second)
-            assertEquals(listOf(groups[2], groups[0], groups[3]), first.path("chats").toList().map { it.path("id").stringValue() })
-            assertEquals(listOf(1, 2), first.path("chats").toList().take(2).map { it.path("pinnedRank").intValue() })
+            assertEquals(
+                listOf(groups[2], groups[0], groups[3]),
+                first.path("chats").toList()
+                    .map {
+                        it.path("id").stringValue()
+                    },
+            )
+            assertEquals(
+                listOf(1, 2),
+                first.path("chats").toList().take(2)
+                    .map {
+                        it.path("pinnedRank").intValue()
+                    },
+            )
             assertFalse(first.path("chats")[2].has("pinnedRank"))
             val second = page("?limit=10&cursor=${first.path("nextCursor").stringValue()}", owner.second)
-            assertEquals(listOf(groups[1]), second.path("chats").toList().map { it.path("id").stringValue() })
-            assertTrue(page("", member.second).path("chats").toList().none { it.has("pinnedRank") })
+            assertEquals(
+                listOf(groups[1]),
+                second.path("chats").toList()
+                    .map {
+                        it.path("id").stringValue()
+                    },
+            )
+            assertTrue(
+                page("", member.second).path("chats").toList()
+                    .none {
+                        it.has("pinnedRank")
+                    },
+            )
 
             val reordered = request("/pinned", owner.second, "PUT", """{"chatIds":["${groups[0]}","${groups[2]}"]}""")
             assertEquals(listOf(groups[0], groups[2]), ids(reordered))
@@ -78,7 +103,10 @@ class TelegramFeatureHttpTests
             val groups = (1..11).map {
                 chats.createGroup(UserId(owner.first), "Limit $it", listOf(member.first).map(::UserId)).id
             }
-            groups.take(10).forEach { assertEquals(200, request("/$it/pin", owner.second, "PUT").statusCode()) }
+            groups.take(10)
+                .forEach {
+                    assertEquals(200, request("/$it/pin", owner.second, "PUT").statusCode())
+                }
             assertEquals(409, request("/${groups[10]}/pin", owner.second, "PUT").statusCode())
             val hidden =
                 request("/${groups[9]}/deletions", owner.second, "POST", """{"requestId":"${newId()}","scope":"SELF","target":"CHAT"}""")
@@ -133,14 +161,33 @@ class TelegramFeatureHttpTests
             assertEquals(204, request("/$direct/pins/$third", bob.second, "PUT", """{"scope":"EVERYONE"}""").statusCode())
             val alicePins = json(request("/$direct/pins", alice.second))
             assertEquals(2, alicePins.path("totalCount").intValue())
-            assertEquals(listOf(third, first), alicePins.path("pins").toList().map { it.path("message").path("id").stringValue() })
-            assertEquals(listOf("EVERYONE", "SELF"), alicePins.path("pins").toList().map { it.path("scope").stringValue() })
-            assertEquals(listOf(third, first), alicePins.path("pinnedMessageIds").toList().map { it.stringValue() })
+            assertEquals(
+                listOf(third, first),
+                alicePins.path("pins").toList()
+                    .map {
+                        it.path("message").path("id").stringValue()
+                    },
+            )
+            assertEquals(
+                listOf("EVERYONE", "SELF"),
+                alicePins.path("pins").toList()
+                    .map {
+                        it.path("scope").stringValue()
+                    },
+            )
+            assertEquals(
+                listOf(third, first),
+                alicePins.path("pinnedMessageIds").toList()
+                    .map {
+                        it.stringValue()
+                    },
+            )
             assertEquals(
                 listOf(third),
-                json(request("/$direct/pins", bob.second)).path("pins").toList().map {
-                    it.path("message").path("id").stringValue()
-                },
+                json(request("/$direct/pins", bob.second)).path("pins").toList()
+                    .map {
+                        it.path("message").path("id").stringValue()
+                    },
             )
             assertEquals(2, outbox(alice.first, "pins_changed", direct, user = true))
             assertEquals(1, outbox(bob.first, "pins_changed", direct, user = true))
@@ -204,7 +251,9 @@ class TelegramFeatureHttpTests
             val owner = account()
             val member = account()
             val group = chats.createGroup(UserId(owner.first), "Pin cap", listOf(member.first).map(::UserId)).id
-            repeat(201) { sends.process(command(owner.first, newId(), "message $it", chat = group)) }
+            repeat(201) {
+                sends.process(command(owner.first, newId(), "message $it", chat = group))
+            }
             db.insertInto(MESSAGE_PINS, MESSAGE_PINS.CHAT_ID, MESSAGE_PINS.SEQUENCE).select(
                 db.select(MESSAGES.CHAT_ID, MESSAGES.SEQUENCE).from(MESSAGES)
                     .where(MESSAGES.CHAT_ID.eq(group), MESSAGES.SEQUENCE.le(200L)),
@@ -220,35 +269,63 @@ class TelegramFeatureHttpTests
             assertEquals(pinned, page.path("pinnedMessageIds").toList().last().stringValue())
         }
 
-        private fun outbox(target: String, type: String, chatId: String, user: Boolean = true): Int =
+        private fun outbox(
+            target: String,
+            type: String,
+            chatId: String,
+            user: Boolean = true,
+        ): Int =
             db.fetchCount(
                 MESSENGER_OUTBOX_EVENTS,
-                MESSENGER_OUTBOX_EVENTS.ROOM.eq(if (user) "user:$target" else "group:$target"),
+                MESSENGER_OUTBOX_EVENTS.ROOM.eq(
+                    if (user) {
+                        "user:$target"
+                    } else {
+                        "group:$target"
+                    },
+                ),
                 DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "type").eq(type),
                 DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "chatId").eq(chatId),
             )
 
-        private fun ids(response: HttpResponse<String>): List<String> {
+        private fun ids(
+            response: HttpResponse<String>,
+        ): List<String> {
             assertEquals(200, response.statusCode(), response.body())
-            return mapper.readTree(response.body()).path("chatIds").toList().map { it.stringValue() }
+            return mapper.readTree(response.body()).path("chatIds").toList()
+                .map {
+                    it.stringValue()
+                }
         }
 
-        private fun json(response: HttpResponse<String>): JsonNode {
+        private fun json(
+            response: HttpResponse<String>,
+        ): JsonNode {
             assertEquals(200, response.statusCode(), response.body())
             return mapper.readTree(response.body())
         }
 
-        private fun page(query: String, cookie: String): JsonNode = json(request(query, cookie))
+        private fun page(
+            query: String,
+            cookie: String,
+        ): JsonNode = json(request(query, cookie))
 
         private fun account(): Pair<String, String> {
             val registered = authentication.register("telegram_${newId()}", "long-demo-password")
             return registered.user.id.value to "__Host-messenger_session=${registered.token.value}"
         }
 
-        private fun request(path: String, cookie: String?, method: String = "GET", body: String = ""): HttpResponse<String> {
+        private fun request(
+            path: String,
+            cookie: String?,
+            method: String = "GET",
+            body: String = "",
+        ): HttpResponse<String> {
             val request = HttpRequest.newBuilder(URI.create("http://localhost:$port/api/v1/chats$path"))
                 .timeout(Duration.ofSeconds(10))
-            cookie?.let { request.header("Cookie", it) }
+            cookie?.let {
+                request.header("Cookie", it)
+            }
             if (method != "GET") {
                 request.header("Content-Type", "application/json").header("Origin", "http://localhost:5173")
                     .header("X-Messenger-CSRF", "1")

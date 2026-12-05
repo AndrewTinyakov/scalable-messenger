@@ -18,7 +18,9 @@ class PublicationHydrationMetrics(
     private val batchSize = DistributionSummary.builder("messenger.outbox.hydration.batch")
         .description("Distinct message IDs requested in each outbox hydration database batch.").register(registry)
 
-    fun batchRequested(messages: Int) = batchSize.record(messages.toDouble())
+    fun batchRequested(
+        messages: Int,
+    ) = batchSize.record(messages.toDouble())
 
     fun saved() = saved.increment()
 

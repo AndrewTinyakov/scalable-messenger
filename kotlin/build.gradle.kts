@@ -1,6 +1,8 @@
 import com.fizzpod.gradle.plugins.osvscanner.OSVScannerInstallTask
 import com.fizzpod.gradle.plugins.osvscanner.OSVScannerResolveVersionTask
 import org.cyclonedx.gradle.CyclonedxDirectTask
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 plugins {
     kotlin("jvm") version "2.3.21"
@@ -10,30 +12,72 @@ plugins {
     id("org.cyclonedx.bom") version "3.5.1"
 }
 
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+}
 
-ktlint { version.set("1.8.0") }
+val ktlintVersion = "1.8.0"
+val ktlintRules = sourceSets.create("ktlintRules")
+val ktlintRulesTest = sourceSets.create("ktlintRulesTest")
+val ktlintRulesJar = tasks.register<Jar>("ktlintRulesJar") {
+    archiveClassifier.set("ktlint-rules")
+    from(ktlintRules.output)
+}
+
+tasks.named<KotlinJvmCompile>("compileKtlintRulesKotlin") {
+    compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+}
+
+tasks.named<JavaCompile>(ktlintRules.compileJavaTaskName) {
+    options.release.set(17)
+}
+
+allprojects {
+    pluginManager.withPlugin("org.jlleitschuh.gradle.ktlint") {
+        extensions.configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
+            version.set(ktlintVersion)
+        }
+        dependencies.add("ktlintRuleset", files(ktlintRulesJar))
+    }
+}
 
 tasks.register("verifyKotlin") {
     group = "verification"
     description = "Compile, lint, and test the Kotlin applications"
     dependsOn(tasks.named("ktlintCheck"))
-    dependsOn(subprojects.map { "${it.path}:ktlintCheck" })
+    dependsOn(
+        subprojects.map {
+            "${it.path}:ktlintCheck"
+        },
+    )
     dependsOn(":command-processor:classes", ":api:test", ":outbox-publisher:test")
-    dependsOn("checkKotlinComments", "checkJooqPlainSql", "architectureTest")
+    dependsOn("checkKotlinComments", "checkJooqPlainSql", "checkJooqRepositoryMappings", "architectureTest")
 }
 
-tasks.cyclonedxDirectBom { enabled = false }
+tasks.cyclonedxDirectBom {
+    enabled = false
+}
 
 osvScanner {
     version.set("v2.7.0")
     format.set("json")
     flags.set("--no-ignore --all-packages")
     failOn.set("exit")
-    sbom.set(tasks.cyclonedxBom.flatMap { it.jsonOutput }.map { it.asFile.absolutePath })
+    sbom.set(
+        tasks.cyclonedxBom.flatMap {
+            it.jsonOutput
+        }
+            .map {
+                it.asFile.absolutePath
+            },
+    )
 }
 
-val osvScannerDirectory = layout.buildDirectory.dir(osvScanner.version.map { "osv-scanner/$it" })
+val osvScannerDirectory = layout.buildDirectory.dir(
+    osvScanner.version.map {
+        "osv-scanner/$it"
+    },
+)
 
 tasks.named<OSVScannerResolveVersionTask>("osvResolveVersion") {
     versionLocation.set(osvScannerDirectory)
@@ -43,7 +87,9 @@ tasks.named<OSVScannerInstallTask>("osvInstall") {
     osvScannerLocation.set(osvScannerDirectory)
 }
 
-tasks.named("osvSbom") { dependsOn(tasks.cyclonedxBom) }
+tasks.named("osvSbom") {
+    dependsOn(tasks.cyclonedxBom)
+}
 
 subprojects {
     extra["jackson-bom.version"] = "3.1.7"
@@ -66,6 +112,13 @@ dependencies {
     implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.21")
     testImplementation("org.junit.jupiter:junit-jupiter:6.0.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    add(ktlintRules.compileOnlyConfigurationName, "com.pinterest.ktlint:ktlint-ruleset-standard:$ktlintVersion")
+    add(ktlintRulesTest.implementationConfigurationName, files(ktlintRulesJar))
+    add(ktlintRulesTest.implementationConfigurationName, "com.pinterest.ktlint:ktlint-rule-engine:$ktlintVersion")
+    add(ktlintRulesTest.implementationConfigurationName, "com.pinterest.ktlint:ktlint-ruleset-standard:$ktlintVersion")
+    add(ktlintRulesTest.runtimeOnlyConfigurationName, "com.pinterest.ktlint:ktlint-cli:$ktlintVersion")
+    add(ktlintRulesTest.implementationConfigurationName, "org.junit.jupiter:junit-jupiter:6.0.3")
+    add(ktlintRulesTest.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")
     add(plainSqlFixture.implementationConfigurationName, "org.jooq:jooq:3.21.7")
     add(plainSqlFixture.implementationConfigurationName, "org.springframework:spring-jdbc:7.0.9")
     add(plainSqlFixture.implementationConfigurationName, "org.postgresql:postgresql:42.7.13")
@@ -79,16 +132,31 @@ dependencies {
     add(architectureTestSources.runtimeOnlyConfigurationName, "org.junit.platform:junit-platform-launcher")
 }
 
-java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+val testKtlintRules = tasks.register<Test>("testKtlintRules") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Test the repository's Kotlin formatting rules with ktlint"
+    useJUnitPlatform()
+    testClassesDirs = ktlintRulesTest.output.classesDirs
+    classpath = ktlintRulesTest.runtimeClasspath
+    inputs.file(layout.projectDirectory.file("../.editorconfig"))
+}
 
 tasks.test {
     useJUnitPlatform()
-    dependsOn(plainSqlFixture.classesTaskName)
+    dependsOn(plainSqlFixture.classesTaskName, testKtlintRules)
     inputs.files(plainSqlFixture.output.classesDirs)
     systemProperty("plainSqlFixture.classes", plainSqlFixture.output.classesDirs.asPath)
     val fixtureJooq = configurations[plainSqlFixture.runtimeClasspathConfigurationName].jooqArtifact()
     inputs.files(fixtureJooq)
-    doFirst { systemProperty("plainSqlFixture.jooq", fixtureJooq.singleFile) }
+    doFirst {
+        systemProperty("plainSqlFixture.jooq", fixtureJooq.singleFile)
+    }
 }
 
 fun Configuration.jooqArtifact(): FileCollection = incoming.artifactView {
@@ -106,21 +174,73 @@ val checkJooqPlainSql = tasks.register<JavaExec>("checkJooqPlainSql") {
     dependsOn(tasks.test)
 }
 
+val checkJooqRepositoryMappings = tasks.register<JavaExec>("checkJooqRepositoryMappings") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Require named jOOQ column reads and private repository row mappers"
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    mainClass.set("com.andrewtinyakov.messenger.checks.CheckJooqRepositoryMappingsKt")
+    classpath = sourceSets.main.get().runtimeClasspath
+    dependsOn(tasks.test)
+}
+
 gradle.projectsEvaluated {
     val applicationSourceSets = subprojects.flatMap { project ->
-        project.extensions.getByType<SourceSetContainer>().filter {
-            it.name in setOf("main", "test", "sidebarBenchmark")
-        }
+        project.extensions.getByType<SourceSetContainer>()
+            .filter {
+                it.name in setOf("main", "test", "sidebarBenchmark")
+            }
     }
     val jooqArtifacts = configurations[plainSqlFixture.runtimeClasspathConfigurationName].jooqArtifact()
-    val firstPartyClasses = files((applicationSourceSets + sourceSets.main.get() + sourceSets.test.get()).map { it.output.classesDirs })
-    val productionClasses = files(applicationSourceSets.filter { it.name == "main" }.map { it.output.classesDirs })
-    val testClasses = files(applicationSourceSets.filter { it.name != "main" }.map { it.output.classesDirs })
+    val firstPartyClasses = files(
+        (applicationSourceSets + sourceSets.main.get() + sourceSets.test.get()).map {
+            it.output.classesDirs
+        },
+    )
+    val productionClasses = files(
+        applicationSourceSets.filter {
+            it.name == "main"
+        }
+            .map {
+                it.output.classesDirs
+            },
+    )
+    val testClasses = files(
+        applicationSourceSets.filter {
+            it.name != "main"
+        }
+            .map {
+                it.output.classesDirs
+            },
+    )
     checkJooqPlainSql.configure {
-        inputs.files(jooqArtifacts, firstPartyClasses, fileTree("shared/src/generated/java") { include("**/*.java") })
+        inputs.files(
+            jooqArtifacts,
+            firstPartyClasses,
+            fileTree("shared/src/generated/java") {
+                include("**/*.java")
+            },
+        )
         doFirst {
             args = listOf(jooqArtifacts.singleFile.absolutePath, rootDir.parentFile.absolutePath) +
-                firstPartyClasses.files.filter { it.isDirectory }.map { it.absolutePath }
+                firstPartyClasses.files.filter {
+                    it.isDirectory
+                }
+                    .map {
+                        it.absolutePath
+                    }
+        }
+    }
+
+    checkJooqRepositoryMappings.configure {
+        inputs.files(jooqArtifacts, productionClasses)
+        doFirst {
+            args = listOf(jooqArtifacts.singleFile.absolutePath, rootDir.parentFile.absolutePath) +
+                productionClasses.files.filter {
+                    it.isDirectory
+                }
+                    .map {
+                        it.absolutePath
+                    }
         }
     }
 
@@ -140,6 +260,27 @@ val handwrittenKotlin = repositoryDirectory.asFileTree.matching {
     exclude("**/generated/**", "**/.gradle/**", "kotlin/build/**", "kotlin/*/build/**")
 }
 
+val checkKotlinIfBraces = tasks.register<JavaExec>("checkKotlinIfBraces") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Require braces on Kotlin if and else branches"
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    mainClass.set("com.andrewtinyakov.messenger.checks.CheckKotlinIfBracesKt")
+    classpath = sourceSets.main.get().runtimeClasspath
+    inputs.files(handwrittenKotlin)
+    workingDir(repositoryDirectory)
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            handwrittenKotlin.files.map {
+                it.relativeTo(repositoryDirectory.asFile).invariantSeparatorsPath
+            }.sorted()
+        },
+    )
+}
+
+tasks.named("ktlintCheck") {
+    dependsOn(checkKotlinIfBraces)
+}
+
 tasks.register<JavaExec>("checkKotlinComments") {
     group = LifecycleBasePlugin.VERIFICATION_GROUP
     description = "Reject comments in handwritten Kotlin source and build scripts"
@@ -151,7 +292,9 @@ tasks.register<JavaExec>("checkKotlinComments") {
     workingDir(repositoryDirectory)
     argumentProviders.add(
         CommandLineArgumentProvider {
-            handwrittenKotlin.files.map { it.relativeTo(repositoryDirectory.asFile).invariantSeparatorsPath }.sorted()
+            handwrittenKotlin.files.map {
+                it.relativeTo(repositoryDirectory.asFile).invariantSeparatorsPath
+            }.sorted()
         },
     )
 }
@@ -170,5 +313,7 @@ tasks.register<Test>("architectureTest") {
     inputs.files(applicationKotlin, fixtureKotlin)
     systemProperty("messenger.repository", repositoryDirectory.asFile)
     systemProperty("messenger.architectureFixtureSources", fixtureKotlin.asFile)
-    doFirst { systemProperty("messenger.architectureFiles", applicationKotlin.asPath) }
+    doFirst {
+        systemProperty("messenger.architectureFiles", applicationKotlin.asPath)
+    }
 }

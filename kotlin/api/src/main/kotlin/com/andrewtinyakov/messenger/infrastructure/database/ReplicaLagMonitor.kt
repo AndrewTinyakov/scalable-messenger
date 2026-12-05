@@ -32,7 +32,10 @@ class ReplicaLagMonitor(
         }
     }
 
-    private fun lsn(db: DSLContext, function: String): Long? {
+    private fun lsn(
+        db: DSLContext,
+        function: String,
+    ): Long? {
         val position = db.fetchValue(postgresFunction(function, SQLDataType.OTHER).cast(SQLDataType.CLOB)) ?: return null
         val (high, low) = position.split('/')
         return (high.toLong(16) shl 32) + low.toLong(16)

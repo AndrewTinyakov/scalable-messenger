@@ -47,29 +47,33 @@ class OpenApiConfig {
         document.components.addSchemas("ApiFieldError", fieldErrorSchema())
         document.components.addSchemas("ApiProblem", problemSchema())
         document.paths.forEach { (path, item) ->
-            item.readOperationsMap().forEach { (method, operation) ->
-                if (method !in setOf(PathItem.HttpMethod.GET, PathItem.HttpMethod.HEAD, PathItem.HttpMethod.OPTIONS)) {
-                    operation.addParametersItem(
-                        Parameter().`in`("header").name("X-Messenger-CSRF").required(true).schema(StringSchema()._enum(listOf("1"))),
-                    )
-                    operation.responses.addApiResponse("403", problem("Invalid browser request"))
-                }
-                operation.parameters?.removeIf { it.`in` == "header" && it.name.equals("Authorization", ignoreCase = true) }
-                if (path == "/v1/auth/register" || path == "/v1/auth/login" || path == "/v1/auth/logout") {
-                    operation.security = emptyList()
-                } else {
-                    operation.responses.addApiResponse("401", problem("Unauthorized"))
-                    operation.responses.addApiResponse("403", problem("Forbidden"))
-                }
-                if (path != "/v1/auth/register" && path != "/v1/auth/login") {
-                    listOf("X-Messenger-User", "X-Messenger-Device").forEach { name ->
-                        operation.addParametersItem(Parameter().`in`("header").name(name).required(false).schema(StringSchema()))
+            item.readOperationsMap()
+                .forEach { (method, operation) ->
+                    if (method !in setOf(PathItem.HttpMethod.GET, PathItem.HttpMethod.HEAD, PathItem.HttpMethod.OPTIONS)) {
+                        operation.addParametersItem(
+                            Parameter().`in`("header").name("X-Messenger-CSRF").required(true).schema(StringSchema()._enum(listOf("1"))),
+                        )
+                        operation.responses.addApiResponse("403", problem("Invalid browser request"))
                     }
-                    operation.responses.addApiResponse("401", problem("Unauthorized"))
+                    operation.parameters?.removeIf {
+                        it.`in` == "header" && it.name.equals("Authorization", ignoreCase = true)
+                    }
+                    if (path == "/v1/auth/register" || path == "/v1/auth/login" || path == "/v1/auth/logout") {
+                        operation.security = emptyList()
+                    } else {
+                        operation.responses.addApiResponse("401", problem("Unauthorized"))
+                        operation.responses.addApiResponse("403", problem("Forbidden"))
+                    }
+                    if (path != "/v1/auth/register" && path != "/v1/auth/login") {
+                        listOf("X-Messenger-User", "X-Messenger-Device")
+                            .forEach { name ->
+                                operation.addParametersItem(Parameter().`in`("header").name(name).required(false).schema(StringSchema()))
+                            }
+                        operation.responses.addApiResponse("401", problem("Unauthorized"))
+                    }
+                    operation.responses.addApiResponse("400", problem("Invalid request"))
+                    operation.responses.addApiResponse("500", problem("Internal server error"))
                 }
-                operation.responses.addApiResponse("400", problem("Invalid request"))
-                operation.responses.addApiResponse("500", problem("Internal server error"))
-            }
         }
     }
 
@@ -83,11 +87,20 @@ class OpenApiConfig {
         ObjectSchema()
             .addProperty("status", IntegerSchema())
             .addProperty("detail", StringSchema())
-            .addProperty("code", StringSchema()._enum(ApiErrorCode.entries.map { it.name }))
+            .addProperty(
+                "code",
+                StringSchema()._enum(
+                    ApiErrorCode.entries.map {
+                        it.name
+                    },
+                ),
+            )
             .addProperty("errors", ArraySchema().items(Schema<Any>().`$ref`("#/components/schemas/ApiFieldError")))
             .required(listOf("status", "detail", "code")) as ObjectSchema
 
-    private fun problem(description: String): ApiResponse =
+    private fun problem(
+        description: String,
+    ): ApiResponse =
         ApiResponse().description(description).content(
             Content().addMediaType(
                 "application/problem+json",

@@ -19,7 +19,9 @@ class SessionOutbox(
         userId: UserId,
         sessionIds: Collection<SessionId>,
     ) {
-        if (sessionIds.isEmpty()) return
+        if (sessionIds.isEmpty()) {
+            return
+        }
         val room = RoomAddress.user(userId)
         outboxRepository.enqueue(
             sessionIds.map { sessionId ->

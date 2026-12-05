@@ -18,11 +18,15 @@ import org.springframework.security.web.util.matcher.RequestMatcher
 @EnableConfigurationProperties(SecurityProperties::class)
 class MonitoringSecurityConfig {
     @Bean
-    fun monitoringAuthenticationProvider(properties: SecurityProperties): MonitoringAuthenticationProvider =
+    fun monitoringAuthenticationProvider(
+        properties: SecurityProperties,
+    ): MonitoringAuthenticationProvider =
         MonitoringAuthenticationProvider(
             username = properties.user.name,
             password = properties.user.password,
-            roles = properties.user.roles.ifEmpty { listOf(MONITORING_ROLE) },
+            roles = properties.user.roles.ifEmpty {
+                listOf(MONITORING_ROLE)
+            },
         )
 
     @Bean
@@ -43,20 +47,37 @@ class MonitoringSecurityConfig {
                     monitoring.matches(request) && !public.matches(request) && !preflight.matches(request)
                 },
             )
-            .csrf { csrf -> csrf.disable() }
-            .sessionManagement { sessions -> sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
-            .requestCache { cache -> cache.disable() }
+            .csrf { csrf ->
+                csrf.disable()
+            }
+            .sessionManagement { sessions ->
+                sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+            }
+            .requestCache { cache ->
+                cache.disable()
+            }
             .authenticationManager(ProviderManager(provider))
-            .authorizeHttpRequests { requests -> requests.anyRequest().hasRole(MONITORING_ROLE) }
+            .authorizeHttpRequests { requests ->
+                requests.anyRequest().hasRole(MONITORING_ROLE)
+            }
             .httpBasic { }
         return http.build()
     }
 
-    private fun PathPatternRequestMatcher.Builder.paths(patterns: List<String>, method: HttpMethod? = null): RequestMatcher =
+    private fun PathPatternRequestMatcher.Builder.paths(
+        patterns: List<String>,
+        method: HttpMethod? = null,
+    ): RequestMatcher =
         if (patterns.isEmpty()) {
-            RequestMatcher { false }
+            RequestMatcher {
+                false
+            }
         } else {
-            OrRequestMatcher(patterns.map { matcher(method, it) })
+            OrRequestMatcher(
+                patterns.map {
+                    matcher(method, it)
+                },
+            )
         }
 
     companion object {

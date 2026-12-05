@@ -40,10 +40,22 @@ class WsTicketServiceTests {
         val claims = mapper.readTree(decoder.decode(parts[1]))
 
         assertEquals(3, parts.size)
-        assertEquals(setOf("alg", "typ"), header.properties().asSequence().map { it.key }.toSet())
+        assertEquals(
+            setOf("alg", "typ"),
+            header.properties().asSequence()
+                .map {
+                    it.key
+                }.toSet(),
+        )
         assertEquals("HS256", header.path("alg").stringValue())
         assertEquals("JWT", header.path("typ").stringValue())
-        assertEquals(setOf("iss", "aud", "sub", "deviceId", "sid", "exp"), claims.properties().asSequence().map { it.key }.toSet())
+        assertEquals(
+            setOf("iss", "aud", "sub", "deviceId", "sid", "exp"),
+            claims.properties().asSequence()
+                .map {
+                    it.key
+                }.toSet(),
+        )
         assertEquals("messenger-api", claims.path("iss").stringValue())
         assertEquals("messenger-ws", claims.path("aud").stringValue())
         assertEquals(session.userId.value, claims.path("sub").stringValue())
@@ -65,7 +77,11 @@ class WsTicketServiceTests {
     fun `expired sessions cannot receive tickets`() {
         val tickets = WsTicketService(WsProperties(secret), mapper, Clock.fixed(now, ZoneOffset.UTC))
 
-        assertThrows(ApiException::class.java) { tickets.issue(session.copy(expiresAt = now)) }
-        assertThrows(ApiException::class.java) { tickets.issue(session.copy(expiresAt = now.minusSeconds(1))) }
+        assertThrows(ApiException::class.java) {
+            tickets.issue(session.copy(expiresAt = now))
+        }
+        assertThrows(ApiException::class.java) {
+            tickets.issue(session.copy(expiresAt = now.minusSeconds(1)))
+        }
     }
 }

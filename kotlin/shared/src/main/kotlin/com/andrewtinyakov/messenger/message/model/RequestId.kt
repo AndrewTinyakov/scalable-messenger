@@ -8,10 +8,14 @@ value class RequestId(
     val value: String,
 ) {
     init {
-        require(isValidId(value)) { "Invalid request ID" }
+        require(isValidId(value)) {
+            "Invalid request ID"
+        }
     }
 
     companion object {
-        fun parse(value: String) = RequestId(requireId(value))
+        fun parse(
+            value: String,
+        ) = RequestId(requireId(value))
     }
 }

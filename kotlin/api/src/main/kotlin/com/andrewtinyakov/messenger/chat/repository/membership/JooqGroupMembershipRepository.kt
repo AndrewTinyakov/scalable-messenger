@@ -7,6 +7,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHA
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
 import org.jooq.DSLContext
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.ChatKind as DbChatKind
@@ -17,17 +18,23 @@ private const val INSERT_CHUNK_SIZE = 500
 class JooqGroupMembershipRepository(
     private val db: DSLContext,
 ) : GroupMembershipRepository {
-    override fun lockUsers(userIds: List<UserId>): Set<UserId> =
+    override fun lockUsers(
+        userIds: List<UserId>,
+    ): Set<UserId> =
         db.select(USERS.ID)
             .from(USERS)
             .where(USERS.ID.`in`(userIds.map(UserId::value)))
             .orderBy(USERS.ID)
             .forNoKeyUpdate()
             .fetch(USERS.ID)
-            .map { UserId(requireNotNull(it)) }
+            .map {
+                UserId(requireNotNull(it))
+            }
             .toSet()
 
-    override fun groupCountsByUser(userIds: List<UserId>): Map<UserId, Int> =
+    override fun groupCountsByUser(
+        userIds: List<UserId>,
+    ): Map<UserId, Int> =
         db.select(
             CHAT_MEMBERS.USER_ID,
             DSL.count(),
@@ -45,13 +52,17 @@ class JooqGroupMembershipRepository(
                 CHAT_MEMBERS.USER_ID,
                 DSL.count(),
             )
-            .mapKeys { (userId, _) -> UserId(userId!!) }
+            .mapKeys { (userId, _) ->
+                UserId(userId!!)
+            }
 
     override fun insertMembersAndIncrementCount(
         chatId: ChatId,
         userIds: List<UserId>,
     ) {
-        if (userIds.isEmpty()) return
+        if (userIds.isEmpty()) {
+            return
+        }
         userIds.chunked(INSERT_CHUNK_SIZE)
             .forEach { chunk ->
                 val insert = db.insertInto(
@@ -89,12 +100,19 @@ class JooqGroupMembershipRepository(
                 .join(USERS)
                 .on(USERS.ID.eq(CHAT_MEMBERS.USER_ID))
                 .where(CHAT_MEMBERS.CHAT_ID.eq(CHATS.ID))
-                .and(afterUserId?.let { CHAT_MEMBERS.USER_ID.gt(it.value) } ?: DSL.trueCondition())
+                .and(
+                    afterUserId?.let {
+                        CHAT_MEMBERS.USER_ID.gt(it.value)
+                    } ?: DSL.trueCondition(),
+                )
                 .orderBy(CHAT_MEMBERS.USER_ID)
                 .limit(limit),
-        ).convertFrom { rows ->
-            rows.map { UserSummary(id = UserId(it.value1()!!), username = it.value2()!!) }
-        }
+        )
+            .convertFrom { rows ->
+                rows.map {
+                    it.toModel()
+                }
+            }
         return db.select(members)
             .from(CHATS)
             .where(CHATS.ID.eq(chatId.value), CHATS.KIND.eq(DbChatKind.GROUP), CHATS.DELETED_AT.isNull)
@@ -108,7 +126,9 @@ class JooqGroupMembershipRepository(
                         ),
                 ),
             )
-            .fetchOne { it.get(members) }
+            .fetchOne {
+                it.get(members)
+            }
     }
 
     override fun deleteMemberAndDecrementCount(
@@ -138,4 +158,6 @@ class JooqGroupMembershipRepository(
         check(updated.size <= 1)
         return updated.isNotEmpty()
     }
+
+    private fun Record.toModel(): UserSummary = UserSummary(id = UserId(get(USERS.ID)!!), username = get(USERS.USERNAME)!!)
 }

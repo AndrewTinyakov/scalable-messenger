@@ -20,25 +20,35 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     private val logger = LoggerFactory.getLogger(javaClass)
 
     @ExceptionHandler(ApiException::class)
-    fun handle(exception: ApiException): ResponseEntity<ProblemDetail> {
+    fun handle(
+        exception: ApiException,
+    ): ResponseEntity<ProblemDetail> {
         val problem = problem(exception.status, exception.message, exception.code, exception.errors)
         val response = ResponseEntity.status(exception.status)
-        exception.retryAfter?.let { response.header(HttpHeaders.RETRY_AFTER, it.retryAfterSeconds().toString()) }
+        exception.retryAfter?.let {
+            response.header(HttpHeaders.RETRY_AFTER, it.retryAfterSeconds().toString())
+        }
         return response.body(problem)
     }
 
     @ExceptionHandler(IllegalArgumentException::class)
-    fun handleInvalidInput(exception: Exception): ProblemDetail =
+    fun handleInvalidInput(
+        exception: Exception,
+    ): ProblemDetail =
         problem(HttpStatus.BAD_REQUEST, "Invalid request", ApiErrorCode.VALIDATION_FAILED)
 
     @ExceptionHandler(DependencyUnavailableException::class)
-    fun handle(exception: DependencyUnavailableException): ProblemDetail {
+    fun handle(
+        exception: DependencyUnavailableException,
+    ): ProblemDetail {
         logger.error("Dependency unavailable: {}", exception.dependency, exception)
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "A required service is temporarily unavailable", ApiErrorCode.SERVICE_UNAVAILABLE)
     }
 
     @ExceptionHandler(Exception::class)
-    fun handleUnexpected(exception: Exception): ProblemDetail {
+    fun handleUnexpected(
+        exception: Exception,
+    ): ProblemDetail {
         logger.error("Unhandled exception", exception)
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred", ApiErrorCode.INTERNAL_SERVER_ERROR)
     }
@@ -60,13 +70,22 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
             ApiErrorCode.NOT_FOUND -> "The requested resource was not found"
             else -> "Invalid request"
         }
-        if (statusCode.is5xxServerError) logger.error("Framework request processing failed", exception)
+        if (statusCode.is5xxServerError) {
+            logger.error("Framework request processing failed", exception)
+        }
         val field = when (exception) {
             is MissingServletRequestParameterException -> exception.parameterName
             is TypeMismatchException -> exception.propertyName
             else -> null
         }
-        val errors = listOfNotNull(field?.takeIf { code == ApiErrorCode.VALIDATION_FAILED }?.let { ApiFieldError(it, "$it is invalid") })
+        val errors = listOfNotNull(
+            field?.takeIf {
+                code == ApiErrorCode.VALIDATION_FAILED
+            }
+                ?.let {
+                    ApiFieldError(it, "$it is invalid")
+                },
+        )
         val problem = problem(statusCode, detail, code, errors)
         return super.handleExceptionInternal(exception, problem, headers, statusCode, request)
     }
@@ -76,10 +95,20 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
         detail: String,
         code: ApiErrorCode,
         errors: List<ApiFieldError> = emptyList(),
-    ): ProblemDetail = ProblemDetail.forStatusAndDetail(status, detail).apply {
-        setProperty("code", code.name)
-        if (errors.isNotEmpty()) setProperty("errors", errors)
-    }
+    ): ProblemDetail = ProblemDetail.forStatusAndDetail(status, detail)
+        .apply {
+            setProperty("code", code.name)
+            if (errors.isNotEmpty()) {
+                setProperty("errors", errors)
+            }
+        }
 }
 
-private fun Duration.retryAfterSeconds(): Long = maxOf(1, toSeconds() + if (toNanosPart() > 0) 1 else 0)
+private fun Duration.retryAfterSeconds(): Long = maxOf(
+    1,
+    toSeconds() + if (toNanosPart() > 0) {
+        1
+    } else {
+        0
+    },
+)

@@ -6,6 +6,11 @@ internal data class AnchorNeighbours(
     val before: VisiblePage,
     val after: VisiblePage,
 ) {
-    fun closestTo(anchorAt: Long): Message? =
-        listOfNotNull(before.messages.lastOrNull(), after.messages.firstOrNull()).minByOrNull { abs(it.sequence - anchorAt) }
+    fun closestTo(
+        anchorAt: Long,
+    ): Message? =
+        listOfNotNull(before.messages.lastOrNull(), after.messages.firstOrNull())
+            .minByOrNull {
+                abs(it.sequence - anchorAt)
+            }
 }

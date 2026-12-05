@@ -43,33 +43,49 @@ abstract class MessengerIntegrationTest {
     @AfterEach
     fun stopConcurrentTasks() {
         testExecutor.shutdownNow()
-        check(testExecutor.awaitTermination(10, TimeUnit.SECONDS)) { "Concurrent test tasks did not terminate" }
+        check(testExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
+            "Concurrent test tasks did not terminate"
+        }
     }
 
-    protected fun <T> concurrently(task: () -> T): CompletableFuture<T> = CompletableFuture.supplyAsync({ task() }, testExecutor)
+    protected fun <T> concurrently(
+        task: () -> T,
+    ): CompletableFuture<T> = CompletableFuture.supplyAsync({ task() }, testExecutor)
 
     companion object {
-        private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine").apply {
-            withDatabaseName("messenger")
-            withUsername("messenger")
-            withPassword("messenger")
-            start()
-        }
+        private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine")
+            .apply {
+                withDatabaseName("messenger")
+                withUsername("messenger")
+                withPassword("messenger")
+                start()
+            }
 
         @JvmStatic
         @DynamicPropertySource
-        fun properties(registry: DynamicPropertyRegistry) {
+        fun properties(
+            registry: DynamicPropertyRegistry,
+        ) {
             registry.add("spring.datasource.url", postgres::getJdbcUrl)
             registry.add("spring.datasource.username", postgres::getUsername)
             registry.add("spring.datasource.password", postgres::getPassword)
         }
     }
 
-    protected fun user(name: String): String = newId().also { id ->
-        db.insertInto(USERS).set(USERS.ID, id).set(USERS.USERNAME, name).set(USERS.PASSWORD_HASH, "x").execute()
-    }
+    protected fun user(
+        name: String,
+    ): String = newId()
+        .also { id ->
+            db.insertInto(USERS).set(USERS.ID, id).set(USERS.USERNAME, name).set(USERS.PASSWORD_HASH, "x").execute()
+        }
 
-    protected fun command(sender: String, request: String, body: String, chat: String? = null, recipient: String? = null) =
+    protected fun command(
+        sender: String,
+        request: String,
+        body: String,
+        chat: String? = null,
+        recipient: String? = null,
+    ) =
         SendMessageCommandV1(
             version = 1,
             chatId = chat,

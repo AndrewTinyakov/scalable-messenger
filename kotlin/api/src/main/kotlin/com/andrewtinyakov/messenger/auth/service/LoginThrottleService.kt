@@ -14,7 +14,10 @@ import java.time.OffsetDateTime
 private const val MAX_DELAY_DOUBLINGS = 30
 private const val MAX_CLIENT_LENGTH = 64
 
-private fun throttleKey(username: String, clientIp: String?): String = "$username@${clientIp.orEmpty().take(MAX_CLIENT_LENGTH)}"
+private fun throttleKey(
+    username: String,
+    clientIp: String?,
+): String = "$username@${clientIp.orEmpty().take(MAX_CLIENT_LENGTH)}"
 
 @Service
 class LoginThrottleService(
@@ -25,13 +28,22 @@ class LoginThrottleService(
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    fun reserveAttempt(username: String, clientIp: String?): LoginAttempt = tx.execute {
+    fun reserveAttempt(
+        username: String,
+        clientIp: String?,
+    ): LoginAttempt = tx.execute {
         val policy = properties.loginThrottle
         val key = throttleKey(username = username, clientIp = clientIp)
         val current = repository.lockThrottle(key = key, now = OffsetDateTime.now(clock))
         val now = OffsetDateTime.now(clock)
-        if (current.blockedUntil.isAfter(now)) return@execute LoginAttempt.Blocked(Duration.between(now, current.blockedUntil))
-        val attempts = if (current.lastAttemptAt.isAfter(now.minus(policy.resetAfter))) current.attemptCount + 1 else 1
+        if (current.blockedUntil.isAfter(now)) {
+            return@execute LoginAttempt.Blocked(Duration.between(now, current.blockedUntil))
+        }
+        val attempts = if (current.lastAttemptAt.isAfter(now.minus(policy.resetAfter))) {
+            current.attemptCount + 1
+        } else {
+            1
+        }
         repository.saveThrottle(
             key = key,
             throttle = LoginThrottle(attemptCount = attempts, lastAttemptAt = now, blockedUntil = now.plus(delayAfter(attempts))),
@@ -39,7 +51,10 @@ class LoginThrottleService(
         LoginAttempt.Allowed
     }
 
-    fun clear(username: String, clientIp: String?) = repository.deleteThrottle(key = throttleKey(username = username, clientIp = clientIp))
+    fun clear(
+        username: String,
+        clientIp: String?,
+    ) = repository.deleteThrottle(key = throttleKey(username = username, clientIp = clientIp))
 
     fun deleteStaleThrottles() {
         try {
@@ -52,16 +67,26 @@ class LoginThrottleService(
         }
     }
 
-    private fun deleteStaleBatch(batchSize: Int): Int {
+    private fun deleteStaleBatch(
+        batchSize: Int,
+    ): Int {
         val now = OffsetDateTime.now(clock)
         return repository.deleteStale(lastAttemptAtOrBefore = now.minus(properties.loginThrottle.resetAfter), now = now, limit = batchSize)
     }
 
-    private fun delayAfter(attempts: Int): Duration {
+    private fun delayAfter(
+        attempts: Int,
+    ): Duration {
         val policy = properties.loginThrottle
-        if (attempts < policy.freeAttempts) return Duration.ZERO
+        if (attempts < policy.freeAttempts) {
+            return Duration.ZERO
+        }
         val doublings = (attempts - policy.freeAttempts).coerceAtMost(MAX_DELAY_DOUBLINGS)
         val delay = policy.baseDelay.multipliedBy(1L shl doublings)
-        return if (delay > policy.maxDelay) policy.maxDelay else delay
+        return if (delay > policy.maxDelay) {
+            policy.maxDelay
+        } else {
+            delay
+        }
     }
 }

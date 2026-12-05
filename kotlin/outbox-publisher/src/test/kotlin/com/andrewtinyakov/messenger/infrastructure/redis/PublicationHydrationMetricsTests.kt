@@ -19,14 +19,20 @@ class PublicationHydrationMetricsTests {
             "messenger_outbox_hydration_batch_sum 0.0",
             "messenger_outbox_hydration_batch_max 0.0",
         )
-        assertTrue(registry.meters.all { !it.id.description.isNullOrBlank() })
+        assertTrue(
+            registry.meters.all {
+                !it.id.description.isNullOrBlank()
+            },
+        )
     }
 
     @Test
     fun `hydration counts recipient results separately from distinct requested messages`() {
         metrics.batchRequested(3)
         metrics.batchRequested(1)
-        repeat(5) { metrics.saved() }
+        repeat(5) {
+            metrics.saved()
+        }
         metrics.absent()
 
         assertScraped(
@@ -38,8 +44,12 @@ class PublicationHydrationMetricsTests {
         )
     }
 
-    private fun assertScraped(vararg samples: String) {
+    private fun assertScraped(
+        vararg samples: String,
+    ) {
         val lines = registry.scrape().lineSequence().toSet()
-        samples.forEach { sample -> assertTrue(sample in lines, "missing $sample") }
+        samples.forEach { sample ->
+            assertTrue(sample in lines, "missing $sample")
+        }
     }
 }

@@ -11,7 +11,9 @@ import org.springframework.web.method.support.ModelAndViewContainer
 
 @Component
 class AuthenticatedSessionArgumentResolver : HandlerMethodArgumentResolver {
-    override fun supportsParameter(parameter: MethodParameter): Boolean = parameter.parameterType == AuthenticatedSession::class.java
+    override fun supportsParameter(
+        parameter: MethodParameter,
+    ): Boolean = parameter.parameterType == AuthenticatedSession::class.java
 
     override fun resolveArgument(
         parameter: MethodParameter,

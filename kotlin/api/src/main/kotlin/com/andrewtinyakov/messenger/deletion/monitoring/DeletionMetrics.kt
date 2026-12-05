@@ -22,15 +22,16 @@ class DeletionMetrics(
 ) {
     private val acceptance = DeletionScope.entries.flatMap { scope ->
         DeletionTarget.entries.flatMap { target ->
-            listOf(SUCCESS, FAILED).map { outcome ->
-                Triple(scope, target, outcome) to Timer.builder("messenger.deletion.acceptance")
-                    .description("Duration of accepting a deletion request, including idempotent replays.")
-                    .tags("scope", scope.metricValue(), "target", target.metricValue(), "outcome", outcome)
-                    .publishPercentileHistogram()
-                    .minimumExpectedValue(Duration.ofMillis(1))
-                    .maximumExpectedValue(Duration.ofSeconds(30))
-                    .register(registry)
-            }
+            listOf(SUCCESS, FAILED)
+                .map { outcome ->
+                    Triple(scope, target, outcome) to Timer.builder("messenger.deletion.acceptance")
+                        .description("Duration of accepting a deletion request, including idempotent replays.")
+                        .tags("scope", scope.metricValue(), "target", target.metricValue(), "outcome", outcome)
+                        .publishPercentileHistogram()
+                        .minimumExpectedValue(Duration.ofMillis(1))
+                        .maximumExpectedValue(Duration.ofSeconds(30))
+                        .register(registry)
+                }
         }
     }.toMap()
     private val accepted = DeletionScope.entries.flatMap { scope ->
@@ -66,34 +67,55 @@ class DeletionMetrics(
     private val oldestJob = AtomicReference<OffsetDateTime?>()
 
     init {
-        Gauge.builder("messenger.deletion.purge.pending", pendingJobs) { minOf(it.get(), PurgeBacklog.SAMPLE_CAP).toDouble() }
+        Gauge.builder("messenger.deletion.purge.pending", pendingJobs) {
+            minOf(it.get(), PurgeBacklog.SAMPLE_CAP).toDouble()
+        }
             .description("Sampled history purge jobs, capped at ${PurgeBacklog.SAMPLE_CAP}.")
             .register(registry)
         Gauge.builder("messenger.deletion.purge.pending.sample.capped", pendingJobs) {
-            if (it.get() > PurgeBacklog.SAMPLE_CAP) 1.0 else 0.0
+            if (it.get() > PurgeBacklog.SAMPLE_CAP) {
+                1.0
+            } else {
+                0.0
+            }
         }
             .description("Whether the history purge job sample reached its cap.")
             .register(registry)
         Gauge.builder("messenger.deletion.purge.oldest.seconds", oldestJob) { state ->
-            state.get()?.let { maxOf(0, Duration.between(it, OffsetDateTime.now(clock)).seconds).toDouble() } ?: 0.0
+            state.get()
+                ?.let {
+                    maxOf(0, Duration.between(it, OffsetDateTime.now(clock)).seconds).toDouble()
+                } ?: 0.0
         }
             .description("Age of the oldest pending history purge job.")
             .register(registry)
     }
 
-    fun <T> timeAcceptance(scope: DeletionScope, target: DeletionTarget, acceptance: () -> T): T {
+    fun <T> timeAcceptance(
+        scope: DeletionScope,
+        target: DeletionTarget,
+        acceptance: () -> T,
+    ): T {
         val started = System.nanoTime()
         var outcome = FAILED
         try {
-            return acceptance().also { outcome = SUCCESS }
+            return acceptance()
+                .also {
+                    outcome = SUCCESS
+                }
         } finally {
             this.acceptance.getValue(Triple(scope, target, outcome)).record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
         }
     }
 
-    fun accepted(scope: DeletionScope, target: DeletionTarget) = accepted.getValue(scope to target).increment()
+    fun accepted(
+        scope: DeletionScope,
+        target: DeletionTarget,
+    ) = accepted.getValue(scope to target).increment()
 
-    fun timePurgeBatch(batch: () -> Int?): Int? {
+    fun timePurgeBatch(
+        batch: () -> Int?,
+    ): Int? {
         val started = System.nanoTime()
         val removed = try {
             batch()
@@ -102,17 +124,32 @@ class DeletionMetrics(
             purgeFinished(PurgeOutcome.FAILED, started)
             throw failure
         }
-        if (removed != null) purgedRows.increment(removed.toDouble())
-        purgeFinished(if (removed == null) PurgeOutcome.EMPTY else PurgeOutcome.WORK, started)
+        if (removed != null) {
+            purgedRows.increment(removed.toDouble())
+        }
+        purgeFinished(
+            if (removed == null) {
+                PurgeOutcome.EMPTY
+            } else {
+                PurgeOutcome.WORK
+            },
+            started,
+        )
         return removed
     }
 
-    fun purgeBacklog(sampledJobs: Int, oldest: OffsetDateTime?) {
+    fun purgeBacklog(
+        sampledJobs: Int,
+        oldest: OffsetDateTime?,
+    ) {
         pendingJobs.set(sampledJobs)
         oldestJob.set(oldest)
     }
 
-    private fun purgeFinished(outcome: PurgeOutcome, started: Long) {
+    private fun purgeFinished(
+        outcome: PurgeOutcome,
+        started: Long,
+    ) {
         purgeResults.getValue(outcome).increment()
         purgeBatches.getValue(outcome).record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
     }

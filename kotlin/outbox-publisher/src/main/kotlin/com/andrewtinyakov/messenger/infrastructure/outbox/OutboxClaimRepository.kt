@@ -4,7 +4,12 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
 import java.time.OffsetDateTime
 
 interface OutboxClaimRepository {
-    fun claim(now: OffsetDateTime, limit: Int, owner: String, leaseUntil: OffsetDateTime): List<OutboxMessage>
+    fun claim(
+        now: OffsetDateTime,
+        limit: Int,
+        owner: String,
+        leaseUntil: OffsetDateTime,
+    ): List<OutboxMessage>
 
     fun claimGroupTail(
         anchor: OutboxMessage,
@@ -14,7 +19,10 @@ interface OutboxClaimRepository {
         leaseUntil: OffsetDateTime,
     ): List<OutboxMessage>
 
-    fun complete(ids: Collection<EventId>, owner: String)
+    fun complete(
+        ids: Collection<EventId>,
+        owner: String,
+    )
 
     fun backlog(): OutboxBacklog
 }

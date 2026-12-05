@@ -10,9 +10,13 @@ class MessageMetricsTests {
     private val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
     private val metrics = MessageMetrics(registry)
 
-    private fun assertScraped(vararg samples: String) {
+    private fun assertScraped(
+        vararg samples: String,
+    ) {
         val scrape = registry.scrape()
-        samples.forEach { sample -> assertTrue(scrape.contains(sample), "missing $sample") }
+        samples.forEach { sample ->
+            assertTrue(scrape.contains(sample), "missing $sample")
+        }
     }
 
     @Test
@@ -37,9 +41,15 @@ class MessageMetricsTests {
 
     @Test
     fun `history pages are timed by direction and outcome`() {
-        metrics.timeMessages(HistoryDirection.BEFORE) { metrics.messagesServed(HistoryDirection.BEFORE, 30) }
+        metrics.timeMessages(HistoryDirection.BEFORE) {
+            metrics.messagesServed(HistoryDirection.BEFORE, 30)
+        }
         metrics.timeAround { }
-        assertThrows(IllegalStateException::class.java) { metrics.timeChanges { error("missing chat") } }
+        assertThrows(IllegalStateException::class.java) {
+            metrics.timeChanges {
+                error("missing chat")
+            }
+        }
         metrics.spanBudgetExhausted(HistoryDirection.AFTER)
         metrics.changesReset()
 

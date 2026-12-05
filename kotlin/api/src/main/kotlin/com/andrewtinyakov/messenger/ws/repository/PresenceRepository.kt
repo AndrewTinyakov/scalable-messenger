@@ -9,9 +9,20 @@ import com.andrewtinyakov.messenger.ws.model.PresenceVisibility
 import java.time.OffsetDateTime
 
 interface PresenceRepository {
-    fun presenceVisibility(sessionId: SessionId, userIds: List<UserId>, now: OffsetDateTime): List<PresenceVisibility>?
+    fun presenceVisibility(
+        sessionId: SessionId,
+        userIds: List<UserId>,
+        now: OffsetDateTime,
+    ): List<PresenceVisibility>?
 
-    fun onlineCountMembers(sessionId: SessionId, chatId: ChatId, limit: Int, now: OffsetDateTime): OnlineCountMembers?
+    fun onlineCountMembers(
+        sessionId: SessionId,
+        chatId: ChatId,
+        limit: Int,
+        now: OffsetDateTime,
+    ): OnlineCountMembers?
 
-    fun recordLastSeen(entries: List<LastSeen>)
+    fun recordLastSeen(
+        entries: List<LastSeen>,
+    )
 }

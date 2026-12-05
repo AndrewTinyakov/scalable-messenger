@@ -8,6 +8,8 @@ data class WsProperties(
     val ticketSecret: String,
 ) {
     init {
-        require(ticketSecret.toByteArray(StandardCharsets.UTF_8).size >= 32) { "WS ticket secret must have at least 32 bytes" }
+        require(ticketSecret.toByteArray(StandardCharsets.UTF_8).size >= 32) {
+            "WS ticket secret must have at least 32 bytes"
+        }
     }
 }

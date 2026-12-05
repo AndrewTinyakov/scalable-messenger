@@ -29,14 +29,24 @@ class DeletionOutbox(
                     room = room,
                     chatId = chatId.value,
                     sequence = sequences.seq.toString(),
-                    seq = sequences.seq.toString().takeIf { scope == DeletionScope.EVERYONE },
-                    memberSeq = sequences.visibilitySeq.toString().takeIf { scope == DeletionScope.SELF },
+                    seq = sequences.seq.toString()
+                        .takeIf {
+                            scope == DeletionScope.EVERYONE
+                        },
+                    memberSeq = sequences.visibilitySeq.toString()
+                        .takeIf {
+                            scope == DeletionScope.SELF
+                        },
                 ).toOutboxMessage(mapper)
             },
         )
     }
 
-    fun enqueueChatDeleted(rooms: List<String>, chatId: ChatId, seq: Long) {
+    fun enqueueChatDeleted(
+        rooms: List<String>,
+        chatId: ChatId,
+        seq: Long,
+    ) {
         outboxRepository.enqueue(
             rooms.map { room ->
                 ChatDeletedEventV1.create(

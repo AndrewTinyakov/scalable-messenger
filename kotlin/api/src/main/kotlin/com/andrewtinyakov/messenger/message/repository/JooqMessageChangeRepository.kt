@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
 import com.andrewtinyakov.messenger.message.model.change.MessageChangePage
 import org.jooq.DSLContext
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
@@ -17,16 +18,32 @@ import java.time.OffsetDateTime
 class JooqMessageChangeRepository(
     private val db: DSLContext,
 ) : MessageChangeRepository {
-    override fun page(chatId: ChatId, afterSeq: Long, throughSeq: Long, limit: Int): MessageChangePage {
+    override fun page(
+        chatId: ChatId,
+        afterSeq: Long,
+        throughSeq: Long,
+        limit: Int,
+    ): MessageChangePage {
         val rows = changes(chatId, afterSeq, throughSeq, limit + 1)
-        if (rows.size <= limit) return MessageChangePage(rows, throughSeq)
+        if (rows.size <= limit) {
+            return MessageChangePage(rows, throughSeq)
+        }
         val overflow = rows[limit].seq
-        val complete = rows.filter { it.seq < overflow }
-        if (complete.isNotEmpty()) return MessageChangePage(complete, complete.last().seq)
+        val complete = rows.filter {
+            it.seq < overflow
+        }
+        if (complete.isNotEmpty()) {
+            return MessageChangePage(complete, complete.last().seq)
+        }
         return MessageChangePage(changes(chatId, afterSeq, overflow, null), overflow)
     }
 
-    private fun changes(chatId: ChatId, afterSeq: Long, throughSeq: Long, limit: Int?): List<MessageChange> =
+    private fun changes(
+        chatId: ChatId,
+        afterSeq: Long,
+        throughSeq: Long,
+        limit: Int?,
+    ): List<MessageChange> =
         db.select(
             MESSAGE_CHANGES.SEQ,
             MESSAGE_CHANGES.MESSAGE_ID,
@@ -38,20 +55,32 @@ class JooqMessageChangeRepository(
             .orderBy(MESSAGE_CHANGES.SEQ, MESSAGE_CHANGES.SEQUENCE)
             .limit(limit ?: Int.MAX_VALUE)
             .fetch {
-                MessageChange(
-                    seq = it.value1()!!,
-                    messageId = it.value2()?.let(::MessageId),
-                    kind = MessageChangeKind.valueOf(it.value3()!!),
-                    sequence = it.value4(),
-                    clearedThroughSequence = it.value5(),
-                )
+                it.toModel()
             }
 
-    private fun changesBetween(chatId: ChatId, afterSeq: Long, throughSeq: Long) = MESSAGE_CHANGES.CHAT_ID.eq(chatId.value)
+    private fun Record.toModel(): MessageChange = MessageChange(
+        seq = get(MESSAGE_CHANGES.SEQ)!!,
+        messageId = get(MESSAGE_CHANGES.MESSAGE_ID)?.let(::MessageId),
+        kind = MessageChangeKind.valueOf(get(MESSAGE_CHANGES.KIND)!!),
+        sequence = get(MESSAGE_CHANGES.SEQUENCE),
+        clearedThroughSequence = get(MESSAGE_CHANGES.CLEARED_THROUGH_SEQUENCE),
+    )
+
+    private fun changesBetween(
+        chatId: ChatId,
+        afterSeq: Long,
+        throughSeq: Long,
+    ) = MESSAGE_CHANGES.CHAT_ID.eq(chatId.value)
         .and(MESSAGE_CHANGES.SEQ.gt(afterSeq))
         .and(MESSAGE_CHANGES.SEQ.le(throughSeq))
 
-    override fun edit(chatId: ChatId, messageId: MessageId, body: String, now: OffsetDateTime, seq: Long) {
+    override fun edit(
+        chatId: ChatId,
+        messageId: MessageId,
+        body: String,
+        now: OffsetDateTime,
+        seq: Long,
+    ) {
         check(
             db.update(MESSAGES).set(MESSAGES.BODY, body)
                 .set(MESSAGES.MESSAGE_VERSION, MESSAGES.MESSAGE_VERSION.plus(1L))
@@ -69,17 +98,35 @@ class JooqMessageChangeRepository(
         )
     }
 
-    override fun prune(before: OffsetDateTime, limit: Int): Int {
+    override fun prune(
+        before: OffsetDateTime,
+        limit: Int,
+    ): Int {
         require(limit in 1..1000)
         val candidates = db.selectFrom(MESSAGE_CHANGES).where(MESSAGE_CHANGES.CHANGED_AT.lt(before))
             .orderBy(MESSAGE_CHANGES.CHANGED_AT, MESSAGE_CHANGES.CHAT_ID, MESSAGE_CHANGES.SEQ).limit(limit).fetch()
-        if (candidates.isEmpty()) return 0
+        if (candidates.isEmpty()) {
+            return 0
+        }
         val locked = db.select(CHATS.ID).from(CHATS)
-            .where(CHATS.ID.`in`(candidates.map { it.chatId }.distinct())).orderBy(CHATS.ID)
+            .where(
+                CHATS.ID.`in`(
+                    candidates.map {
+                        it.chatId
+                    }.distinct(),
+                ),
+            ).orderBy(CHATS.ID)
             .forNoKeyUpdate().skipLocked().fetch(CHATS.ID).toSet()
         var removed = 0
-        for ((chat, rows) in candidates.filter { it.chatId in locked }.groupBy { it.chatId }) {
-            val floor = rows.maxOf { it.seq!! }
+        for ((chat, rows) in candidates.filter {
+            it.chatId in locked
+        }
+            .groupBy {
+                it.chatId
+            }) {
+            val floor = rows.maxOf {
+                it.seq!!
+            }
             check(
                 db.update(CHATS).set(CHATS.MUTATION_FLOOR, DSL.greatest(CHATS.MUTATION_FLOOR, DSL.`val`(floor)))
                     .where(CHATS.ID.eq(chat)).execute() == 1,

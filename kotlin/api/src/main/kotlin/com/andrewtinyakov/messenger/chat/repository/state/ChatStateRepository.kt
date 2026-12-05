@@ -5,5 +5,8 @@ import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.chat.model.ChatState
 
 interface ChatStateRepository {
-    fun find(chatId: ChatId, userId: UserId): ChatState?
+    fun find(
+        chatId: ChatId,
+        userId: UserId,
+    ): ChatState?
 }

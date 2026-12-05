@@ -19,26 +19,53 @@ class ReadTransactions(
     replicaRoute: ObjectProvider<ReplicaRoute>,
     private val metrics: DatabaseMetrics,
 ) {
-    private val readOnly = TransactionTemplate(transactionManager).apply { isReadOnly = true }
+    private val readOnly = TransactionTemplate(transactionManager)
+        .apply {
+            isReadOnly = true
+        }
     private val replicaRoute = replicaRoute.getIfAvailable()
 
-    fun <T> primary(snapshot: Boolean = false, block: () -> T): T = read(snapshot, block)
+    fun <T> primary(
+        snapshot: Boolean = false,
+        block: () -> T,
+    ): T = read(snapshot, block)
 
-    fun <T : Any> replica(snapshot: Boolean = false, block: () -> T?): T? {
-        val route = replicaRoute?.takeIf { it.available() } ?: return null.also { metrics.replicaRead(ReplicaReadOutcome.UNAVAILABLE) }
-        check(!TransactionSynchronizationManager.isActualTransactionActive()) { "A replica read must start outside a transaction" }
+    fun <T> primaryStatement(
+        block: () -> T,
+    ): T {
+        check(!TransactionSynchronizationManager.isActualTransactionActive()) {
+            "A primary statement must start outside a transaction"
+        }
+        return block()
+    }
+
+    fun <T : Any> replica(
+        snapshot: Boolean = false,
+        block: () -> T?,
+    ): T? {
+        val route = replicaRoute?.takeIf {
+            it.available()
+        } ?: return null.also {
+            metrics.replicaRead(ReplicaReadOutcome.UNAVAILABLE)
+        }
+        check(!TransactionSynchronizationManager.isActualTransactionActive()) {
+            "A replica read must start outside a transaction"
+        }
         return try {
-            route.on { read(snapshot, block) }.also {
-                metrics.replicaRead(
-                    if (it ==
-                        null
-                    ) {
-                        ReplicaReadOutcome.REJECTED
-                    } else {
-                        ReplicaReadOutcome.SERVED
-                    },
-                )
+            route.on {
+                read(snapshot, block)
             }
+                .also {
+                    metrics.replicaRead(
+                        if (it ==
+                            null
+                        ) {
+                            ReplicaReadOutcome.REJECTED
+                        } else {
+                            ReplicaReadOutcome.SERVED
+                        },
+                    )
+                }
         } catch (failure: DataAccessResourceFailureException) {
             metrics.replicaRead(ReplicaReadOutcome.FAILED)
             null
@@ -51,7 +78,10 @@ class ReadTransactions(
         }
     }
 
-    private fun <T> read(snapshot: Boolean, block: () -> T): T = readOnly.execute {
+    private fun <T> read(
+        snapshot: Boolean,
+        block: () -> T,
+    ): T = readOnly.execute {
         if (snapshot) {
             db.batch(
                 db.setLocal(DSL.name("transaction_isolation"), DSL.inline("repeatable read")),

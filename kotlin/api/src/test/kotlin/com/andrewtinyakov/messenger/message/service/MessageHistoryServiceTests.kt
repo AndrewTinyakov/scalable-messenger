@@ -46,7 +46,12 @@ class MessageHistoryServiceTests
                 UserId(sender),
                 listOf(saved, rejected, otherRequest, unknown).map(::RequestId),
             ).results
-            assertEquals(listOf(saved, rejected, otherRequest, unknown), statuses.map { it.requestId })
+            assertEquals(
+                listOf(saved, rejected, otherRequest, unknown),
+                statuses.map {
+                    it.requestId
+                },
+            )
             assertEquals(
                 listOf(SendLookupStatus.SAVED, SendLookupStatus.REJECTED, SendLookupStatus.UNKNOWN, SendLookupStatus.UNKNOWN),
                 statuses.map {
@@ -69,9 +74,10 @@ class MessageHistoryServiceTests
 
             assertEquals(
                 listOf("private history"),
-                messageRepository.findMessagesAfter(ChatId(chat.id), UserId(member), 0, 10).map {
-                    it.body
-                },
+                messageRepository.findMessagesAfter(ChatId(chat.id), UserId(member), 0, 10)
+                    .map {
+                        it.body
+                    },
             )
             assertEquals(emptyList<Any>(), messageRepository.findMessagesBefore(ChatId(chat.id), UserId(outsider), null, 10))
 
@@ -80,7 +86,9 @@ class MessageHistoryServiceTests
 
             assertEquals(emptyList<Any>(), messageRepository.findMessagesAfter(ChatId(chat.id), UserId(member), 0, 10))
             assertEquals(emptyList<Any>(), messageRepository.findMessagesBefore(ChatId(chat.id), UserId(member), null, 10))
-            assertThrows(ApiException::class.java) { messageHistoryService.messages(ChatId(chat.id), UserId(member), null, null, 10) }
+            assertThrows(ApiException::class.java) {
+                messageHistoryService.messages(ChatId(chat.id), UserId(member), null, null, 10)
+            }
         }
 
         @Test
@@ -92,16 +100,17 @@ class MessageHistoryServiceTests
             val chatId = ChatId(chat.id)
 
             assertEquals(emptyList<Any>(), messageHistoryService.messages(chatId, UserId(member), null, null, 10).messages)
-            listOf(chatId, ChatId(newId())).forEach { hidden ->
-                val valid = assertThrows(ApiException::class.java) {
-                    messageHistoryService.messages(hidden, UserId(outsider), null, null, 10)
+            listOf(chatId, ChatId(newId()))
+                .forEach { hidden ->
+                    val valid = assertThrows(ApiException::class.java) {
+                        messageHistoryService.messages(hidden, UserId(outsider), null, null, 10)
+                    }
+                    val invalid = assertThrows(ApiException::class.java) {
+                        messageHistoryService.messages(hidden, UserId(outsider), null, null, 0)
+                    }
+                    assertEquals(HttpStatus.NOT_FOUND, valid.status)
+                    assertEquals(HttpStatus.NOT_FOUND, invalid.status)
                 }
-                val invalid = assertThrows(ApiException::class.java) {
-                    messageHistoryService.messages(hidden, UserId(outsider), null, null, 0)
-                }
-                assertEquals(HttpStatus.NOT_FOUND, valid.status)
-                assertEquals(HttpStatus.NOT_FOUND, invalid.status)
-            }
             val invalidMemberRequest = assertThrows(ApiException::class.java) {
                 messageHistoryService.messages(chatId, UserId(member), null, null, 0)
             }
@@ -118,7 +127,9 @@ class MessageHistoryServiceTests
 
             assertEquals("0", messageHistoryService.messages(chatId, userId, 0L, null, 10).nextSequence)
             assertEquals("1", messageHistoryService.messages(chatId, userId, null, 1L, 10).nextSequence)
-            assertThrows(ApiException::class.java) { messageHistoryService.messages(chatId, userId, 9223372036854775807L, null, 10) }
+            assertThrows(ApiException::class.java) {
+                messageHistoryService.messages(chatId, userId, 9223372036854775807L, null, 10)
+            }
         }
 
         @Test
@@ -126,24 +137,46 @@ class MessageHistoryServiceTests
             val owner = user("history-owner")
             val member = user("history-member")
             val chat = chatService.createGroup(UserId(owner), "History", listOf(member).map(::UserId))
-            (1..5).forEach { service.process(command(owner, newId(), "message $it", chat = chat.id)) }
+            (1..5).forEach {
+                service.process(command(owner, newId(), "message $it", chat = chat.id))
+            }
 
             val latest = messageHistoryService.messages(ChatId(chat.id), UserId(owner), null, null, 2)
-            assertEquals(listOf("4", "5"), latest.messages.map { it.sequence })
+            assertEquals(
+                listOf("4", "5"),
+                latest.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals("4", latest.nextSequence)
             assertEquals(true, latest.hasMore)
 
             val older = messageHistoryService.messages(ChatId(chat.id), UserId(owner), null, latest.nextSequence.toLong(), 2)
-            assertEquals(listOf("2", "3"), older.messages.map { it.sequence })
+            assertEquals(
+                listOf("2", "3"),
+                older.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals("2", older.nextSequence)
             assertEquals(true, older.hasMore)
 
             val oldest = messageHistoryService.messages(ChatId(chat.id), UserId(owner), null, older.nextSequence.toLong(), 2)
-            assertEquals(listOf("1"), oldest.messages.map { it.sequence })
+            assertEquals(
+                listOf("1"),
+                oldest.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals(false, oldest.hasMore)
 
             val catchup = messageHistoryService.messages(ChatId(chat.id), UserId(owner), 3L, null, 2)
-            assertEquals(listOf("4", "5"), catchup.messages.map { it.sequence })
+            assertEquals(
+                listOf("4", "5"),
+                catchup.messages.map {
+                    it.sequence
+                },
+            )
             assertEquals("5", catchup.nextSequence)
             assertEquals(false, catchup.hasMore)
         }

@@ -45,6 +45,7 @@ function driver(options) {
 test('the first socket wait follows queued changes, ticket pacing, ticket HTTP and upgrade until a write', { timeout: 5000 }, async t => {
   const paced = deferred();
   const releasePacing = deferred();
+  const releaseConnectionChange = deferred();
   const tickets = Array.from({ length: 3 }, deferred);
   let ticketCalls = 0;
   const upgrade = deferred();
@@ -63,6 +64,7 @@ test('the first socket wait follows queued changes, ticket pacing, ticket HTTP a
   t.after(async () => {
     http.controller.abort();
     releasePacing.resolve();
+    releaseConnectionChange.resolve();
     for (const socket of sockets) socket.destroy();
     await device.close();
     await new Promise(resolve => server.close(resolve));
@@ -83,6 +85,7 @@ test('the first socket wait follows queued changes, ticket pacing, ticket HTTP a
   const old = device.connect();
   old.catch(() => {});
   const oldTicket = await tickets[0].promise;
+  const blocked = device.connectionChange(() => releaseConnectionChange.promise);
   const disconnecting = device.disconnect();
   const replacement = device.connect();
   replacement.catch(() => {});
@@ -97,7 +100,9 @@ test('the first socket wait follows queued changes, ticket pacing, ticket HTTP a
     time += ms;
   };
   oldTicket.response.writeHead(401).end();
-  await assert.rejects(old, { code: 'http401' });
+  await assert.rejects(old, { code: 'socketClosed' });
+  releaseConnectionChange.resolve();
+  await blocked;
   await disconnecting;
   await paced.promise;
   await exitAt(4, 'ticketPacing');
@@ -121,8 +126,9 @@ test('the first socket wait follows queued changes, ticket pacing, ticket HTTP a
   const savedId = ulid();
   const received = deferred();
   ws.handleUpgrade(pending.request, pending.socket, pending.head, peer => {
-    peer.once('message', data => {
+    peer.on('message', data => {
       const frame = JSON.parse(data);
+      if (frame.type !== 'send') return;
       received.resolve(frame);
       peer.send(JSON.stringify({ version: 1, type: 'message_saved', requestId: frame.requestId, chatId,
         messageId: savedId, senderId: device.credentials.userId, sequence: '1', messageVersion: '1' }));

@@ -6,6 +6,7 @@ import {
   id,
   legacy,
   messageId,
+  opened,
   pending,
   recipientId,
   resolvedChatId,
@@ -260,7 +261,7 @@ describe('per-conversation send lanes', () => {
     expect(bodies(fixture)).toEqual(['d1', 'g1', 'd2'])
     expect(fixture.sent[2]).toEqual(expect.objectContaining({ chatId: draftChatId, recipientId }))
     expect(fixture.sent[2]).toMatchObject({ lane: `direct:${recipientId}` })
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    const reloaded = opened(new SendRequests('relay.user.device', fixture.adapters))
     expect(reloaded.list().find((send) => send.body === 'c3')).toMatchObject({
       chatId: resolvedChatId,
       lane: `direct:${recipientId}`,
@@ -288,7 +289,7 @@ describe('per-conversation send lanes', () => {
     fixture.requests.start(chatId, 'g1')
     await vi.advanceTimersByTimeAsync(1000)
     expect(fixture.sent.map((send) => send.requestId)).toEqual([id(100)])
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    const reloaded = opened(new SendRequests('relay.user.device', fixture.adapters))
     fixture.adapters.send = (send) => {
       fixture.sent.push(send)
       reloaded.saved(send.requestId, send.chatId, messageId)

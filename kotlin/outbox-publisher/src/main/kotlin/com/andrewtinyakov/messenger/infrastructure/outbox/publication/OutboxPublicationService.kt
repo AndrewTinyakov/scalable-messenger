@@ -54,7 +54,9 @@ class OutboxPublicationService(
     private fun publishClaimedBatch(): BatchPublication {
         val deadline = workDeadline()
         val rooms = claimRooms()
-        if (rooms.isEmpty()) return BatchPublication(0, OutboxBatchOutcome.EMPTY)
+        if (rooms.isEmpty()) {
+            return BatchPublication(0, OutboxBatchOutcome.EMPTY)
+        }
         recordClaimed(rooms)
         val prepared = hydrate(rooms)
         val published = publishRooms(rooms, prepared, deadline)
@@ -71,38 +73,69 @@ class OutboxPublicationService(
         val leaseUntil = now.plus(properties.lease)
         val limit = minOf(properties.batchSize, properties.batchBytes / MAX_EVENT_BYTES)
         return observePhase(OutboxStage.CLAIM) {
-            tx.execute { claimAnchorsWithGroupTails(now, leaseUntil, limit) }
+            tx.execute {
+                claimAnchorsWithGroupTails(now, leaseUntil, limit)
+            }
         }
     }
 
-    private fun claimAnchorsWithGroupTails(now: OffsetDateTime, leaseUntil: OffsetDateTime, limit: Int): List<List<OutboxMessage>> {
+    private fun claimAnchorsWithGroupTails(
+        now: OffsetDateTime,
+        leaseUntil: OffsetDateTime,
+        limit: Int,
+    ): List<List<OutboxMessage>> {
         val anchors = outboxClaimRepository.claim(now, minOf(limit, properties.concurrency), owner, leaseUntil)
         var remaining = limit - anchors.size
-        return anchors.groupBy { it.room }.values.map { roomAnchors ->
+        return anchors.groupBy {
+            it.room
+        }.values.map { roomAnchors ->
             val tail = claimGroupTail(roomAnchors, remaining, leaseUntil)
             remaining -= tail.size
             roomAnchors + tail
         }
     }
 
-    private fun claimGroupTail(roomAnchors: List<OutboxMessage>, remaining: Int, leaseUntil: OffsetDateTime): List<OutboxMessage> {
+    private fun claimGroupTail(
+        roomAnchors: List<OutboxMessage>,
+        remaining: Int,
+        leaseUntil: OffsetDateTime,
+    ): List<OutboxMessage> {
         val anchor = roomAnchors.first()
-        val wanted = if (anchor.groupPublicationOrder != null) properties.roomBatchSize - roomAnchors.size else 0
-        if (wanted <= 0 || remaining <= 0) return emptyList()
+        val wanted = if (anchor.groupPublicationOrder != null) {
+            properties.roomBatchSize - roomAnchors.size
+        } else {
+            0
+        }
+        if (wanted <= 0 || remaining <= 0) {
+            return emptyList()
+        }
         return outboxClaimRepository.claimGroupTail(anchor, OffsetDateTime.now(clock), minOf(wanted, remaining), owner, leaseUntil)
     }
 
-    private fun recordClaimed(rooms: List<List<OutboxMessage>>) {
+    private fun recordClaimed(
+        rooms: List<List<OutboxMessage>>,
+    ) {
         if (SendStageRecorder.isEnabled) {
             rooms.forEach { rows ->
-                rows.forEach { row -> SendStageRecorder.record(SendStage.OUTBOX_CLAIM_COMMITTED, eventId = row.id.value) }
+                rows.forEach { row ->
+                    SendStageRecorder.record(SendStage.OUTBOX_CLAIM_COMMITTED, eventId = row.id.value)
+                }
             }
         }
-        metrics.claimed(rooms.sumOf { it.size })
+        metrics.claimed(
+            rooms.sumOf {
+                it.size
+            },
+        )
     }
 
-    private fun hydrate(rooms: List<List<OutboxMessage>>): Map<EventId, OutboxMessage> = observePhase(OutboxStage.HYDRATE) {
-        outboxEventPublisher.hydrate(rooms.flatten()).associateBy { it.id }
+    private fun hydrate(
+        rooms: List<List<OutboxMessage>>,
+    ): Map<EventId, OutboxMessage> = observePhase(OutboxStage.HYDRATE) {
+        outboxEventPublisher.hydrate(rooms.flatten())
+            .associateBy {
+                it.id
+            }
     }
 
     private fun publishRooms(
@@ -110,20 +143,49 @@ class OutboxPublicationService(
         prepared: Map<EventId, OutboxMessage>,
         deadline: Long,
     ): List<BatchPublication> {
-        val completion = GroupCompletion { ids -> tx.executeWithoutResult { outboxClaimRepository.complete(ids, owner) } }
-        return Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("outbox-publication").factory()).use { executor ->
-            val tasks = rooms.map { roomRows ->
-                executor.submit(
-                    Callable { publishClaimedRoom(roomRows.map { checkNotNull(prepared[it.id]) }, deadline, completion) },
-                )
+        val completion = GroupCompletion { ids ->
+            tx.executeWithoutResult {
+                outboxClaimRepository.complete(ids, owner)
             }
-            tasks.map { it.get() }
         }
+        return Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("outbox-publication").factory())
+            .use { executor ->
+                val tasks = rooms.map { roomRows ->
+                    executor.submit(
+                        Callable {
+                            publishClaimedRoom(
+                                roomRows.map {
+                                    checkNotNull(prepared[it.id])
+                                },
+                                deadline,
+                                completion,
+                            )
+                        },
+                    )
+                }
+                tasks.map {
+                    it.get()
+                }
+            }
     }
 
-    private fun summarize(published: List<BatchPublication>): BatchPublication {
-        val outcome = if (published.any { it.outcome == OutboxBatchOutcome.FAILED }) OutboxBatchOutcome.FAILED else OutboxBatchOutcome.WORK
-        return BatchPublication(published.sumOf { it.completed }, outcome)
+    private fun summarize(
+        published: List<BatchPublication>,
+    ): BatchPublication {
+        val outcome = if (published.any {
+                it.outcome == OutboxBatchOutcome.FAILED
+            }
+        ) {
+            OutboxBatchOutcome.FAILED
+        } else {
+            OutboxBatchOutcome.WORK
+        }
+        return BatchPublication(
+            published.sumOf {
+                it.completed
+            },
+            outcome,
+        )
     }
 
     private fun publishClaimedRoom(
@@ -131,21 +193,35 @@ class OutboxPublicationService(
         deadline: Long,
         completion: GroupCompletion,
     ): BatchPublication {
-        val result = observePhase(OutboxStage.PUBLISH, { it.outcome }) { publishRoom(rows = rows, deadline = deadline) }
+        val result = observePhase(OutboxStage.PUBLISH, { it.outcome }) {
+            publishRoom(rows = rows, deadline = deadline)
+        }
         val completed = result.published
         if (completed.isNotEmpty()) {
             try {
-                observePhase(OutboxStage.COMPLETE) { completion.complete(completed) }
+                observePhase(OutboxStage.COMPLETE) {
+                    completion.complete(completed)
+                }
             } catch (error: Exception) {
                 metrics.retained(OutboxRetentionReason.COMPLETE_FAILURE, completed.size)
                 throw error
             }
         }
         val failed = result.outcome == OutboxStageOutcome.FAILURE || result.outcome == OutboxStageOutcome.CANCELLED
-        return BatchPublication(completed.size, if (failed) OutboxBatchOutcome.FAILED else OutboxBatchOutcome.WORK)
+        return BatchPublication(
+            completed.size,
+            if (failed) {
+                OutboxBatchOutcome.FAILED
+            } else {
+                OutboxBatchOutcome.WORK
+            },
+        )
     }
 
-    private fun publishRoom(rows: List<OutboxMessage>, deadline: Long): RoomPublication {
+    private fun publishRoom(
+        rows: List<OutboxMessage>,
+        deadline: Long,
+    ): RoomPublication {
         val published = ArrayList<EventId>(rows.size)
         for (row in rows) {
             if (Thread.currentThread().isInterrupted) {
@@ -187,7 +263,10 @@ class OutboxPublicationService(
         val sample = metrics.started()
         var result = OutboxStageOutcome.FAILURE
         try {
-            return action().also { result = outcome(it) }
+            return action()
+                .also {
+                    result = outcome(it)
+                }
         } finally {
             metrics.stageFinished(sample, phase, result)
         }

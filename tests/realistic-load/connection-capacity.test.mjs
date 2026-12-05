@@ -231,7 +231,7 @@ test('persistent HTTP capacity fails the report after exactly one recovery attem
   assert.deepEqual(attempts, ['/v1/hold', sessionPath, sessionPath]);
   assert.deepEqual(requests, ['/v1/hold']);
   assert.equal(report.passed, false);
-  assert.equal(report.driverRevision, 8);
+  assert.equal(report.driverRevision, 9);
   assert.equal(report.schedule.offered, 1);
   assert.equal(report.metrics.failures['action.appOpen/httpCapacity'], 1);
   assert.equal(report.metrics.counts['completed.appOpen'], undefined);

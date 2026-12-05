@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ulid } from '../support/fixtures.mjs';
 import { defaultSampleEvery, SendTimings, sendTiming } from './send-timings.mjs';
 import { deliverSend } from './send-recovery.mjs';
+import { PreWrite } from './pre-write.mjs';
 import { ReadTimelines } from './read-timelines.mjs';
 import { chatPath, Device, orderedMessages, pageSize } from './device.mjs';
 import { authenticate, messageText, workers } from './setup.mjs';
@@ -137,8 +138,8 @@ export class Run {
     }
   }
 
-  send(device, due, chatId, frame, expected, startedDisconnected) {
-    return deliverSend(this, device, due, chatId, frame, expected, startedDisconnected);
+  send(device, due, chatId, frame, expected, startedDisconnected, preWrite) {
+    return deliverSend(this, device, due, chatId, frame, expected, startedDisconnected, preWrite);
   }
 
   expected(id, actor, peer) {
@@ -241,7 +242,7 @@ export class Run {
     }
   }
 
-  async direct(device, action, due, { navigation, lifetime, startedDisconnected }) {
+  async direct(device, action, due, { navigation, lifetime, startedDisconnected, preWrite }) {
     const current = () => device.navigation === navigation && !lifetime.aborted;
     const peer = this.manifest.devices[action.peer][0];
     const result = await device.get('/users', { query: peer.username });
@@ -249,7 +250,7 @@ export class Run {
     check(!lifetime.aborted, 'socketClosed');
     const saved = await this.send(device, due, null, {
       recipientId: peer.userId, body: messageText(action.bytes, action.textSeed),
-    }, this.expected(null, action.actor, action.peer), startedDisconnected);
+    }, this.expected(null, action.actor, action.peer), startedDisconnected, preWrite);
     this.roster.set(saved.chatId, { kind: 'DIRECT', members: [action.actor, action.peer] });
     if (!current()) return saved;
     await device.refreshDirectory();
@@ -278,7 +279,7 @@ export class Run {
     await join([device.get(path), device.get(path + '/members', { limit: 50 })]);
   }
 
-  async forward(device, due, destination, sourceIndex, { navigation, connection, lifetime, startedDisconnected }) {
+  async forward(device, due, destination, sourceIndex, { navigation, connection, lifetime, startedDisconnected, preWrite }) {
     const source = this.manifest.chats[sourceIndex];
     const owner = device.beginForward(destination, navigation, connection);
     let sent;
@@ -293,15 +294,20 @@ export class Run {
       sent = this.send(device, due, destination.id, {
         chatId: destination.id, body: message.body,
         forwardFromChatId: source, forwardFromMessageId: message.id,
-      }, this.expected(destination.id, device.actor), startedDisconnected);
+      }, this.expected(destination.id, device.actor), startedDisconnected, preWrite);
+      if (preWrite) sent = sent.catch(error => {
+        preWrite.withoutWrite(error);
+        throw error;
+      });
     } catch (error) {
+      preWrite?.withoutWrite(error);
       sent = Promise.reject(error);
     }
     const [saved] = await join([sent, device.restoreForward(owner)]);
     return saved;
   }
 
-  async perform(action, due) {
+  async perform(action, due, preWrite) {
     const device = this.devices[action.actor][action.device];
     const id = action.chat === null ? null : this.manifest.chats[action.chat];
     const path = id && chatPath(id);
@@ -379,9 +385,9 @@ export class Run {
         return this.send(device, due, id, {
           chatId: id, body: messageText(action.bytes, action.textSeed),
           ...(reply ? { replyToMessageId: reply.id } : {}),
-        }, this.expected(id, action.actor), startedDisconnected);
+        }, this.expected(id, action.actor), startedDisconnected, preWrite);
       }
-      case 'forward': return this.forward(device, due, plannedChat, action.source, { navigation, connection, lifetime, startedDisconnected });
+      case 'forward': return this.forward(device, due, plannedChat, action.source, { navigation, connection, lifetime, startedDisconnected, preWrite });
       case 'edit':
       case 'deleteSelf':
       case 'deleteEveryone': return this.editOrDelete(device, action, id, path);
@@ -400,15 +406,15 @@ export class Run {
       case 'unread': return device.change(path + '/unread-mark', 'PUT');
       case 'sessions': return device.get('/auth/sessions');
       case 'lookup': return device.get('/users', { query: this.manifest.devices[action.peer][0].username });
-      case 'direct': return this.direct(device, action, due, { navigation, lifetime, startedDisconnected });
+      case 'direct': return this.direct(device, action, due, { navigation, lifetime, startedDisconnected, preWrite });
       case 'group': return this.group(device, action);
       case 'logout':
         device.cancelConnectionRecovery();
         return device.session(async () => {
-          await device.change('/auth/logout', 'POST');
-          delete device.credentials.cookie;
-          await device.close();
-        });
+        await device.change('/auth/logout', 'POST');
+        delete device.credentials.cookie;
+        await device.close();
+      });
       case 'login': {
         const revision = device.appRevision;
         return device.session(async () => {
@@ -426,12 +432,15 @@ export class Run {
     const started = performance.now();
     this.metrics.count('offered.' + action.type);
     this.metrics.count('offered.' + action.persona + '.' + action.type);
-    const task = this.perform(action, due).then(result => {
+    const preWrite = confirmations.has(action.type) ? new PreWrite(this.metrics, action.type, due, started) : undefined;
+    const task = this.perform(action, due, preWrite).then(result => {
+      preWrite?.withoutWrite();
       this.metrics.observe('action.' + action.type, performance.now() - started);
       this.metrics.count('completed.' + action.type);
       this.metrics.count('completed.' + action.persona + '.' + action.type);
       return result;
     }).catch(error => {
+      preWrite?.withoutWrite(error);
       this.failedActions++;
       if (this.failedSamples.length < 30) this.failedSamples.push({ id: action.id, type: action.type, code: error instanceof Fault ? error.code : 'unexpected' });
       this.metrics.failure('action.' + action.type, error);
@@ -491,7 +500,14 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
         metrics.observe('schedulingLag.' + action.type, ms);
         if (ms > plan.profile.timing.lagLimitMs) metrics.count('lagExceeded');
       },
-      failed: (action, error) => { state.failedActions++; metrics.failure('scheduler.' + action.type, error); },
+      failed: (action, error, due) => {
+        if (confirmations.has(action.type)) {
+          const preWrite = new PreWrite(metrics, action.type, due, performance.now(), 'scheduler');
+          preWrite.finish('noWrite', error instanceof Fault && error.code === 'scheduleCapacity' ? 'scheduleCapacity' : 'unknown');
+        }
+        state.failedActions++;
+        metrics.failure('scheduler.' + action.type, error);
+      },
       limit: 512 * state.capacity,
     });
     while (state.background.size) await join([...state.background]);
@@ -510,7 +526,7 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
     !metrics.counts.lagExceeded && !correctness.missing && !correctness.pending &&
     !correctness.duplicates && !correctness.durableMismatches && !correctness.durableUnverified && !correctness.recipientsMissing && !correctness.readPropagationMissing;
   return {
-    format: 'messenger-realistic-load-report-v2', driverRevision: 8, profile: plan.profile.name, seed: plan.seed, shard,
+    format: 'messenger-realistic-load-report-v2', driverRevision: 9, profile: plan.profile.name, seed: plan.seed, shard,
     users: plan.population.length, durationMs: plan.profile.durationMs,
     population: Object.fromEntries(plan.profile.personas.map(persona =>
       [persona.name, plan.population.filter(user => user.persona === persona.name).length])),

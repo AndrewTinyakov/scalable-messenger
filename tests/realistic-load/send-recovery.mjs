@@ -11,7 +11,7 @@ export const retryableSendErrors = new Set([
   'RATE_LIMITED', 'ROOM_LIMIT', 'DEPENDENCY_UNAVAILABLE', 'PUBLISH_FAILED', 'PUBLISH_UNKNOWN',
 ]);
 
-async function sendAttempt(socket, record, frame, signal, metrics, attempt) {
+async function sendAttempt(socket, record, frame, signal, metrics, attempt, preWrite) {
   record.attempt = attempt;
   const retry = attempt > 1;
   const wake = new AbortController();
@@ -22,9 +22,11 @@ async function sendAttempt(socket, record, frame, signal, metrics, attempt) {
     } catch (error) {
       sendTiming(record, 'sendError', { code: error instanceof Fault ? error.code : 'unexpected' });
       if (!(error instanceof Fault) || !['socketUnavailable', 'writerCapacity'].includes(error.code)) throw error;
+      preWrite?.refuseWrite(error.code);
       metrics.failure('send.write', error);
       return;
     }
+    preWrite?.finish('firstWrite');
     metrics.count('send.wireAttempts');
     if (retry) metrics.count('send.retries');
     sendTiming(record, retry ? 'retry' : 'send');
@@ -38,7 +40,7 @@ async function sendAttempt(socket, record, frame, signal, metrics, attempt) {
   }
 }
 
-export async function deliverSend(state, device, due, chatId, payload, expected, startedDisconnected = false) {
+export async function deliverSend(state, device, due, chatId, payload, expected, startedDisconnected = false, preWrite) {
   const signal = AbortSignal.any([state.signal, device.sendLifetime.signal]);
   check(!signal.aborted, 'socketClosed');
   const requestId = ulid();
@@ -51,8 +53,13 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   if (needsInitialSocket) {
     const started = performance.now();
     const wait = AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.ceil(deadline - started)))]);
-    while (!device.connected && !wait.aborted && performance.now() < deadline) {
-      await device.waitForConnection(wait);
+    const stopWatching = preWrite?.watchConnection(device, wait, deadline);
+    try {
+      while (!device.connected && !wait.aborted && performance.now() < deadline) {
+        await device.waitForConnection(wait);
+      }
+    } finally {
+      stopWatching?.();
     }
     const now = performance.now();
     state.metrics.observe('send.initialSocketWait', now - started);
@@ -62,8 +69,10 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   const sent = performance.now();
   if (socketWaitTimedOut || ((startedDisconnected || needsInitialSocket) && sent >= deadline)) {
     state.metrics.count('send.initialSocketTimeouts');
+    preWrite?.finish('noWrite', 'initialSocketDeadline', sent);
     throw new Fault('socketUnavailable');
   }
+  preWrite?.transition('write', sent);
   let socket = device.requireSocket();
   const body = prepared.forwardFromMessageId ? prepared.body : state.stamped(prepared.body);
   const frame = Object.freeze({ type: 'send', requestId, ...prepared, body });
@@ -87,9 +96,15 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   device.pendingSends.add(record);
   const pending = () => !record.saved && !record.rejected && !signal.aborted;
   for (let attempt = 1; pending() && attempt <= MAX_ATTEMPTS; attempt++) {
-    await sendAttempt(socket, record, frame, signal, state.metrics, attempt);
+    await sendAttempt(socket, record, frame, signal, state.metrics, attempt, preWrite);
     if (!pending()) break;
-    const result = await device.reconcile(record);
+    let result;
+    try {
+      result = await device.reconcile(record);
+    } catch (error) {
+      if (signal.aborted) preWrite?.finish('noWrite', 'socketClosed');
+      throw error;
+    }
     if (!pending() || result !== 'UNKNOWN' || attempt === MAX_ATTEMPTS) break;
     const recovery = AbortSignal.any([signal, AbortSignal.timeout(CONFIRMATION_MS)]);
     try {
@@ -97,10 +112,21 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
     } catch (error) {
       if (!recovery.aborted) throw error;
     }
-    await device.waitForConnection(recovery);
-    if (recovery.aborted || !pending()) break;
+    const stopWatching = !device.connected ? preWrite?.watchConnection(device, recovery) : undefined;
+    try {
+      await device.waitForConnection(recovery);
+    } finally {
+      stopWatching?.();
+    }
+    if (recovery.aborted) {
+      preWrite?.finish('noWrite', signal.aborted ? 'socketClosed' : 'recoveryDeadline');
+      break;
+    }
+    if (!pending()) break;
+    preWrite?.transition('write');
     socket = device.requireSocket();
   }
+  if (signal.aborted) preWrite?.finish('noWrite', 'socketClosed');
   if (!record.saved) throw new Fault(record.rejected ?? 'sendPending');
   return record.saved;
 }

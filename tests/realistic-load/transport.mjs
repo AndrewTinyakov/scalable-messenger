@@ -39,16 +39,16 @@ export class Measurements {
     this.stageStarted = started;
   }
 
-  current() {
+  current(at) {
     if (!this.stages) return null;
-    const elapsed = performance.now() - this.stageStarted;
+    const elapsed = (at ?? performance.now()) - this.stageStarted;
     return this.stages.findLast(stage => stage.atMs <= elapsed)?.metrics ?? null;
   }
 
-  count(name, amount = 1) {
+  count(name, amount = 1, at) {
     if (this.frozen) return;
     this.counts[name] = (this.counts[name] ?? 0) + amount;
-    this.current()?.count(name, amount);
+    this.current(at)?.count(name, amount);
   }
 
   status(code) {
@@ -57,11 +57,11 @@ export class Measurements {
     this.current()?.status(code);
   }
 
-  observe(name, ms) {
+  observe(name, ms, at) {
     if (this.frozen) return;
     if (!this.latencies.has(name)) this.latencies.set(name, new Histogram());
     this.latencies.get(name).observe(Math.max(0, ms));
-    this.current()?.observe(name, ms);
+    this.current(at)?.observe(name, ms);
   }
 
   failure(operation, error) {
@@ -147,7 +147,7 @@ export class Http {
     this.auth = new TicketAdmission({ intervalMs: 1000 / options.authRate, limit: 32 * capacity, sleep: sleepForAdmission });
   }
 
-  async request(session, path, method = 'GET', body, { capacitySignal } = {}) {
+  async request(session, path, method = 'GET', body, { capacitySignal, ticketPhase } = {}) {
     const signal = capacitySignal ? AbortSignal.any([this.controller.signal, capacitySignal]) : this.controller.signal;
     let capacityRetried = false;
     const ticket = path === '/auth/ws-ticket';
@@ -157,11 +157,13 @@ export class Http {
     for (let attempt = 0; ;) {
       if (ticket || auth) {
         const started = performance.now();
+        if (ticket) ticketPhase?.('ticketPacing');
         await (ticket ? this.tickets : this.auth).acquire(signal);
         if (ticket) this.metrics.observe('ticket.admission', performance.now() - started);
       }
       if (capacitySignal) signal.throwIfAborted();
       try {
+        if (ticket) ticketPhase?.('ticketHttp');
         return await this.attempt(session, path, method, body, signal);
       } catch (error) {
         if (capacitySignal) signal.throwIfAborted();
@@ -177,6 +179,7 @@ export class Http {
           wait = Math.min(30000, Math.max(500 * 2 ** attempt, error.retryAfter ?? 0));
           attempt++;
         }
+        if (ticket) ticketPhase?.('ticketBackoff');
         try {
           await delay(wait, undefined, { signal });
         } catch (error) {
@@ -295,11 +298,12 @@ export class Socket {
     this.countReset = true;
   }
 
-  async open(capacitySignal) {
-    const ticket = await this.http.request(this.credentials, '/auth/ws-ticket', 'POST', undefined, { capacitySignal });
+  async open(capacitySignal, onPhase) {
+    const ticket = await this.http.request(this.credentials, '/auth/ws-ticket', 'POST', undefined, { capacitySignal, ticketPhase: onPhase });
     capacitySignal?.throwIfAborted();
     check(typeof ticket?.token === 'string' && ticket.token.length <= 4096);
     check(!this.closed, 'socketClosed');
+    onPhase?.('websocketUpgrade');
     const ws = new WebSocket(this.http.options.ws, ['messenger', commandErrorsOffer, `messenger-ticket.${ticket.token}`], {
       headers: { Origin: this.http.options.origin }, maxPayload: 65536, perMessageDeflate: false,
     });

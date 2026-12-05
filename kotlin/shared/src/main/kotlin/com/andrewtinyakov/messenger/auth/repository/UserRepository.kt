@@ -17,7 +17,7 @@ interface UserRepository {
         userId: UserId,
     ): User?
 
-    fun lockPasswordHash(
+    fun findPasswordHashForUpdate(
         userId: UserId,
     ): String?
 

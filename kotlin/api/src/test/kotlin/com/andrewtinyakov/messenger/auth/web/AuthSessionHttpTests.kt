@@ -1,6 +1,7 @@
 package com.andrewtinyakov.messenger.auth.web
 
 import com.andrewtinyakov.messenger.ApiApplication
+import com.andrewtinyakov.messenger.auth.repository.LoginThrottleRepository
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.SESSIONS
 import com.andrewtinyakov.messenger.shared.crypto.sha256
 import com.andrewtinyakov.messenger.shared.id.newId
@@ -17,11 +18,13 @@ import org.junit.jupiter.api.TestInstance
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito.clearInvocations
+import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -86,6 +89,8 @@ class AuthSessionHttpTests {
     @Autowired private lateinit var metrics: MeterRegistry
 
     @MockitoSpyBean private lateinit var passwordEncoder: PasswordEncoder
+
+    @MockitoSpyBean private lateinit var loginThrottleRepository: LoginThrottleRepository
 
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
     private val monitoring = "Basic " + Base64.getEncoder().encodeToString("metrics:test-monitoring-password".toByteArray())
@@ -259,17 +264,41 @@ class AuthSessionHttpTests {
         val rotated = changed.headers().allValues("Set-Cookie").last().substringBefore(';')
         assertTrue(rotated != current.cookie && rotated.startsWith(current.cookie.substringBefore('=') + "="))
         assertEquals(200, send(get("/api/v1/auth/session").header("Cookie", rotated)).statusCode())
-        assertEquals(200, send(get("/api/v1/auth/session").header("Cookie", current.cookie)).statusCode())
-        val retiredUntil = db.select(SESSIONS.EXPIRES_AT).from(SESSIONS)
-            .where(SESSIONS.TOKEN_HASH.eq(current.sessionId)).fetchSingle().value1()
-        assertTrue(Duration.between(OffsetDateTime.now(), retiredUntil) <= Duration.ofSeconds(60))
-        db.update(SESSIONS)
-            .set(SESSIONS.EXPIRES_AT, DSL.currentOffsetDateTime().sub(DSL.inline(DayToSecond.valueOf(Duration.ofMinutes(1)))))
-            .where(SESSIONS.TOKEN_HASH.eq(current.sessionId)).execute()
+        val replacement = current.copy(cookie = rotated, sessionId = sha256(rotated.substringAfter('=')))
         assertEquals(401, send(get("/api/v1/auth/session").header("Cookie", current.cookie)).statusCode())
+        assertEquals(401, send(authenticated(post("/api/v1/auth/ws-ticket"), current)).statusCode())
+        assertEquals(401, send(authenticated(get("/api/v1/chats"), current)).statusCode())
+        assertEquals(401, send(authenticated(delete("/api/v1/auth/sessions/${replacement.sessionId}"), current)).statusCode())
+        assertEquals(401, send(authenticated(post("/api/v1/auth/sessions/revoke-others"), current)).statusCode())
+        assertEquals(200, send(authenticated(post("/api/v1/auth/ws-ticket"), replacement)).statusCode())
+        assertEquals(200, send(authenticated(get("/api/v1/auth/sessions"), replacement)).statusCode())
         assertEquals(401, send(get("/api/v1/auth/session").header("Cookie", other.cookie)).statusCode())
         assertEquals(401, send(post("/api/v1/auth/login", credentials(username, "long-demo-password"))).statusCode())
         assertEquals(200, send(post("/api/v1/auth/login", credentials(username, "new-demo-password"))).statusCode())
+    }
+
+    @Test
+    fun `a throttle cleanup failure after a committed rotation still returns the replacement cookie`() {
+        val username = "cleanup_${newId().lowercase().take(16)}"
+        val current = register(username = username)
+        doThrow(
+            DataAccessResourceFailureException("throttle store unavailable"),
+        ).`when`(loginThrottleRepository).deleteThrottle(anyString())
+
+        val changed = send(
+            authenticated(
+                post("/api/v1/auth/password", """{"currentPassword":"long-demo-password","newPassword":"new-demo-password"}"""),
+                current,
+            ),
+        )
+
+        assertEquals(200, changed.statusCode(), changed.body())
+        val rotated = changed.headers().allValues("Set-Cookie").last().substringBefore(';')
+        assertEquals(200, send(get("/api/v1/auth/session").header("Cookie", rotated)).statusCode())
+        assertEquals(401, send(get("/api/v1/auth/session").header("Cookie", current.cookie)).statusCode())
+        val signedIn = send(post("/api/v1/auth/login", credentials(username, "new-demo-password")))
+        assertEquals(200, signedIn.statusCode(), signedIn.body())
+        assertTrue(signedIn.headers().firstValue("Set-Cookie").isPresent)
     }
 
     @Test

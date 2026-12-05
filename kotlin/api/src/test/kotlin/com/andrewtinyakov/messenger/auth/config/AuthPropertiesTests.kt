@@ -6,13 +6,13 @@ import java.time.Duration
 
 class AuthPropertiesTests {
     @Test
-    fun `a retired session grace must end before renewal could extend it`() {
-        AuthProperties(sessionRenewalInterval = Duration.ofMinutes(2), retiredSessionGrace = Duration.ofMinutes(1))
+    fun `session renewal must happen within the session lifetime`() {
+        AuthProperties(sessionRenewalInterval = Duration.ofMinutes(2), sessionLifetime = Duration.ofMinutes(3))
         assertThrows(IllegalArgumentException::class.java) {
-            AuthProperties(sessionRenewalInterval = Duration.ofSeconds(30), retiredSessionGrace = Duration.ofMinutes(1))
+            AuthProperties(sessionRenewalInterval = Duration.ofMinutes(3), sessionLifetime = Duration.ofMinutes(3))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            AuthProperties(sessionRenewalInterval = Duration.ZERO)
+            AuthProperties(sessionRenewalInterval = Duration.ofSeconds(-1))
         }
     }
 }

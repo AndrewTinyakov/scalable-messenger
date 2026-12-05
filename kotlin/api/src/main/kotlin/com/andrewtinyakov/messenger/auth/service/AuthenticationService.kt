@@ -89,7 +89,7 @@ class AuthenticationService(
             null
         }
         val credentials = tx.execute {
-            if (userRepository.lockPasswordHash(userId = user.id) != user.passwordHash) {
+            if (userRepository.findPasswordHashForUpdate(userId = user.id) != user.passwordHash) {
                 unauthorized(ApiErrorCode.INVALID_CREDENTIALS, "Invalid username or password")
             }
             upgradedHash?.let {
@@ -97,7 +97,7 @@ class AuthenticationService(
             }
             sessionIssuanceService.issue(user = user, requestedDeviceId = device, deviceLabel = DeviceLabel.fromUserAgent(userAgent))
         }
-        loginThrottleService.clear(username = normalized, clientIp = clientIp)
+        loginThrottleService.clearAfterSuccess(username = normalized, clientIp = clientIp)
         return credentials
     }
 

@@ -102,6 +102,17 @@ To roll back, set the flag to 0 and restart the gateways. New connections stop u
 
 Gateways name a failed command in its `error` frame only for connections that offer `messenger-command-errors.v1`, and never select that subprotocol. Gateways and clients can therefore deploy or roll back in either order. Older browsers decode error frames strictly; they never offer the subprotocol and keep receiving the previous shape. A new browser connected to an older gateway receives errors without `command` and keeps its previous full presence resync.
 
+## Password changes end the old session at commit
+
+A password change deletes the browser's previous session in the same transaction, and revoking sessions rechecks the caller under the account lock. Older API replicas instead keep the previous session for `messenger.auth.retired-session-grace`, one minute by default, and revoke without that recheck. The guarantee holds only once no older replica can serve a request and every session they kept has expired.
+
+Before starting, confirm that every API replica, old and new, has a `messenger.auth.session-renewal-interval` longer than the largest `retired-session-grace` any older replica uses. Otherwise a replica can renew a kept session past its grace, and waiting for the grace will not end it. Then roll out in this order:
+
+1. Replace every API replica and wait until requests already admitted by older replicas have finished.
+2. Wait for the largest `retired-session-grace` the older replicas used, so the sessions they kept have expired.
+
+The client can deploy before or after the API. An older client signs out its other tabs when a password change races a revocation; it never gains authority.
+
 ## Credentials and first initialization
 
 For development, `scripts/dev-up.sh` requires Node.js 24.15 or later, Go, OpenSSL and Docker Compose. On first run `scripts/prepare-dev-env.mjs` generates independent 32-byte random hexadecimal credentials for Postgres admin, migrator, API, command processor, outbox publisher and exporter, Redis, RabbitMQ, the Erlang cluster cookie, metrics, Grafana and WS tickets. It appends missing settings to the ignored `.env` file, preserves existing values and sets mode `0600`. The generated `MESSENGER_SESSION_COOKIE_SECURE=true` matches the HTTPS workflow. To migrate an older `.env`, follow the [local setup instructions](../README.md).

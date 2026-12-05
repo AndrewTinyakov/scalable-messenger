@@ -10,7 +10,6 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.SES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.SessionsRecord
 import org.jooq.DSLContext
 import org.jooq.Record
-import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
@@ -98,19 +97,6 @@ class JooqSessionRepository(
     ): AuthenticatedSession? =
         db.deleteFrom(SESSIONS)
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value))
-            .returning()
-            .fetchOne()?.toModel()
-
-    override fun retireUserSession(
-        userId: UserId,
-        sessionId: SessionId,
-        now: OffsetDateTime,
-        until: OffsetDateTime,
-    ): AuthenticatedSession? =
-        db.update(SESSIONS)
-            .set(SESSIONS.EXPIRES_AT, DSL.least(SESSIONS.EXPIRES_AT, DSL.`val`(until)))
-            .set(SESSIONS.LAST_USED_AT, now)
-            .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.USER_ID.eq(userId.value), SESSIONS.EXPIRES_AT.gt(now))
             .returning()
             .fetchOne()?.toModel()
 

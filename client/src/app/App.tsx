@@ -1,5 +1,10 @@
 import { WifiOff } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  credentialRotationSettled,
+  credentialsMayHaveRotated,
+  observeCredentialRotation,
+} from '../entities/session/credentialRotation'
 import { discardLegacySession, type Session } from '../entities/session/model'
 import { AuthPage } from '../pages/auth/AuthPage'
 import { MessengerPage } from '../pages/messenger/MessengerPage'
@@ -14,6 +19,21 @@ type SessionLifecycle =
 
 function sessionOf(state: SessionLifecycle): Session | null {
   return 'session' in state ? state.session : null
+}
+
+async function currentSession() {
+  const observed = observeCredentialRotation()
+  try {
+    return await api.session()
+  } catch (error) {
+    if (
+      !(error instanceof ApiError && error.status === 401) ||
+      !credentialsMayHaveRotated(observed)
+    )
+      throw error
+    await credentialRotationSettled()
+    return api.session()
+  }
 }
 
 function clearRestoreError(state: SessionLifecycle): SessionLifecycle {
@@ -53,7 +73,7 @@ export function App() {
     restoreRequest.current = request
     request.promise = (async () => {
       try {
-        const current = await api.session()
+        const current = await currentSession()
         if (revision.current !== currentRevision) return
         setState((previous) => {
           const retained = sessionOf(previous)

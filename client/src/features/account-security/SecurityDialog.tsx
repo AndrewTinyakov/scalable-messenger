@@ -1,5 +1,6 @@
 import { KeyRound, Laptop, MonitorSmartphone, RefreshCw, Smartphone } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { rotateCredentials } from '../../entities/session/credentialRotation'
 import type { ActiveSession, Session } from '../../entities/session/model'
 import { api, ApiError } from '../../shared/api/http'
 import { Dialog } from '../../shared/ui/Dialog'
@@ -147,7 +148,9 @@ export function SecurityDialog({ session, onClose, onSignOut, onSessionInvalid }
     }
     setBusy({ kind: 'password' })
     try {
-      const count = await sessionApi.changePassword(currentPassword, newPassword)
+      const count = await rotateCredentials(() =>
+        sessionApi.changePassword(currentPassword, newPassword),
+      )
       if (!active.current) return
       setCurrentPassword('')
       setNewPassword('')

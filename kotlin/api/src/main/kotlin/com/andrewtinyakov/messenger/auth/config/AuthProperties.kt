@@ -9,7 +9,6 @@ data class AuthProperties(
     val sessionCleanupBatchSize: Int = 500,
     val sessionLifetime: Duration = Duration.ofDays(30),
     val sessionRenewalInterval: Duration = Duration.ofHours(24),
-    val retiredSessionGrace: Duration = Duration.ofSeconds(60),
     val loginThrottle: LoginThrottleProperties = LoginThrottleProperties(),
 ) {
     init {
@@ -18,9 +17,6 @@ data class AuthProperties(
         }
         require(!sessionRenewalInterval.isNegative && sessionRenewalInterval < sessionLifetime) {
             "Session renewal interval must be shorter than the session lifetime"
-        }
-        require(!retiredSessionGrace.isNegative && retiredSessionGrace < sessionRenewalInterval) {
-            "Retired session grace must be shorter than the session renewal interval"
         }
     }
 }

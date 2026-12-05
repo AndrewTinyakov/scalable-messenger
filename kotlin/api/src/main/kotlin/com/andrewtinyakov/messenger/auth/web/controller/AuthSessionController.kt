@@ -45,7 +45,7 @@ class AuthSessionController(
             notFound()
         }
         val target = SessionId(sessionId)
-        sessionManagementService.revokeSession(userId = session.userId, sessionId = target)
+        sessionManagementService.revokeSession(caller = session, sessionId = target)
         if (target == session.sessionId) {
             sessionCookie.clear(response)
         }
@@ -55,6 +55,6 @@ class AuthSessionController(
     fun revokeOtherSessions(
         session: AuthenticatedSession,
     ): RevokedSessionsResponse = RevokedSessionsResponse(
-        revokedSessions = sessionManagementService.revokeOtherSessions(userId = session.userId, currentSessionId = session.sessionId),
+        revokedSessions = sessionManagementService.revokeOtherSessions(caller = session),
     )
 }

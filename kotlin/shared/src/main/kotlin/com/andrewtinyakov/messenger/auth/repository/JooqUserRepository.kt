@@ -40,7 +40,7 @@ class JooqUserRepository(
             .where(USERS.ID.eq(userId.value))
             .fetchOne()?.toModel()
 
-    override fun lockPasswordHash(
+    override fun findPasswordHashForUpdate(
         userId: UserId,
     ): String? =
         db.select(USERS.PASSWORD_HASH)

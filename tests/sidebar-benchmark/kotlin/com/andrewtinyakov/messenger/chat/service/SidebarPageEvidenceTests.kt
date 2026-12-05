@@ -96,7 +96,7 @@ class SidebarPageEvidenceTests {
                     values: List<Double>,
                     p: Double,
                 ) = values[ceil(values.size * p).toInt() - 1]
-                val directory = Path.of("../../docs/evidence")
+                val directory = Path.of("build/sidebar-evidence")
                 Files.createDirectories(directory)
                 Files.writeString(Path.of("../../tests/sidebar-benchmark/sidebar-page.sql"), sql + ";\n")
                 val plan =

@@ -50,8 +50,8 @@ tasks.register("verifyKotlin") {
             "${it.path}:ktlintCheck"
         },
     )
-    dependsOn(":command-processor:classes", ":api:test", ":outbox-publisher:test")
-    dependsOn("checkKotlinComments", "checkJooqPlainSql", "checkJooqRepositoryMappings", "architectureTest")
+    dependsOn(":command-processor:test", ":api:test", ":outbox-publisher:test")
+    dependsOn("checkKotlinComments", "checkKotlinSourceRules", "checkJooqPlainSql", "checkJooqRepositoryMappings", "architectureTest")
 }
 
 tasks.cyclonedxDirectBom {
@@ -286,6 +286,24 @@ tasks.register<JavaExec>("checkKotlinComments") {
     description = "Reject comments in handwritten Kotlin source and build scripts"
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     mainClass.set("com.andrewtinyakov.messenger.checks.CheckKotlinCommentsKt")
+    classpath = sourceSets.main.get().runtimeClasspath
+    dependsOn(tasks.test)
+    inputs.files(handwrittenKotlin)
+    workingDir(repositoryDirectory)
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            handwrittenKotlin.files.map {
+                it.relativeTo(repositoryDirectory.asFile).invariantSeparatorsPath
+            }.sorted()
+        },
+    )
+}
+
+tasks.register<JavaExec>("checkKotlinSourceRules") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Reject combined preconditions, escaped placeholders, value-injected settings and raw string IDs in repositories"
+    javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
+    mainClass.set("com.andrewtinyakov.messenger.checks.CheckKotlinSourceRulesKt")
     classpath = sourceSets.main.get().runtimeClasspath
     dependsOn(tasks.test)
     inputs.files(handwrittenKotlin)

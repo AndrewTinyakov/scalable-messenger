@@ -15,7 +15,10 @@ data class AuthProperties(
         require(sessionCleanupBatchSize > 0) {
             "Session cleanup batch size must be positive"
         }
-        require(!sessionRenewalInterval.isNegative && sessionRenewalInterval < sessionLifetime) {
+        require(!sessionRenewalInterval.isNegative) {
+            "Session renewal interval must not be negative"
+        }
+        require(sessionRenewalInterval < sessionLifetime) {
             "Session renewal interval must be shorter than the session lifetime"
         }
     }

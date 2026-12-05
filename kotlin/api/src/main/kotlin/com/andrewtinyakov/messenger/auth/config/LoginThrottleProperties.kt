@@ -10,7 +10,8 @@ data class LoginThrottleProperties(
 ) {
     init {
         require(freeAttempts > 0)
-        require(!baseDelay.isNegative && !baseDelay.isZero)
+        require(!baseDelay.isNegative)
+        require(!baseDelay.isZero)
         require(maxDelay >= baseDelay)
         require(resetAfter > maxDelay)
     }

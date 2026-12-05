@@ -74,7 +74,8 @@ class JooqChatRepository(
         members: List<UserId>,
         events: List<OutboxMessage>,
     ) {
-        require(members.size == 2 && members.distinct().size == 2)
+        require(members.size == 2)
+        require(members.distinct().size == 2)
         val chat = db.insertInto(CHATS)
             .set(
                 CHATS.ID,
@@ -107,7 +108,9 @@ class JooqChatRepository(
         members: List<UserId>,
         events: List<OutboxMessage>,
     ) {
-        require(members.size in 2..Chat.MAX_INITIAL_GROUP_MEMBERS && members.distinct().size == members.size && ownerId in members)
+        require(members.size in 2..Chat.MAX_INITIAL_GROUP_MEMBERS)
+        require(members.distinct().size == members.size)
+        require(ownerId in members)
         val chat = db.insertInto(CHATS)
             .set(
                 CHATS.ID,

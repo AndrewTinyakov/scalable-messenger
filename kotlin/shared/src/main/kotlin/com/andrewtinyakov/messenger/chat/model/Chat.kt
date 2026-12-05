@@ -34,7 +34,13 @@ data class Chat(
             }
 
             ChatKind.GROUP -> {
-                require(name != null && name.isNotBlank() && name.length <= MAX_NAME_LENGTH) {
+                require(name != null) {
+                    "Group name must be 1 to $MAX_NAME_LENGTH characters"
+                }
+                require(name.isNotBlank()) {
+                    "Group name must be 1 to $MAX_NAME_LENGTH characters"
+                }
+                require(name.length <= MAX_NAME_LENGTH) {
                     "Group name must be 1 to $MAX_NAME_LENGTH characters"
                 }
                 require(ownerId != null) {

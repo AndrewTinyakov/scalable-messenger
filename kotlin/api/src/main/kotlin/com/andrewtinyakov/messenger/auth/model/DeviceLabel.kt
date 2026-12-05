@@ -33,7 +33,10 @@ value class DeviceLabel(
     val value: String,
 ) {
     init {
-        require(value.isNotBlank() && value.length <= MAX_LENGTH) {
+        require(value.isNotBlank()) {
+            "Invalid device label"
+        }
+        require(value.length <= MAX_LENGTH) {
             "Invalid device label"
         }
     }

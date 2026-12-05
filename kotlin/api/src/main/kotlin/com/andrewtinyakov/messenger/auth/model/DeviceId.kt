@@ -5,7 +5,10 @@ value class DeviceId(
     val value: String,
 ) {
     init {
-        require(value.isNotBlank() && value.length <= MAX_LENGTH) {
+        require(value.isNotBlank()) {
+            "Invalid device ID"
+        }
+        require(value.length <= MAX_LENGTH) {
             "Invalid device ID"
         }
     }

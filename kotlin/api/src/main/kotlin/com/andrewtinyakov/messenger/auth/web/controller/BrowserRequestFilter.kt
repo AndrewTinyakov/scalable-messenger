@@ -14,9 +14,15 @@ class BrowserRequestFilter(
         require(allowedOrigins.isNotEmpty())
         for (origin in allowedOrigins) {
             val parsed = URI(origin)
-            require(parsed.scheme in setOf("http", "https") && parsed.host != null && parsed.rawAuthority == parsed.authority)
-            require(parsed.userInfo == null && parsed.rawQuery == null && parsed.rawFragment == null && parsed.rawPath.isNullOrEmpty())
-            require(parsed.host == parsed.host.lowercase() && parsed.port in -1..65535)
+            require(parsed.scheme in setOf("http", "https"))
+            require(parsed.host != null)
+            require(parsed.rawAuthority == parsed.authority)
+            require(parsed.userInfo == null)
+            require(parsed.rawQuery == null)
+            require(parsed.rawFragment == null)
+            require(parsed.rawPath.isNullOrEmpty())
+            require(parsed.host == parsed.host.lowercase())
+            require(parsed.port in -1..65535)
             require(
                 parsed.port != if (parsed.scheme == "https") {
                     443

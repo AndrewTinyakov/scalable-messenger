@@ -178,6 +178,27 @@ class KotlinArchitectureTests {
     }
 
     @Test
+    fun `each monitoring package records through one metrics class`() {
+        val invalid = production.classes()
+            .filter {
+                it.name.endsWith("Metrics")
+            }
+            .groupBy {
+                "${File(it.containingFile.path).parentFile.canonicalFile.relativeTo(repository).invariantSeparatorsPath}/"
+            }
+            .filterValues {
+                it.size > 1
+            }
+            .map { (directory, classes) ->
+                val names = classes.map {
+                    it.name
+                }.sorted()
+                "$directory: $names"
+            }
+        assertNone(invalid)
+    }
+
+    @Test
     fun `jOOQ repositories implement the interface named after the repository`() {
         val invalid = production.classes()
             .filter {

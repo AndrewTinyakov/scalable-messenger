@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import presence from '../../contracts/fixtures/valid/socket-presence.json' with { type: 'json' };
 import onlineCount from '../../contracts/fixtures/valid/online-count.json' with { type: 'json' };
 import presenceConfig from '../../contracts/fixtures/valid/presence-config.json' with { type: 'json' };
@@ -8,6 +9,19 @@ import { plan, offeredAt, bounded } from './plan.mjs';
 import { Driver } from './driver.mjs';
 import { assess } from './assessment.mjs';
 import { PresenceWatch } from './presence.mjs';
+
+test('--help exits successfully and lists the command options', () => {
+  const help = execFileSync(process.execPath, ['main.mjs', '--help'], { cwd: import.meta.dirname, encoding: 'utf8' });
+  assert.deepEqual(Array.from(help.matchAll(/^  --([\w-]+)(?: <value>)?  /gm), match => match[1]).sort(), [
+    'help', 'phase', 'manifest', 'output', 'report', 'seed', 'users',
+    'duration', 'send-rate', 'scenario', 'reconnect-fraction', 'drain', 'api', 'ws',
+    'origin',
+  ].sort());
+  assert.match(help, /^  --phase .*setup, measure.*\(default: measure\)/m);
+  assert.match(help, /^  --output .*Required for setup/m);
+  assert.match(help, /^  --report .*Required for measure/m);
+  assert.match(help, /^  --api .*MESSENGER_API_BASE_URL/m);
+});
 
 test('a long observation stream keeps a fixed histogram and correct tails', () => {
   const histogram = new Histogram();

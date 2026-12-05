@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { Metrics } from './metrics.mjs';
@@ -10,26 +11,52 @@ import { bounded } from './plan.mjs';
 import { ticketAdmission } from './tickets.mjs';
 import { assess } from './assessment.mjs';
 
-const { values } = parseArgs({ options: {
-  phase: { type: 'string', default: 'measure' }, manifest: { type: 'string' }, output: { type: 'string' }, report: { type: 'string' },
-  seed: { type: 'string', default: '1103' }, users: { type: 'string', default: '100' }, duration: { type: 'string', default: '120' },
-  'send-rate': { type: 'string', default: '2' }, scenario: { type: 'string', default: 'mixed' }, 'reconnect-fraction': { type: 'string', default: '0.1' }, drain: { type: 'string', default: '20' },
-  api: { type: 'string', default: process.env.MESSENGER_API_BASE_URL ?? 'http://localhost:8081/api' },
-  ws: { type: 'string', default: process.env.MESSENGER_WS_URL ?? 'ws://localhost:8082/ws' },
-  origin: { type: 'string', default: process.env.MESSENGER_CLIENT_ORIGIN ?? 'https://messenger.localhost' },
-  help: { type: 'boolean', default: false },
-} });
+const phases = ['setup', 'measure'];
+const scenarios = ['mixed', 'direct', 'small', 'large'];
+const maxOffered = 20000;
+const endpoint = (env, fallback, description) => ({
+  type: 'string', default: process.env[env] ?? fallback, description: `${description} Reads ${env} when omitted.`,
+});
+const optionsSpec = {
+  help: { type: 'boolean', description: 'Print usage for both phases.' },
+  phase: { type: 'string', default: 'measure', description: `Phase: ${phases.join(', ')}.` },
+  manifest: { type: 'string', description: 'Private Go-driver session manifest or saved feature topology. Required in both phases.' },
+  output: { type: 'string', description: 'Private topology output outside the repository. Required for setup.' },
+  report: { type: 'string', description: 'Private report output outside the repository. Required for measure.' },
+  seed: { type: 'string', default: '1103', range: [0, 4294967295], integer: true, description: 'Deterministic topology seed.' },
+  users: { type: 'string', default: '100', range: [4, 1000], integer: true, description: 'Number of existing sessions.' },
+  duration: { type: 'string', default: '120', range: [5, 3600], description: 'Measurement duration in seconds.' },
+  'send-rate': { type: 'string', default: '2', range: [.01, 100], key: 'sendRate', description: 'Aggregate offered messages per second during measurement.' },
+  scenario: { type: 'string', default: 'mixed', description: `Topology: ${scenarios.join(', ')}.` },
+  'reconnect-fraction': { type: 'string', default: '0.1', range: [0, 1], key: 'reconnectFraction', description: 'Fraction of sockets to disconnect at the measurement midpoint.' },
+  drain: { type: 'string', default: '20', range: [1, 60], description: 'Time in seconds to wait for outstanding work after measurement.' },
+  api: endpoint('MESSENGER_API_BASE_URL', 'http://localhost:8081/api', 'API base URL.'),
+  ws: endpoint('MESSENGER_WS_URL', 'ws://localhost:8082/ws', 'WebSocket URL.'),
+  origin: endpoint('MESSENGER_CLIENT_ORIGIN', 'https://messenger.localhost', 'Client origin.'),
+};
+const entries = Object.entries(optionsSpec);
+const { values } = parseArgs({ options: optionsSpec });
 
 if (values.help) {
-  console.log('Node24: main.mjs --phase setup|measure --manifest /private/input.json --output /private/topology.json --report /private/report.json --users 100 --scenario mixed|direct|small|large --seed 1103 --duration 120 --send-rate 2 --reconnect-fraction 0.1 --drain 20 [--api URL --ws URL --origin URL]');
+  const lines = entries.map(([name, { type, description, range, integer, default: fallback }]) => {
+    const argument = type === 'string' ? ' <value>' : '';
+    const bounds = range ? ` (${integer ? 'integer ' : ''}${range.join('–')})` : '';
+    return `  --${name}${argument}  ${description}${bounds}${fallback === undefined ? '' : ` (default: ${fallback})`}`;
+  });
+  writeFileSync(process.stdout.fd,
+    `Usage: node tests/features-load/main.mjs [options]\nDuration times send rate must be at most ${maxOffered}.\n\nOptions:\n${lines.join('\n')}\n`);
   process.exit(0);
 }
-const options = { ...values, seed: Number(values.seed), users: Number(values.users), duration: Number(values.duration), sendRate: Number(values['send-rate']), reconnectFraction: Number(values['reconnect-fraction']), drain: Number(values.drain) };
-if (!options.manifest || !['setup', 'measure'].includes(options.phase) || !['mixed', 'direct', 'small', 'large'].includes(options.scenario)) throw new Error('A manifest and valid phase/scenario are required');
-for (const [key, minimum, maximum, integer] of [['seed', 0, 4294967295, true], ['users', 4, 1000, true], ['duration', 5, 3600, false], ['sendRate', .01, 100, false], ['reconnectFraction', 0, 1, false], ['drain', 1, 60, false]]) {
-  if (!Number.isFinite(options[key]) || options[key] < minimum || options[key] > maximum || integer && !Number.isInteger(options[key])) throw new Error(`Invalid ${key}`);
+const options = { ...values };
+if (!options.manifest || !phases.includes(options.phase) || !scenarios.includes(options.scenario)) throw new Error('A manifest and valid phase/scenario are required');
+for (const [name, { key = name, range, integer }] of entries) {
+  if (!range) continue;
+  const [minimum, maximum] = range;
+  const number = Number(values[name]);
+  if (!Number.isFinite(number) || number < minimum || number > maximum || integer && !Number.isInteger(number)) throw new Error(`Invalid ${key}`);
+  options[key] = number;
 }
-if (options.sendRate * options.duration > 20000) throw new Error('At most 20000 offered sends per run');
+if (options.sendRate * options.duration > maxOffered) throw new Error(`At most ${maxOffered} offered sends per run`);
 options.maxSends = Math.floor(options.sendRate * options.duration);
 if (options.phase === 'setup' && !options.output) throw new Error('Setup requires --output outside the repository');
 if (options.output && resolve(options.output) === resolve(options.manifest)) throw new Error('Do not overwrite the input manifest');

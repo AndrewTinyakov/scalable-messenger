@@ -1,0 +1,38 @@
+# Gateway-owned presence with bucketed transition channels
+
+Status: accepted.
+
+Polling charged Redis, the authorization service and sockets for each watched user even when nothing changed. Derive presence from the active connections the gateway already tracks. Each gateway contributes a boolean per user and Redis publishes only account-level transitions. Share sharded bucket subscriptions among subjects so publishing scales across Redis nodes and gateways subscribe only to buckets they need.
+
+## Failure and recovery
+
+Grace on the last active connection avoids offline flicker during reloads. Peers reap a dead gateway's contributions. A writer stops when its registration may have expired, and bucket-local retirement fences prevent a delayed write from bringing a user back online. Bucket leases recover orphaned contributions when registry or index data is lost. Cleanup can lag until a bucket is swept. Periodic rewrites repair contributions rolled back by Redis failover. Presence renewal errors hold or retry writes while sockets stay open. [Tracker guard tests](../../ws/internal/presence/tracker_guard_test.go)
+
+A gap or lost feed makes the affected observations and group counts unknown until the gateway gets fresh snapshots. Fence snapshots by feed generation so a late response from the failed feed cannot restore old data. Resync reads are paced to protect Redis during recovery. [Feed recovery tests](../../ws/internal/presence/feed_recovery_test.go)
+
+Presence and connection admission use separate state. Rebuilding counts after a failed write or identity change is paced so it does not stall new admissions. Until repair reaches a user, an undercount can admit an extra connection or a stale count can refuse one.
+
+## Visibility and fanout
+
+Authorize viewer-subject pairs independently of any one chat. Coarse visibility exposes a last-seen bucket without live transition timing. A denied subject is reported as unavailable. A missing observation can leave the label empty.
+
+Subscribe to the bucket before authorizing a watch so later revocations can fence in-flight results. A membership change rechecks affected pairs because another shared chat can still grant access. During a feed outage a lost revocation relies on grant expiry. An online count also has a roster discovery window before the gateway knows which buckets to subscribe to. Membership events and expiry repair missed revocations there. [Revocation tests](../../ws/internal/presence/revocation_test.go)
+
+Share snapshots and coalesce local deliveries to limit fanout for popular subjects. Reserve client watch space for headers and profiles, then fill it with member rows and sidebar peers, with visible peers first within the sidebar. Scope live group counts to small groups. Persist last seen separately so a brief visit can still be visible after Redis loses data.
+
+## Rejected alternatives
+
+- Deduplicated polling still charges for unchanged subjects. Per-socket leases still charge per connection and delay crash detection.
+- One channel per user expands subscription and reconnect work. One global channel concentrates transitions on one Redis node.
+- A registry with per-gateway inboxes adds a write for each interest change and separates state updates from publication.
+- A second WebSocket doubles connections and ties activity to a different transport from chat.
+- Persistent group counters multiply writes by every group the subject belongs to.
+- A dedicated presence service adds another system to operate before sharded Redis has reached its limit.
+
+## Operations
+
+Presence can move to a separate Redis cluster. The gateway and publisher must use the same presence Redis so revocations reach watchers. Changing the bucket count re-keys state and requires a coordinated migration. Add Redis capacity by moving slots. [Shared bucket fixtures](../../ws/internal/roomname/testdata/presence-buckets.json)
+
+During a mixed rollout with gateways that predate contribution leases, their contributions still rely on index-based cleanup. Keep the index available until those gateways are retired.
+
+Measure outage recovery and dead-gateway cleanup time in load tests. If recovery is too slow, consider a bounded bucket replay log. If unmatched transitions materially cost Redis CPU or latency, consider targeted routing.

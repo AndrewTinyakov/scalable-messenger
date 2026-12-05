@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { Client } from './client.mjs';
 import { buildPlan, LEGACY_SIDEBAR_LIMIT, watchSet } from './plan.mjs';
@@ -6,6 +7,18 @@ import { Bench, percentiles, score } from './run.mjs';
 
 const small = { seed: 7, users: 256, degree: 6, hotSubjects: 2, hotFollowers: 40, hotPool: 128, groupSize: 64 };
 const isId = value => /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(value);
+
+test('--help exits successfully and lists the command options', () => {
+  const help = execFileSync(process.execPath, ['main.mjs', '--help'], { cwd: import.meta.dirname, encoding: 'utf8' });
+  assert.deepEqual(Array.from(help.matchAll(/^  --([\w-]+)(?: <value>)?  /gm), match => match[1]).sort(), [
+    'help', 'project', 'api', 'origin', 'manifest', 'ws', 'protocol',
+    'scenario', 'report', 'prometheus', 'fault-container', 'users', 'degree', 'seed',
+    'ticket-rate', 'connect-rate',
+  ].sort());
+  assert.match(help, /^Usage: .*<seed\|run>/);
+  assert.match(help, /^  --fault-container .*Required for gateway-kill and redis-kill/m);
+  assert.match(help, /^  --ticket-rate .*\(default: 150\)/m);
+});
 
 test('the plan is deterministic and stays within both builds\' watch limits', () => {
   const plan = buildPlan(small);

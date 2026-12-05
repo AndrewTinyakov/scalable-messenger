@@ -11,9 +11,13 @@ class ReadMetricsTests {
     private val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
     private val metrics = ReadMetrics(registry)
 
-    private fun assertScraped(vararg samples: String) {
+    private fun assertScraped(
+        vararg samples: String,
+    ) {
         val scrape = registry.scrape()
-        samples.forEach { sample -> assertTrue(scrape.contains(sample), "missing $sample") }
+        samples.forEach { sample ->
+            assertTrue(scrape.contains(sample), "missing $sample")
+        }
     }
 
     @Test
@@ -68,7 +72,9 @@ class ReadMetricsTests {
 
     @Test
     fun `cleanup records batch outcomes rows backlog and clamped expiry age`() {
-        metrics.timeCleanup { metrics.cleanupCompleted(ReadCleanup(7, 2, 40, null), Duration.ofSeconds(90)) }
+        metrics.timeCleanup {
+            metrics.cleanupCompleted(ReadCleanup(7, 2, 40, null), Duration.ofSeconds(90))
+        }
         metrics.cleanupBusy()
         metrics.cleanupFailed()
 

@@ -24,10 +24,11 @@ class MessageConsumptionTests {
     private val tag = 42L
     private val message = Message(
         byteArrayOf(),
-        MessageProperties().apply {
-            deliveryTag = tag
-            receivedRoutingKey = "message.send.v1"
-        },
+        MessageProperties()
+            .apply {
+                deliveryTag = tag
+                receivedRoutingKey = "message.send.v1"
+            },
     )
 
     @Test
@@ -109,7 +110,13 @@ class MessageConsumptionTests {
         }
 
         assertSame(failure, thrown)
-        assertEquals(0.0, metrics.find("messenger.command.consumed").counters().sumOf { it.count() })
+        assertEquals(
+            0.0,
+            metrics.find("messenger.command.consumed").counters()
+                .sumOf {
+                    it.count()
+                },
+        )
         assertAcknowledgement("ack", "failure")
         assertEquals(1L, metrics.get("messenger.command.processing").tags("kind", "send", "outcome", "failed").timer().count())
         Mockito.verify(channel).basicAck(tag, false)
@@ -140,16 +147,28 @@ class MessageConsumptionTests {
         Mockito.verifyNoMoreInteractions(channel)
     }
 
-    private fun assertAcknowledgement(operation: String, result: String) {
+    private fun assertAcknowledgement(
+        operation: String,
+        result: String,
+    ) {
         assertEquals(
             1.0,
             metrics.get("messenger.command.acknowledgement")
                 .tags("kind", "send", "operation", operation, "result", result).counter().count(),
         )
-        assertEquals(1L, metrics.find("messenger.command.processing").timers().sumOf { it.count() })
+        assertEquals(
+            1L,
+            metrics.find("messenger.command.processing").timers()
+                .sumOf {
+                    it.count()
+                },
+        )
     }
 
-    private fun assertMetrics(outcome: CommandConsumptionOutcome, processingOutcome: CommandProcessingOutcome) {
+    private fun assertMetrics(
+        outcome: CommandConsumptionOutcome,
+        processingOutcome: CommandProcessingOutcome,
+    ) {
         assertEquals(
             1.0,
             metrics.get(
@@ -162,6 +181,13 @@ class MessageConsumptionTests {
                 "messenger.command.processing",
             ).tags("kind", CommandKind.SEND.metricValue, "outcome", processingOutcome.metricValue).timer().count(),
         )
-        assertAcknowledgement(if (outcome == CommandConsumptionOutcome.ACKNOWLEDGED) "ack" else "reject", "success")
+        assertAcknowledgement(
+            if (outcome == CommandConsumptionOutcome.ACKNOWLEDGED) {
+                "ack"
+            } else {
+                "reject"
+            },
+            "success",
+        )
     }
 }

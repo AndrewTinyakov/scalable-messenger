@@ -20,25 +20,43 @@ class MessageSendBatchService(
     private val tx: TransactionTemplate,
     private val metrics: MessageSendMetrics,
 ) {
-    fun process(commands: List<SendMessageCommandV1>): List<CommandResult> {
+    fun process(
+        commands: List<SendMessageCommandV1>,
+    ): List<CommandResult> {
         validateBatch(commands)
         val results = processInOwnTransaction(commands)
         results.forEach(metrics::commandCompleted)
         return results
     }
 
-    private fun validateBatch(commands: List<SendMessageCommandV1>) {
-        require(commands.size in 1..SendBatch.MAX_SIZE) { "Send batch size must be between 1 and ${SendBatch.MAX_SIZE}" }
-        require(commands.map { SendTarget.from(it.toSendRequest()) }.distinct().size == 1) { "A send batch must share one target" }
-        check(!TransactionSynchronizationManager.isActualTransactionActive()) { "Send batch must own its transaction" }
+    private fun validateBatch(
+        commands: List<SendMessageCommandV1>,
+    ) {
+        require(commands.size in 1..SendBatch.MAX_SIZE) {
+            "Send batch size must be between 1 and ${SendBatch.MAX_SIZE}"
+        }
+        require(
+            commands.map {
+                SendTarget.from(it.toSendRequest())
+            }.distinct().size == 1,
+        ) {
+            "A send batch must share one target"
+        }
+        check(!TransactionSynchronizationManager.isActualTransactionActive()) {
+            "Send batch must own its transaction"
+        }
     }
 
-    private fun processInOwnTransaction(commands: List<SendMessageCommandV1>): List<CommandResult> {
+    private fun processInOwnTransaction(
+        commands: List<SendMessageCommandV1>,
+    ): List<CommandResult> {
         val started = System.nanoTime()
         var callbackFinished = started
         return tx.execute {
             SendTransactionCompletion.onCompletion { completion ->
-                SendStageRecorder.requests(completion.stage, commands) { it.requestId }
+                SendStageRecorder.requests(completion.stage, commands) {
+                    it.requestId
+                }
                 val finished = System.nanoTime()
                 metrics.batchCompleted(
                     size = commands.size,
@@ -51,7 +69,9 @@ class MessageSendBatchService(
                 messageSendService.processBatchInTransaction(commands)
             } finally {
                 callbackFinished = System.nanoTime()
-                SendStageRecorder.requests(SendStage.TRANSACTION_CALLBACK_FINISHED, commands) { it.requestId }
+                SendStageRecorder.requests(SendStage.TRANSACTION_CALLBACK_FINISHED, commands) {
+                    it.requestId
+                }
             }
         }
     }

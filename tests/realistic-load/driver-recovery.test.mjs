@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import test from 'node:test';
 import WebSocket, { WebSocketServer } from 'ws';
 import { ulid } from '../support/fixtures.mjs';
@@ -149,7 +149,12 @@ test('a send waits for its first socket and retries the identical frame after a 
     await device.connect();
     return (await incoming)[0];
   };
-  const received = once(server, 'connection', { signal }).then(([peer]) => once(peer, 'message', { signal }));
+  const nextWireSend = async ([peer]) => {
+    for await (const frame of on(peer, 'message', { signal })) {
+      if (JSON.parse(frame[0]).type === 'send') return frame;
+    }
+  };
+  const received = once(server, 'connection', { signal }).then(nextWireSend);
   const due = performance.now() - 1500;
   const payload = { chatId: ids[0], body: 'exact\ntext', forwardFromChatId: ids[1], forwardFromMessageId: ulid() };
   const recipient = new device.constructor(state, { userId: ulid() }, 0);
@@ -158,7 +163,7 @@ test('a send waits for its first socket and retries the identical frame after a 
   const firstFrame = Promise.race([received, sending]);
   assert.equal(state.sends.size, 0);
   assert.equal(device.pendingSends.size, 0);
-  device.selected = { id: ids[2] };
+  device.selected = { id: ids[2], kind: 'DIRECT' };
   await recipient.disconnect();
   const openingAt = performance.now();
   const [, [original]] = await Promise.all([connect(), firstFrame]);
@@ -168,8 +173,9 @@ test('a send waits for its first socket and retries the identical frame after a 
   await device.disconnect();
   await checked.promise;
   assert.deepEqual(requests, [[requestId]]);
+  const receivingRetry = once(server, 'connection', { signal }).then(nextWireSend);
   const replacement = await connect();
-  const [retried] = await once(replacement, 'message', { signal });
+  const [retried] = await receivingRetry;
   assert.deepEqual(retried, original);
   const messageId = ulid();
   replacement.send(JSON.stringify({ type: 'message_saved', version: 1, chatId: ids[0], requestId,

@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TicketAdmission } from '../features-load/tickets.mjs';
 import { Histogram } from '../features-load/metrics.mjs';
@@ -128,6 +129,11 @@ export function query(path, parameters) {
 
 const sleepForAdmission = (ms, signal) => delay(Math.max(0, ms), undefined, { signal });
 
+function capacityRetryDelay(deviceId = '') {
+  const offset = createHash('sha256').update(deviceId).digest().readUInt16BE() % 500;
+  return 500 + offset;
+}
+
 export class Http {
   controller = new AbortController();
   inflight = 0;
@@ -141,24 +147,42 @@ export class Http {
     this.auth = new TicketAdmission({ intervalMs: 1000 / options.authRate, limit: 32 * capacity, sleep: sleepForAdmission });
   }
 
-  async request(session, path, method = 'GET', body) {
-    const signal = this.controller.signal;
+  async request(session, path, method = 'GET', body, { capacitySignal } = {}) {
+    const signal = capacitySignal ? AbortSignal.any([this.controller.signal, capacitySignal]) : this.controller.signal;
+    let capacityRetried = false;
     const ticket = path === '/auth/ws-ticket';
     const auth = path === '/auth/login' || path === '/auth/register';
+    const recoverCapacity = capacitySignal && (ticket || (path === '/auth/session' && method === 'GET'));
     const retries = auth ? 0 : method === 'GET' || path.endsWith('/deletions') ? 3 : 0;
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0; ;) {
       if (ticket || auth) {
         const started = performance.now();
         await (ticket ? this.tickets : this.auth).acquire(signal);
         if (ticket) this.metrics.observe('ticket.admission', performance.now() - started);
       }
+      if (capacitySignal) signal.throwIfAborted();
       try {
         return await this.attempt(session, path, method, body, signal);
       } catch (error) {
-        const transient = error instanceof Fault && /^(http(429|500|502|503|504)|network)$/.test(error.code);
-        const allowed = !auth && error.code === 'http429' ? 3 : retries;
-        if (!transient || attempt >= allowed) throw error;
-        await delay(Math.min(30000, Math.max(500 * 2 ** attempt, error.retryAfter ?? 0)), undefined, { signal });
+        if (capacitySignal) signal.throwIfAborted();
+        let wait;
+        if (recoverCapacity && !capacityRetried && error instanceof Fault && error.code === 'httpCapacity') {
+          capacityRetried = true;
+          this.metrics.count(ticket ? 'http.capacityRetries.ticket' : 'http.capacityRetries.session');
+          wait = capacityRetryDelay(session?.deviceId);
+        } else {
+          const transient = error instanceof Fault && /^(http(429|500|502|503|504)|network)$/.test(error.code);
+          const allowed = !auth && error.code === 'http429' ? 3 : retries;
+          if (!transient || attempt >= allowed) throw error;
+          wait = Math.min(30000, Math.max(500 * 2 ** attempt, error.retryAfter ?? 0));
+          attempt++;
+        }
+        try {
+          await delay(wait, undefined, { signal });
+        } catch (error) {
+          if (capacitySignal) signal.throwIfAborted();
+          throw error;
+        }
       }
     }
   }
@@ -271,8 +295,9 @@ export class Socket {
     this.countReset = true;
   }
 
-  async open() {
-    const ticket = await this.http.request(this.credentials, '/auth/ws-ticket', 'POST');
+  async open(capacitySignal) {
+    const ticket = await this.http.request(this.credentials, '/auth/ws-ticket', 'POST', undefined, { capacitySignal });
+    capacitySignal?.throwIfAborted();
     check(typeof ticket?.token === 'string' && ticket.token.length <= 4096);
     check(!this.closed, 'socketClosed');
     const ws = new WebSocket(this.http.options.ws, ['messenger', commandErrorsOffer, `messenger-ticket.${ticket.token}`], {
@@ -307,11 +332,13 @@ export class Socket {
       this.presence.finish();
       if (!this.closed && this.opened) this.http.metrics.failure('socket.close', new Fault('unexpectedClose'));
     });
+    const httpSignal = this.http.controller.signal;
     await new Promise((resolve, reject) => {
-      const abort = () => done(new Fault('socketAborted'));
+      const abort = () => done(capacitySignal?.reason ?? new Fault('socketAborted'));
       const cleanup = () => {
         clearTimeout(timer);
-        this.http.controller.signal.removeEventListener('abort', abort);
+        httpSignal.removeEventListener('abort', abort);
+        capacitySignal?.removeEventListener('abort', abort);
       };
       const done = error => {
         cleanup();
@@ -319,10 +346,12 @@ export class Socket {
         else resolve();
       };
       const timer = setTimeout(() => done(new Fault('upgradeTimeout')), 15000);
-      this.http.controller.signal.addEventListener('abort', abort, { once: true });
+      httpSignal.addEventListener('abort', abort, { once: true });
+      capacitySignal?.addEventListener('abort', abort, { once: true });
       ws.addEventListener('open', () => done(), { once: true });
       ws.addEventListener('error', () => done(new Fault('upgradeFailed')), { once: true });
       ws.addEventListener('close', () => done(new Fault('upgradeClosed')), { once: true });
+      if (httpSignal.aborted || capacitySignal?.aborted) abort();
     });
     this.opened = true;
   }

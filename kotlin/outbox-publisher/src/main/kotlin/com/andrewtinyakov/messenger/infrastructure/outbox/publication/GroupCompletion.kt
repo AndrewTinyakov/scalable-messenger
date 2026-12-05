@@ -12,11 +12,17 @@ internal class GroupCompletion(
     private val lock = ReentrantLock()
     private val waiting = ConcurrentLinkedQueue<GroupCompletionRequest>()
 
-    fun complete(ids: List<EventId>) {
+    fun complete(
+        ids: List<EventId>,
+    ) {
         val request = GroupCompletionRequest(ids)
         waiting.add(request)
         while (!request.done.isDone) {
-            lock.withLock { if (!request.done.isDone) completeWaiting() }
+            lock.withLock {
+                if (!request.done.isDone) {
+                    completeWaiting()
+                }
+            }
         }
         try {
             request.done.get()
@@ -26,11 +32,21 @@ internal class GroupCompletion(
     }
 
     private fun completeWaiting() {
-        val requests = generateSequence { waiting.poll() }.toList()
-        if (requests.isEmpty()) return
+        val requests = generateSequence {
+            waiting.poll()
+        }.toList()
+        if (requests.isEmpty()) {
+            return
+        }
         try {
-            commit(requests.flatMap { it.ids })
-            requests.forEach { it.done.complete(Unit) }
+            commit(
+                requests.flatMap {
+                    it.ids
+                },
+            )
+            requests.forEach {
+                it.done.complete(Unit)
+            }
         } catch (error: Throwable) {
             if (requests.size == 1) {
                 requests.single().done.completeExceptionally(error)

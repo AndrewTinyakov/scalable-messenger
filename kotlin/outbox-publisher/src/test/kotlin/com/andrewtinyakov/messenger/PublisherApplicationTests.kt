@@ -41,14 +41,22 @@ class PublisherApplicationTests {
     fun `the running worker's claim transaction phases carry its thread entry point`() {
         val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
 
-        fun claims() = registry.find("messenger.outbox.claims").tag("trigger", OutboxClaimTrigger.CONNECTED.metricValue)
-            .counters().sumOf { it.count() }
+        fun claims() = registry.find("messenger.outbox.claims").tag("trigger", OutboxClaimTrigger.STARTED.metricValue)
+            .counters()
+            .sumOf {
+                it.count()
+            }
         while (claims() == 0.0 && System.nanoTime() < deadline) Thread.onSpinWait()
         assertTrue(claims() >= 1.0)
         for (phase in listOf("begin", "active", "commit")) {
             val timers = registry.find("messenger.database.transaction.phase")
                 .tags("entrypoint_kind", "thread", "entrypoint", "outbox-publisher", "phase", phase, "outcome", "success").timers()
-            assertTrue(timers.sumOf { it.count() } >= 1, "missing $phase phase")
+            assertTrue(
+                timers.sumOf {
+                    it.count()
+                } >= 1,
+                "missing $phase phase",
+            )
         }
     }
 
@@ -66,12 +74,16 @@ class PublisherApplicationTests {
 
         @JvmStatic
         @DynamicPropertySource
-        fun properties(registry: DynamicPropertyRegistry) {
+        fun properties(
+            registry: DynamicPropertyRegistry,
+        ) {
             registry.add("spring.datasource.url", postgres::getJdbcUrl)
             registry.add("spring.datasource.username", postgres::getUsername)
             registry.add("spring.datasource.password", postgres::getPassword)
             registry.add("spring.data.redis.host", redis::getHost)
-            registry.add("spring.data.redis.port") { redis.getMappedPort(6379) }
+            registry.add("spring.data.redis.port") {
+                redis.getMappedPort(6379)
+            }
         }
     }
 }

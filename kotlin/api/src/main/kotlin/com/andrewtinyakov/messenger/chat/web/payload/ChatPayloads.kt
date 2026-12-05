@@ -157,7 +157,9 @@ fun Chat.toSummaryResponse(): ChatSummaryResponse = ChatSummaryResponse(
     markedUnread = preferences.markedUnread,
 )
 
-fun Chat.toResponse(members: List<UserSummary>): ChatResponse = ChatResponse(
+fun Chat.toResponse(
+    members: List<UserSummary>,
+): ChatResponse = ChatResponse(
     id = id.value,
     kind = kind,
     name = name,

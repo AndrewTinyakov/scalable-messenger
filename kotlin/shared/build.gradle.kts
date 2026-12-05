@@ -9,10 +9,20 @@ plugins {
 
 group = "com.andrewtinyakov"
 version = "0.1.0"
-java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
-repositories { mavenCentral() }
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+repositories {
+    mavenCentral()
+}
 
-dependencyManagement { imports { mavenBom("org.springframework.boot:spring-boot-dependencies:4.1.1") } }
+dependencyManagement {
+    imports {
+        mavenBom("org.springframework.boot:spring-boot-dependencies:4.1.1")
+    }
+}
 
 dependencies {
     constraints {
@@ -30,12 +40,21 @@ dependencies {
     jooqCodegen("org.postgresql:postgresql")
 }
 
-kotlin { compilerOptions { freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property") } }
-kotlin.sourceSets.named("main") { kotlin.srcDir("src/generated/asyncapi/kotlin") }
-sourceSets.main { java.srcDir("src/generated/java") }
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+    }
+}
+kotlin.sourceSets.named("main") {
+    kotlin.srcDir("src/generated/asyncapi/kotlin")
+}
+sourceSets.main {
+    java.srcDir("src/generated/java")
+}
 ktlint {
-    version.set("1.8.0")
-    filter { exclude("**/generated/**") }
+    filter {
+        exclude("**/generated/**")
+    }
 }
 
 jooq {

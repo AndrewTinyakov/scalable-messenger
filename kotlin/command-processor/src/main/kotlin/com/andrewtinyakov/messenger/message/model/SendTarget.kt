@@ -15,10 +15,13 @@ sealed interface SendTarget {
     ) : SendTarget
 
     companion object {
-        internal fun from(request: SendRequest): SendTarget =
+        internal fun from(
+            request: SendRequest,
+        ): SendTarget =
             request.chatId?.let(::ExistingChat)
-                ?: orderedDirectPair(request.senderId, checkNotNull(request.recipientId)).let { (first, second) ->
-                    DirectPair(first, second)
-                }
+                ?: orderedDirectPair(request.senderId, checkNotNull(request.recipientId))
+                    .let { (first, second) ->
+                        DirectPair(first, second)
+                    }
     }
 }

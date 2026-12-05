@@ -6,12 +6,21 @@ import jdk.jfr.EventType
 import java.time.Duration
 
 object OutboxClaimRecorder {
-    private val claimType = probe<EventType?>(null) { EventType.getEventType(OutboxClaimEvent::class.java) }
-    private val rowType = probe<EventType?>(null) { EventType.getEventType(OutboxClaimedRowEvent::class.java) }
+    private val claimType = probe<EventType?>(null) {
+        EventType.getEventType(OutboxClaimEvent::class.java)
+    }
+    private val rowType = probe<EventType?>(null) {
+        EventType.getEventType(OutboxClaimedRowEvent::class.java)
+    }
 
     fun begin(): OutboxClaimEvent? = probe(null) {
-        if (claimType?.isEnabled != true) return@probe null
-        OutboxClaimEvent().apply { begin() }
+        if (claimType?.isEnabled != true) {
+            return@probe null
+        }
+        OutboxClaimEvent()
+            .apply {
+                begin()
+            }
     }
 
     fun claimed(
@@ -41,30 +50,52 @@ object OutboxClaimRecorder {
                 event.commit()
             }
         }
-        if (rowType?.isEnabled != true) return
+        if (rowType?.isEnabled != true) {
+            return
+        }
         probe(Unit) {
-            anchors.forEach { row(claimId, OutboxClaimRole.ANCHOR, it) }
-            tails.forEach { row(claimId, OutboxClaimRole.TAIL, it) }
+            anchors.forEach {
+                row(claimId, OutboxClaimRole.ANCHOR, it)
+            }
+            tails.forEach {
+                row(claimId, OutboxClaimRole.TAIL, it)
+            }
         }
     }
 
-    private fun row(claimId: Long, role: OutboxClaimRole, claimed: ClaimedOutboxMessage) {
+    private fun row(
+        claimId: Long,
+        role: OutboxClaimRole,
+        claimed: ClaimedOutboxMessage,
+    ) {
         val message = claimed.message
         val group = RoomAddress.isGroup(message.room)
-        OutboxClaimedRowEvent().apply {
-            this.claimId = claimId
-            eventId = message.id.value
-            this.role = role.value
-            groupRoom = if (group) message.room else null
-            publicationOrder = if (group) message.groupPublicationOrder ?: 0 else 0
-            attempt = claimed.attempt
-            createdAt = message.createdAt?.toInstant()?.toEpochMilli() ?: 0
-            previousLeaseUntil = claimed.previousLeaseUntil?.toInstant()?.toEpochMilli() ?: 0
-            commit()
-        }
+        OutboxClaimedRowEvent()
+            .apply {
+                this.claimId = claimId
+                eventId = message.id.value
+                this.role = role.value
+                groupRoom = if (group) {
+                    message.room
+                } else {
+                    null
+                }
+                publicationOrder = if (group) {
+                    message.groupPublicationOrder ?: 0
+                } else {
+                    0
+                }
+                attempt = claimed.attempt
+                createdAt = message.createdAt?.toInstant()?.toEpochMilli() ?: 0
+                previousLeaseUntil = claimed.previousLeaseUntil?.toInstant()?.toEpochMilli() ?: 0
+                commit()
+            }
     }
 
-    private inline fun <T> probe(fallback: T, action: () -> T): T = try {
+    private inline fun <T> probe(
+        fallback: T,
+        action: () -> T,
+    ): T = try {
         action()
     } catch (_: RuntimeException) {
         fallback

@@ -81,7 +81,11 @@ class UserLookupHttpTests
             }
         }
 
-        private fun assertUser(id: String, username: String, cookie: String) {
+        private fun assertUser(
+            id: String,
+            username: String,
+            cookie: String,
+        ) {
             val response = get(id, cookie)
             assertEquals(200, response.statusCode(), response.body())
             val body = mapper.readTree(response.body())
@@ -96,10 +100,15 @@ class UserLookupHttpTests
             return Triple(credentials.user.id.value, "__Host-messenger_session=${credentials.token.value}", username)
         }
 
-        private fun get(id: String, cookie: String? = null): HttpResponse<String> {
+        private fun get(
+            id: String,
+            cookie: String? = null,
+        ): HttpResponse<String> {
             val request = HttpRequest.newBuilder(URI.create("http://localhost:$port/api/v1/users/$id"))
                 .timeout(Duration.ofSeconds(10))
-            cookie?.let { request.header("Cookie", it) }
+            cookie?.let {
+                request.header("Cookie", it)
+            }
             return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
         }
     }

@@ -70,7 +70,7 @@ node tests/realistic-load/main.mjs merge --report report.json shard-0.json shard
 
 `--remote` allows endpoints other than localhost. Divide `--auth-rate` and `--ticket-rate` by the shard count yourself. Machine clocks must be synchronized, because cross-shard delivery latency is measured from the first write attempt time stamped into ordinary and direct sends in sharded runs.
 
-The merged latencies and counts are exact sums of the workers' histograms. `merge` rejects different plans, start times or driver revisions. Reports from this driver use `driverRevision: 6`. Earlier v2 reports without that field use revision 1 and can still be merged with each other. Correctness counters, such as missing recipients and read propagation, cover recipients in the sender's own shard. A recipient in another shard can contribute delivery latency for stamped sends. Missing-delivery checks cover the sender’s own shard. A reply whose parent message belongs to another shard quotes the latest message in that chat instead.
+The merged latencies and counts are exact sums of the workers' histograms. `merge` rejects different plans, start times or driver revisions. Reports from this driver use `driverRevision: 8`. Earlier v2 reports without that field use revision 1 and can still be merged with each other. Correctness counters, such as missing recipients and read propagation, cover recipients in the sender's own shard. A recipient in another shard can contribute delivery latency for stamped sends. Missing-delivery checks cover the sender’s own shard. A reply whose parent message belongs to another shard quotes the latest message in that chat instead.
 
 ## Files
 
@@ -124,6 +124,8 @@ Use `legacy` as the final argument on a polling build. The probe leaves its two 
 The profiles cover the flows in the table. Deep links, password changes, session revocation, unpinning, pin reorder, unmute, full history clearing, chat deletion, and notification permissions are outside this workload.
 
 ## Limits and evidence
+
+During app open or reconnect, the driver retries a local HTTP capacity refusal once per app-open session check or socket ticket request. It waits 500–999 ms with a stable offset per device, and a retried ticket takes another admission slot. `http.capacityRetries.session` and `http.capacityRetries.ticket` count retries scheduled by the driver. Exhausted retries still fail the action.
 
 The default pacing is one register/login per second and four tickets per second per process. The API proxy defaults to 1 auth request/s with burst 10, and 5 tickets/s with burst 20. The login throttle keys attempts by username and IP, grants five free attempts and clears the record on successful login. The driver uses valid credentials and avoids retries on login and register. Set `--auth-rate` and `--ticket-rate` to stay within the rates actually configured on the stack.
 

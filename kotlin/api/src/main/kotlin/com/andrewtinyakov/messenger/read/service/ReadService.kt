@@ -34,20 +34,34 @@ class ReadService(
     private val clock: Clock,
     private val metrics: ReadMetrics,
 ) {
-    fun advance(chatId: ChatId, userId: UserId, throughSequence: Long): ReadProgressResponse {
+    fun advance(
+        chatId: ChatId,
+        userId: UserId,
+        throughSequence: Long,
+    ): ReadProgressResponse {
         val committed = tx.execute {
             val lastSequence = readRepository.requireMember(chatId, userId)
-            if (throughSequence > lastSequence) invalidInput("throughSequence", "throughSequence exceeds saved history")
+            if (throughSequence > lastSequence) {
+                invalidInput("throughSequence", "throughSequence exceeds saved history")
+            }
             val advance = readRepository.advance(chatId, userId, throughSequence)
-            if (!advance.advanced) return@execute CommittedAdvance(advance, notificationCoalesced = false)
+            if (!advance.advanced) {
+                return@execute CommittedAdvance(advance, notificationCoalesced = false)
+            }
             val memberSeq = chatRepository.allocateMemberSequence(chatId, userId, MemberChange.OTHER) ?: notFound()
             val sharedRooms = readRepository.notificationRooms(chatId, advance.progress.readAt!!)
-            if (sharedRooms.isNotEmpty()) readRepository.completeNotification(chatId, userId)
+            if (sharedRooms.isNotEmpty()) {
+                readRepository.completeNotification(chatId, userId)
+            }
             readOutbox.enqueueReadAdvanced(chatId, userId, memberSeq, sharedRooms)
             CommittedAdvance(advance, notificationCoalesced = sharedRooms.isEmpty())
         }
         val advance = committed.advance
-        if (advance.advanced) metrics.advanced(advance.rangesWritten, committed.notificationCoalesced) else metrics.unchanged()
+        if (advance.advanced) {
+            metrics.advanced(advance.rangesWritten, committed.notificationCoalesced)
+        } else {
+            metrics.unchanged()
+        }
         return ReadProgressResponse(
             throughSequence = advance.progress.throughSequence.toString(),
             readAt = advance.progress.readAt,
@@ -57,13 +71,17 @@ class ReadService(
 
     fun publishPendingNotifications() {
         tx.execute {
-            readRepository.pendingNotifications(OffsetDateTime.now(clock), properties.notificationBatchSize).forEach { (chatId, rooms) ->
-                readOutbox.enqueueReadsChanged(chatId, rooms)
-            }
+            readRepository.pendingNotifications(OffsetDateTime.now(clock), properties.notificationBatchSize)
+                .forEach { (chatId, rooms) ->
+                    readOutbox.enqueueReadsChanged(chatId, rooms)
+                }
         }
     }
 
-    fun summary(chatId: ChatId, userId: UserId): ReadSummaryResponse {
+    fun summary(
+        chatId: ChatId,
+        userId: UserId,
+    ): ReadSummaryResponse {
         val summary = readRepository.summary(chatId, userId) ?: notFound()
         return ReadSummaryResponse(
             throughSequence = summary.throughSequence.toString(),
@@ -72,7 +90,13 @@ class ReadService(
         )
     }
 
-    fun readers(chatId: ChatId, userId: UserId, messageId: MessageId, afterUserId: UserId?, limit: Int): MessageReadsResponse {
+    fun readers(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+        afterUserId: UserId?,
+        limit: Int,
+    ): MessageReadsResponse {
         val target = readRepository.messageTarget(chatId, userId, messageId) ?: notFound()
         requirePageLimit(limit)
         val now = OffsetDateTime.now(clock)
@@ -98,8 +122,13 @@ class ReadService(
         val page = fetched.take(limit)
         metrics.detailsServed(page.size)
         return MessageReadsResponse(
-            readers = page.map { MessageReaderResponse(it.userId.value, it.username, it.readAt) },
-            nextUserId = page.lastOrNull()?.takeIf { fetched.size > limit }?.userId?.value,
+            readers = page.map {
+                MessageReaderResponse(it.userId.value, it.username, it.readAt)
+            },
+            nextUserId = page.lastOrNull()
+                ?.takeIf {
+                    fetched.size > limit
+                }?.userId?.value,
             detailsAvailable = true,
             detailsExpiresAt = expiresAt,
             serverTime = now,

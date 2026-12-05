@@ -11,12 +11,19 @@ plugins {
 group = "com.andrewtinyakov"
 version = "0.1.0"
 
-java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
-repositories { mavenCentral() }
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+repositories {
+    mavenCentral()
+}
 
 ktlint {
-    version.set("1.8.0")
-    filter { exclude("**/generated/**") }
+    filter {
+        exclude("**/generated/**")
+    }
 }
 
 dependencies {
@@ -34,29 +41,52 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("io.micrometer:micrometer-registry-prometheus")
     testImplementation(project(":command-processor"))
+    testImplementation("org.springframework.boot:spring-boot-starter-amqp")
     testImplementation("org.testcontainers:postgresql:1.21.3")
     testImplementation("org.testcontainers:junit-jupiter:1.21.3")
 }
 
-kotlin { compilerOptions { freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property") } }
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+    }
+}
 
 sourceSets.main {
     proto.srcDir("../../contracts/grpc")
 }
 
 protobuf {
-    protoc { artifact = "com.google.protobuf:protoc:4.30.2" }
-    plugins { create("grpc") { artifact = "io.grpc:protoc-gen-grpc-java:1.83.1" } }
+    protoc {
+        artifact = "com.google.protobuf:protoc:4.30.2"
+    }
+    plugins {
+        create("grpc") {
+            artifact = "io.grpc:protoc-gen-grpc-java:1.83.1"
+        }
+    }
     generateProtoTasks {
-        all().forEach { protoTask ->
-            protoTask.outputBaseDirProperty.set(layout.projectDirectory.dir("src/generated/grpc/${protoTask.sourceSet.name}"))
-            protoTask.plugins { maybeCreate("grpc") }
-            protoTask.doLast {
-                fileTree(protoTask.outputBaseDirProperty.get().asFile).matching { include("**/*.java") }.forEach { generated ->
-                    generated.writeText(generated.readLines().joinToString("\n") { it.trimEnd() } + "\n")
+        all()
+            .forEach { protoTask ->
+                protoTask.outputBaseDirProperty.set(layout.projectDirectory.dir("src/generated/grpc/${protoTask.sourceSet.name}"))
+                protoTask.plugins {
+                    maybeCreate("grpc")
+                }
+                protoTask.doLast {
+                    fileTree(protoTask.outputBaseDirProperty.get().asFile)
+                        .matching {
+                            include("**/*.java")
+                        }
+                        .forEach { generated ->
+                            generated.writeText(
+                                generated.readLines()
+                                    .joinToString("\n") {
+                                        it.trimEnd()
+                                    } + "\n",
+                            )
+                        }
                 }
             }
-        }
     }
 }
 
@@ -68,9 +98,14 @@ tasks.withType<Test> {
 }
 
 tasks.test {
-    outputs.upToDateWhen { false }
+    outputs.upToDateWhen {
+        false
+    }
     val authAndInfrastructure =
-        listOf("auth", "infrastructure", "shared").map { "com.andrewtinyakov.messenger.$it.*" }.toTypedArray()
+        listOf("auth", "infrastructure", "shared")
+            .map {
+                "com.andrewtinyakov.messenger.$it.*"
+            }.toTypedArray()
     when (val shard = providers.gradleProperty("apiTestShard").orNull) {
         null -> Unit
         "auth-and-infrastructure" -> filter.setIncludePatterns(*authAndInfrastructure)

@@ -8,10 +8,14 @@ value class ChatId(
     val value: String,
 ) {
     init {
-        require(isValidId(value)) { "Invalid chat ID" }
+        require(isValidId(value)) {
+            "Invalid chat ID"
+        }
     }
 
     companion object {
-        fun parse(value: String) = ChatId(requireId(value))
+        fun parse(
+            value: String,
+        ) = ChatId(requireId(value))
     }
 }

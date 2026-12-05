@@ -50,28 +50,38 @@ class ReadServiceTests
         private val mapper: ObjectMapper,
         private val tx: TransactionTemplate,
     ) : MessengerIntegrationTest() {
-        private fun fixture(count: Int = 3, messages: Int = 3, createdAt: String = "2026-11-01T12:00:00Z"): ReadFixture {
+        private fun fixture(
+            count: Int = 3,
+            messages: Int = 3,
+            createdAt: String = "2026-11-01T12:00:00Z",
+        ): ReadFixture {
             val owner = UserId(user("reads-${newId()}"))
-            val members = (1..count).map { UserId(user("reader-${newId()}")) }
+            val members = (1..count).map {
+                UserId(user("reader-${newId()}"))
+            }
             val chat = ChatId(chatService.createGroup(owner, "Read receipts", members).id)
             val timestamp = OffsetDateTime.parse(createdAt)
             val ids = (1..messages).map { sequence ->
-                MessageId(newId()).also { id ->
-                    db.insertInto(MESSAGES)
-                        .set(MESSAGES.ID, id.value)
-                        .set(MESSAGES.CHAT_ID, chat.value)
-                        .set(MESSAGES.SEQUENCE, sequence.toLong())
-                        .set(MESSAGES.SENDER_ID, owner.value)
-                        .set(MESSAGES.BODY, "hello")
-                        .set(MESSAGES.CREATED_AT, timestamp)
-                        .execute()
-                }
+                MessageId(newId())
+                    .also { id ->
+                        db.insertInto(MESSAGES)
+                            .set(MESSAGES.ID, id.value)
+                            .set(MESSAGES.CHAT_ID, chat.value)
+                            .set(MESSAGES.SEQUENCE, sequence.toLong())
+                            .set(MESSAGES.SENDER_ID, owner.value)
+                            .set(MESSAGES.BODY, "hello")
+                            .set(MESSAGES.CREATED_AT, timestamp)
+                            .execute()
+                    }
             }
             db.update(CHATS).set(CHATS.NEXT_SEQUENCE, messages.toLong() + 1).where(CHATS.ID.eq(chat.value)).execute()
             return ReadFixture(owner, members, chat, ids)
         }
 
-        private fun service(clock: Clock, registry: SimpleMeterRegistry = SimpleMeterRegistry()): ReadService = ReadService(
+        private fun service(
+            clock: Clock,
+            registry: SimpleMeterRegistry = SimpleMeterRegistry(),
+        ): ReadService = ReadService(
             JooqReadRepository(db, clock),
             JooqChatRepository(db),
             ReadOutbox(outbox, mapper),
@@ -86,7 +96,9 @@ class ReadServiceTests
             val f = fixture(messages = 2)
             val clock = MutableClock("2026-11-02T12:00:00Z")
             val repository = JooqReadRepository(db, clock)
-            tx.execute { repository.advance(f.chat, f.members.first(), 1) }
+            tx.execute {
+                repository.advance(f.chat, f.members.first(), 1)
+            }
             val advanced = CountDownLatch(1)
             val release = CountDownLatch(1)
             val future = concurrently {
@@ -98,13 +110,23 @@ class ReadServiceTests
             }
             try {
                 assertTrue(advanced.await(10, TimeUnit.SECONDS))
-                assertTrue(tx.execute { repository.pendingNotifications(OffsetDateTime.now(clock), 1000) }!!.keys.none { it == f.chat })
+                assertTrue(
+                    tx.execute {
+                        repository.pendingNotifications(OffsetDateTime.now(clock), 1000)
+                    }!!.keys.none {
+                        it == f.chat
+                    },
+                )
                 assertEquals("1", service(clock).summary(f.chat, f.owner).maxOtherReadSequence)
             } finally {
                 release.countDown()
                 future.get(10, TimeUnit.SECONDS)
             }
-            assertTrue(tx.execute { repository.pendingNotifications(OffsetDateTime.now(clock), 1000) }!!.containsKey(f.chat))
+            assertTrue(
+                tx.execute {
+                    repository.pendingNotifications(OffsetDateTime.now(clock), 1000)
+                }!!.containsKey(f.chat),
+            )
             assertEquals("2", service(clock).summary(f.chat, f.owner).maxOtherReadSequence)
         }
 
@@ -113,9 +135,13 @@ class ReadServiceTests
             val f = fixture(messages = 1)
             val clock = MutableClock("2026-11-02T12:00:00Z")
             val repository = JooqReadRepository(db, clock)
-            tx.execute { repository.advance(f.chat, f.members.first(), 1) }
+            tx.execute {
+                repository.advance(f.chat, f.members.first(), 1)
+            }
             db.update(CHATS).set(CHATS.DELETED_AT, DSL.currentOffsetDateTime()).where(CHATS.ID.eq(f.chat.value)).execute()
-            tx.execute { repository.pendingNotifications(OffsetDateTime.now(clock), 1000) }
+            tx.execute {
+                repository.pendingNotifications(OffsetDateTime.now(clock), 1000)
+            }
             assertEquals(
                 0,
                 db.fetchCount(PENDING_READ_NOTIFICATIONS, PENDING_READ_NOTIFICATIONS.CHAT_ID.eq(f.chat.value)),
@@ -187,13 +213,17 @@ class ReadServiceTests
             assertEquals("2", reads.summary(f.chat, f.owner).maxOtherReadSequence)
         }
 
-        private fun sharedNotifications(chatId: ChatId): Int = db.fetchCount(
+        private fun sharedNotifications(
+            chatId: ChatId,
+        ): Int = db.fetchCount(
             MESSENGER_OUTBOX_EVENTS,
             MESSENGER_OUTBOX_EVENTS.ROOM.eq("group:${chatId.value}"),
             DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "type").eq("reads_changed"),
         )
 
-        private fun groupNotificationsForChat(chatId: ChatId): Int = db.fetchCount(
+        private fun groupNotificationsForChat(
+            chatId: ChatId,
+        ): Int = db.fetchCount(
             MESSENGER_OUTBOX_EVENTS,
             DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "type").eq("reads_changed"),
             DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "chatId").eq(chatId.value),
@@ -286,11 +316,20 @@ class ReadServiceTests
                     )
                 }
                 start.countDown()
-                tasks.forEach { it.get(20, TimeUnit.SECONDS) }
-                val others = f.members.drop(1).map { member ->
-                    pool.submit(Callable { reads.advance(f.chat, member, 30L) })
+                tasks.forEach {
+                    it.get(20, TimeUnit.SECONDS)
                 }
-                others.forEach { it.get(20, TimeUnit.SECONDS) }
+                val others = f.members.drop(1)
+                    .map { member ->
+                        pool.submit(
+                            Callable {
+                                reads.advance(f.chat, member, 30L)
+                            },
+                        )
+                    }
+                others.forEach {
+                    it.get(20, TimeUnit.SECONDS)
+                }
             } finally {
                 pool.shutdownNow()
                 assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
@@ -340,7 +379,11 @@ class ReadServiceTests
             )
             try {
                 assertTrue(claimed.await(10, TimeUnit.SECONDS))
-                val other = pool.submit(Callable { reads.advance(f.chat, f.members[1], 2L) })
+                val other = pool.submit(
+                    Callable {
+                        reads.advance(f.chat, f.members[1], 2L)
+                    },
+                )
                 assertEquals("2", other.get(2, TimeUnit.SECONDS).throughSequence)
                 assertEquals("2", reads.summary(f.chat, f.owner).maxOtherReadSequence)
                 assertEquals(
@@ -364,12 +407,28 @@ class ReadServiceTests
             val f = fixture(messages = 1, createdAt = "2026-11-01T12:00:00Z")
             val clock = MutableClock("2026-11-08T11:59:59Z")
             val reads = service(clock)
-            f.members.forEach { reads.advance(f.chat, it, 1L) }
+            f.members.forEach {
+                reads.advance(f.chat, it, 1L)
+            }
             val first = reads.readers(f.chat, f.owner, f.messages.single(), null, 2)
             assertTrue(first.detailsAvailable)
-            assertEquals(f.members.map { it.value }.sorted().take(2), first.readers.map { it.userId })
+            assertEquals(
+                f.members.map {
+                    it.value
+                }.sorted().take(2),
+                first.readers.map {
+                    it.userId
+                },
+            )
             val second = reads.readers(f.chat, f.owner, f.messages.single(), first.nextUserId?.let(::UserId), 2)
-            assertEquals(f.members.map { it.value }.sorted().drop(2), second.readers.map { it.userId })
+            assertEquals(
+                f.members.map {
+                    it.value
+                }.sorted().drop(2),
+                second.readers.map {
+                    it.userId
+                },
+            )
             assertNull(second.nextUserId)
             assertEquals(Instant.parse("2026-11-08T12:00:00Z"), first.detailsExpiresAt.toInstant())
             db.deleteFrom(CHAT_MEMBERS)
@@ -394,7 +453,12 @@ class ReadServiceTests
                     reads.advance(f.chat, outsider, 1L)
                 }.status,
             )
-            assertEquals(HttpStatus.NOT_FOUND, assertThrows(ApiException::class.java) { reads.summary(f.chat, outsider) }.status)
+            assertEquals(
+                HttpStatus.NOT_FOUND,
+                assertThrows(ApiException::class.java) {
+                    reads.summary(f.chat, outsider)
+                }.status,
+            )
             assertEquals(
                 HttpStatus.NOT_FOUND,
                 assertThrows(ApiException::class.java) {
@@ -425,7 +489,12 @@ class ReadServiceTests
                 .execute()
             assertFalse(reads.readers(f.chat, f.owner, f.messages.single(), null, 50).detailsAvailable)
             db.update(CHATS).set(CHATS.DELETED_AT, DSL.currentOffsetDateTime()).where(CHATS.ID.eq(f.chat.value)).execute()
-            assertEquals(HttpStatus.NOT_FOUND, assertThrows(ApiException::class.java) { reads.summary(f.chat, f.owner) }.status)
+            assertEquals(
+                HttpStatus.NOT_FOUND,
+                assertThrows(ApiException::class.java) {
+                    reads.summary(f.chat, f.owner)
+                }.status,
+            )
             assertEquals(
                 HttpStatus.NOT_FOUND,
                 assertThrows(ApiException::class.java) {
@@ -457,7 +526,9 @@ class ReadServiceTests
             assertEquals(1, first.ranges)
             reads.advance(f.chat, f.members.first(), 2L)
             for (attempt in 1..300) {
-                if (cleanup.cleanup(1)!!.backlog == 0) break
+                if (cleanup.cleanup(1)!!.backlog == 0) {
+                    break
+                }
             }
             assertEquals("2", reads.summary(f.chat, f.members.first()).throughSequence)
             assertFalse(reads.readers(f.chat, f.owner, f.messages.first(), null, 50).detailsAvailable)
@@ -515,7 +586,11 @@ class ReadServiceTests
                 )
                 assertTrue(locked.await(10, TimeUnit.SECONDS))
                 assertNull(cleanup.cleanup(1))
-                val progress = pool.submit(Callable { reads.advance(f.chat, f.members.first(), 2L) })
+                val progress = pool.submit(
+                    Callable {
+                        reads.advance(f.chat, f.members.first(), 2L)
+                    },
+                )
                 assertEquals("2", progress.get(10, TimeUnit.SECONDS).throughSequence)
                 release.countDown()
                 assertEquals(1, owner.get(10, TimeUnit.SECONDS)!!.ranges)
@@ -527,7 +602,10 @@ class ReadServiceTests
             }
         }
 
-        private fun activeMembership(chatId: ChatId, userId: UserId): Boolean = db.select(CHAT_READ_PROGRESS.ACTIVE_MEMBERSHIP)
+        private fun activeMembership(
+            chatId: ChatId,
+            userId: UserId,
+        ): Boolean = db.select(CHAT_READ_PROGRESS.ACTIVE_MEMBERSHIP)
             .from(CHAT_READ_PROGRESS)
             .where(CHAT_READ_PROGRESS.CHAT_ID.eq(chatId.value), CHAT_READ_PROGRESS.USER_ID.eq(userId.value))
             .fetchSingle()
@@ -588,7 +666,9 @@ class ReadServiceTests
                     },
                 )
                 assertTrue(removing.await(10, TimeUnit.SECONDS))
-                assertThrows(java.util.concurrent.TimeoutException::class.java) { removed.get(100, TimeUnit.MILLISECONDS) }
+                assertThrows(java.util.concurrent.TimeoutException::class.java) {
+                    removed.get(100, TimeUnit.MILLISECONDS)
+                }
                 release.countDown()
                 assertEquals("1", first.get(10, TimeUnit.SECONDS)!!.throughSequence)
                 assertEquals(1, removed.get(10, TimeUnit.SECONDS))

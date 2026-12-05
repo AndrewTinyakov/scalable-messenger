@@ -81,7 +81,9 @@ class MessageWireTests
             assertThrows(JacksonException::class.java) {
                 mapper.readValue(json.dropLast(1) + ",\"unknown\":true}", SendMessageCommandV1::class.java)
             }
-            assertThrows(JacksonException::class.java) { mapper.readValue("$json {}", SendMessageCommandV1::class.java) }
+            assertThrows(JacksonException::class.java) {
+                mapper.readValue("$json {}", SendMessageCommandV1::class.java)
+            }
             val rejection = SendRejectedEventV1(
                 type = "send_rejected",
                 version = 1,

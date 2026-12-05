@@ -108,14 +108,8 @@ func (e *Engine) Publish(name string, feed uint64, update Update, now time.Time)
 	}
 	switch update.Control {
 	case ControlRevoke:
-		revoked := make(map[string]bool, len(update.UserIDs))
-		for _, id := range update.UserIDs {
-			revoked[id] = true
-		}
-		for sub := range ch.subscriptions {
-			if revoked[sub.subscriber.sink.UserID()] {
-				e.removeLocked(sub, ReasonRevoked)
-			}
+		if advance {
+			e.recheckRevokedLocked(ch, update.UserIDs, now)
 		}
 		return
 	case ControlClose:
@@ -156,6 +150,29 @@ func (e *Engine) Publish(name string, feed uint64, update Update, now time.Time)
 	}
 	for s, subs := range ready {
 		e.flushLocked(s, subs, now, OutcomeLeading)
+	}
+}
+
+func (e *Engine) recheckRevokedLocked(ch *channel, userIDs []string, now time.Time) {
+	revoked := make(map[string]bool, len(userIDs))
+	for _, id := range userIDs {
+		revoked[id] = true
+	}
+	affected := make(map[*subscriber]struct{})
+	for sub := range ch.subscriptions {
+		if !revoked[sub.subscriber.sink.UserID()] {
+			continue
+		}
+		e.setDueLocked(sub, 0)
+		if sub.state == subscriptionActive {
+			e.setStateLocked(sub, subscriptionPaused)
+		}
+		sub.gap = true
+		e.queueLocked(sub)
+		affected[sub.subscriber] = struct{}{}
+	}
+	for s := range affected {
+		e.dispatchLocked(s, now)
 	}
 }
 

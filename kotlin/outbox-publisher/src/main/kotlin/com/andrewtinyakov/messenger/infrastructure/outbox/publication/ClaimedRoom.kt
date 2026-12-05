@@ -8,5 +8,7 @@ data class ClaimedRoom(
     val tail: List<ClaimedOutboxMessage>,
 ) {
     val messages: List<OutboxMessage>
-        get() = (anchors + tail).map { it.message }
+        get() = (anchors + tail).map {
+            it.message
+        }
 }

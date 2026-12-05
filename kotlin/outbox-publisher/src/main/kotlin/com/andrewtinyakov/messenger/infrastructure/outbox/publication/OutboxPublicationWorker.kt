@@ -1,17 +1,12 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 
-import com.andrewtinyakov.messenger.infrastructure.database.PostgresStatements
-import com.andrewtinyakov.messenger.infrastructure.outbox.OUTBOX_WAKEUP_CHANNEL
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import jakarta.annotation.PreDestroy
-import org.jooq.impl.DSL
-import org.postgresql.PGConnection
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
-import java.sql.Connection
 import java.time.Duration
 
 @Component
@@ -21,6 +16,7 @@ class OutboxPublicationWorker(
     private val properties: OutboxPublisherProperties,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
+    private val wakeup = OutboxWakeup()
 
     @Volatile
     private var state: OutboxWorkerState = OutboxWorkerState.Stopped
@@ -31,14 +27,19 @@ class OutboxPublicationWorker(
     @EventListener(ApplicationReadyEvent::class)
     @Synchronized
     fun start() {
-        if (state != OutboxWorkerState.Stopped) return
-        val thread = Thread.ofPlatform().name("outbox-publisher").unstarted {
-            try {
-                run()
-            } finally {
-                synchronized(this) { state = OutboxWorkerState.Stopped }
-            }
+        if (state != OutboxWorkerState.Stopped) {
+            return
         }
+        val thread = Thread.ofPlatform().name("outbox-publisher")
+            .unstarted {
+                try {
+                    run()
+                } finally {
+                    synchronized(this) {
+                        state = OutboxWorkerState.Stopped
+                    }
+                }
+            }
         state = OutboxWorkerState.Running(thread)
         try {
             thread.start()
@@ -53,10 +54,15 @@ class OutboxPublicationWorker(
         val thread = synchronized(this) {
             when (val current = state) {
                 OutboxWorkerState.Stopped -> return
-                is OutboxWorkerState.Running -> current.thread.also { state = OutboxWorkerState.Stopping(it) }
+
+                is OutboxWorkerState.Running -> current.thread.also {
+                    state = OutboxWorkerState.Stopping(it)
+                }
+
                 is OutboxWorkerState.Stopping -> current.thread
             }
         }
+        wakeup.signal()
         thread.join(properties.workerJoinTimeout)
         if (thread.isAlive) {
             thread.interrupt()
@@ -65,47 +71,54 @@ class OutboxPublicationWorker(
     }
 
     private fun run() {
+        val listener = OutboxWakeupListener(listenConnections, wakeup, properties)
+        listener.start()
+        try {
+            claim()
+        } finally {
+            listener.stop()
+        }
+    }
+
+    private fun claim() {
+        var trigger = OutboxClaimTrigger.STARTED
+        var idleWait = Duration.ZERO
         while (running) {
             try {
-                listenConnections.open().use { connection ->
-                    listen(connection)
-                    val postgres = connection.unwrap(PGConnection::class.java)
-                    var trigger = OutboxClaimTrigger.CONNECTED
-                    var idleWait = Duration.ZERO
-                    while (running) {
-                        var published: Int
-                        do {
-                            postgres.getNotifications()
-                            published = outboxPublicationService.publishBatch(trigger, idleWait)
-                            trigger = OutboxClaimTrigger.CONTINUED
-                            idleWait = Duration.ZERO
-                        } while (running && published > 0)
-                        if (running) {
-                            val waitStarted = System.nanoTime()
-                            val notifications = postgres.getNotifications(properties.pollInterval.toMillis().toInt())
-                            idleWait = Duration.ofNanos(System.nanoTime() - waitStarted)
-                            trigger = if (notifications.isNullOrEmpty()) OutboxClaimTrigger.POLL else OutboxClaimTrigger.NOTIFIED
-                        }
+                var published: Int
+                do {
+                    wakeup.clear()
+                    published = outboxPublicationService.publishBatch(trigger, idleWait)
+                    trigger = OutboxClaimTrigger.CONTINUED
+                    idleWait = Duration.ZERO
+                } while (running && published > 0)
+                if (running) {
+                    val started = System.nanoTime()
+                    trigger = if (wakeup.await(properties.pollInterval)) {
+                        OutboxClaimTrigger.NOTIFIED
+                    } else {
+                        OutboxClaimTrigger.POLL
                     }
+                    idleWait = Duration.ofNanos(System.nanoTime() - started)
                 }
-            } catch (error: InterruptedException) {
+            } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return
             } catch (error: Exception) {
-                if (!running) return
-                logger.error("Outbox publisher connection failed", error)
+                if (!running) {
+                    return
+                }
+                logger.error("Outbox claim failed", error)
                 try {
+                    val started = System.nanoTime()
                     Thread.sleep(properties.pollInterval)
-                } catch (interrupted: InterruptedException) {
+                    idleWait = Duration.ofNanos(System.nanoTime() - started)
+                    trigger = OutboxClaimTrigger.RETRY
+                } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return
                 }
             }
         }
-    }
-
-    private fun listen(connection: Connection) {
-        connection.autoCommit = true
-        PostgresStatements.execute(connection, PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL)))
     }
 }

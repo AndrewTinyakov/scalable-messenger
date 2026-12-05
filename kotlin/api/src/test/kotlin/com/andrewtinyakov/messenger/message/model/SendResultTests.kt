@@ -30,16 +30,28 @@ class SendResultTests {
 
     @Test
     fun `result requires a target even when copied`() {
-        assertThrows(IllegalArgumentException::class.java) { saved.copy(chatId = null, recipientId = null) }
+        assertThrows(IllegalArgumentException::class.java) {
+            saved.copy(chatId = null, recipientId = null)
+        }
     }
 
     @Test
     fun `saved result requires message and positive sequence without a reason`() {
-        assertThrows(IllegalArgumentException::class.java) { saved.copy(messageId = null) }
-        assertThrows(IllegalArgumentException::class.java) { saved.copy(sequence = null) }
-        assertThrows(IllegalArgumentException::class.java) { saved.copy(sequence = 0) }
-        assertThrows(IllegalArgumentException::class.java) { saved.copy(sequence = -1) }
-        assertThrows(IllegalArgumentException::class.java) { saved.copy(reason = SendRejectionReason.NOT_A_MEMBER) }
+        assertThrows(IllegalArgumentException::class.java) {
+            saved.copy(messageId = null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            saved.copy(sequence = null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            saved.copy(sequence = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            saved.copy(sequence = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            saved.copy(reason = SendRejectionReason.NOT_A_MEMBER)
+        }
     }
 
     @Test
@@ -50,8 +62,14 @@ class SendResultTests {
             sequence = null,
             reason = SendRejectionReason.NOT_A_MEMBER,
         )
-        assertThrows(IllegalArgumentException::class.java) { rejected.copy(reason = null) }
-        assertThrows(IllegalArgumentException::class.java) { rejected.copy(messageId = saved.messageId) }
-        assertThrows(IllegalArgumentException::class.java) { rejected.copy(sequence = 1) }
+        assertThrows(IllegalArgumentException::class.java) {
+            rejected.copy(reason = null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            rejected.copy(messageId = saved.messageId)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            rejected.copy(sequence = 1)
+        }
     }
 }

@@ -13,9 +13,12 @@
 ## Tooling
 
 - Format through the project commands: `npm run format` for Go imports, Kotlin and the client. CI runs the matching `format:check`.
+- Put named Kotlin function parameters below the opening parenthesis. Start the closing parenthesis on its own line and keep the return type and opening brace with it. Ktlint gives an inline list one parameter per line and preserves groups in already wrapped lists. Group related parameters when it helps readability. Keep empty parameter lists inline.
+- Keep the opening brace with the header for Kotlin function bodies, `if` branches and trailing lambdas. Put nonempty bodies and closing braces on separate lines. Lambda parameters and their arrow can stay with the opening brace. Ktlint allows empty blocks and leaves lambdas passed inside parentheses to its standard rules.
+- Use braces for every Kotlin `if` and `else` branch, including one-line guards. Keep `} else {` and `} else if (...) {` together. The Kotlin lint check enforces branch braces for handwritten sources and scripts. Add missing braces where the formatter leaves a branch unbraced.
 - Call standard tools directly. Add a wrapper script only when it adds behaviour the tool lacks.
 - Grafana dashboards are maintained as JSON in `deploy/grafana`.
-- When a call wraps its arguments, put a short chained call on the line with the closing parenthesis, as in `).toOutboxMessage(mapper)`. `kotlin/.editorconfig` stops IntelliJ and ktlint from splitting that layout, but neither joins a split chain, so reviewers enforce it. Check both forms before changing formatter settings.
+- When a Kotlin call follows another call and takes a trailing lambda, start it on an indented continuation line with its `.` or `?.`. Other chain breaks are a style choice. When a call wraps its arguments, keep a short suffix without a trailing lambda with the closing parenthesis, as in `).toOutboxMessage(mapper)`. The formatter preserves either placement of that suffix. Reviewers enforce the short suffix convention.
 - Generated code, including jOOQ, AsyncAPI, OpenAPI and gRPC models, comes from its source. Change the source or the generator, then regenerate.
 
 ## Documentation

@@ -20,22 +20,34 @@ class ChatTests {
     fun `chat accepts zero and positive history sequences`() {
         assertEquals(0L, direct.lastSequence)
         assertEquals(Long.MAX_VALUE, direct.copy(lastSequence = Long.MAX_VALUE).lastSequence)
-        assertThrows(IllegalArgumentException::class.java) { direct.copy(lastSequence = -1) }
+        assertThrows(IllegalArgumentException::class.java) {
+            direct.copy(lastSequence = -1)
+        }
     }
 
     @Test
     fun `chat ownership follows chat kind and count is bounded`() {
-        assertThrows(IllegalArgumentException::class.java) { direct.copy(ownerId = UserId(newId())) }
-        assertThrows(IllegalArgumentException::class.java) { direct.copy(kind = ChatKind.GROUP, name = "Group") }
-        assertThrows(IllegalArgumentException::class.java) { direct.copy(memberCount = -1) }
-        assertThrows(IllegalArgumentException::class.java) { direct.copy(memberCount = 100_001) }
+        assertThrows(IllegalArgumentException::class.java) {
+            direct.copy(ownerId = UserId(newId()))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            direct.copy(kind = ChatKind.GROUP, name = "Group")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            direct.copy(memberCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            direct.copy(memberCount = 100_001)
+        }
         assertEquals(100_000, direct.copy(memberCount = 100_000).memberCount)
     }
 
     @Test
     fun `direct chat requires an absent group name`() {
         for (name in listOf("", " ", "Group")) {
-            assertThrows(IllegalArgumentException::class.java) { direct.copy(name = name) }
+            assertThrows(IllegalArgumentException::class.java) {
+                direct.copy(name = name)
+            }
         }
     }
 

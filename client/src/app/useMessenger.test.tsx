@@ -1,5 +1,5 @@
 import { JSDOM } from 'jsdom'
-import { act, useEffect } from 'react'
+import { act, StrictMode, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Chat } from '../entities/chat/model'
@@ -76,6 +76,11 @@ let stateMemberSeq: string | undefined
 let stateRequests: { primary: boolean; fail?: boolean; release?: () => void }[] = []
 let holdState = false
 let unreadMarkCalls: string[]
+let memberRemoved: boolean
+let lookupFailures: number
+let lookupCalls: number
+let holdLookups: boolean
+let lookupRequests: (() => void)[]
 
 function snapshotFor(id: string) {
   return {
@@ -194,6 +199,11 @@ beforeEach(() => {
   failDeletion = false
   markedUnread = false
   unreadMarkCalls = []
+  memberRemoved = false
+  lookupFailures = 0
+  lookupCalls = 0
+  holdLookups = false
+  lookupRequests = []
   vi.stubGlobal(
     'WebSocket',
     class extends TestSocket {
@@ -383,6 +393,13 @@ beforeEach(() => {
       return Response.json({ summaries })
     }
     if (path.endsWith(`/chats/${chatId}`)) {
+      lookupCalls += 1
+      const removed = memberRemoved
+      const failed = lookupFailures > 0
+      if (failed) lookupFailures -= 1
+      if (holdLookups) await new Promise<void>((resolve) => lookupRequests.push(resolve))
+      if (failed) return Response.json({ message: 'Unavailable' }, { status: 503 })
+      if (removed) return Response.json({ message: 'Not found' }, { status: 404 })
       const summary = {
         ...group,
         lastMessage: lastSummary,
@@ -432,18 +449,19 @@ beforeEach(() => {
               },
         )
       return Response.json({
-        chats: hidden
-          ? []
-          : [
-              {
-                ...group,
-                markedUnread,
-                unreadCount: fakeUnread,
-                unreadCountCapped: unreadCapped,
-                memberCount: groupMemberCount,
-                lastSequence: snapshotFor(chatId).snapshotSequence,
-              },
-            ],
+        chats:
+          hidden || memberRemoved
+            ? []
+            : [
+                {
+                  ...group,
+                  markedUnread,
+                  unreadCount: fakeUnread,
+                  unreadCountCapped: unreadCapped,
+                  memberCount: groupMemberCount,
+                  lastSequence: snapshotFor(chatId).snapshotSequence,
+                },
+              ],
         nextCursor: null,
       })
     }
@@ -1438,7 +1456,7 @@ describe('messenger request coordination', () => {
       await vi.advanceTimersByTimeAsync(2100)
     })
     expect(summaryRequests).toHaveLength(1)
-    hidden = true
+    memberRemoved = true
     await act(async () => {
       sockets[0].event({
         type: 'member_removed',
@@ -2935,5 +2953,407 @@ describe('messenger request coordination', () => {
     expect(localStorage.getItem(`relay.${userId}.device.resolved-cursor.v2`)).toBe(
       JSON.stringify({ [chatId]: '1' }),
     )
+  })
+
+  it('saves memory-only sends when the page is hidden before React unmounts', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    const prefix = `relay.${userId}.device.pending.`
+    const storage = dom.window.Storage.prototype
+    const setItem = storage.setItem
+    let full = true
+    const write = vi.spyOn(storage, 'setItem').mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (full && key.startsWith(prefix)) throw new DOMException('full', 'QuotaExceededError')
+      setItem.call(this, key, value)
+    })
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+        messenger.sendMessage(chatId, 'recover on close')
+      })
+      const [send] = messenger.pending
+      expect(messenger.pendingPersistence).toBe('memory')
+      full = false
+      await act(async () => {
+        window.dispatchEvent(new dom.window.Event('pagehide'))
+      })
+      const key = Object.keys(localStorage).find((stored) => stored.startsWith(prefix))!
+      expect(JSON.parse(localStorage.getItem(key)!).sends).toEqual([send])
+    } finally {
+      write.mockRestore()
+    }
+  })
+})
+
+describe('ambiguous member removal', () => {
+  const removal = (room: string, eventId: string) => ({
+    type: 'member_removed',
+    version: 1,
+    eventId,
+    room,
+    epoch: 'epoch',
+    streamId: '9-0',
+    chatId,
+    memberId: userId,
+    ...(room.startsWith('user:') ? { userSeq: String(++userSeq) } : { seq: '9' }),
+  })
+  const removeEverywhere = () => {
+    sockets[0].event(removal(`user:${userId}`, '01BX5ZZKBKACTAV9WEVGEMMVT1'))
+    sockets[0].event(removal(`group:${chatId}`, '01BX5ZZKBKACTAV9WEVGEMMVT2'))
+  }
+  const frames = (type: string) =>
+    sockets[0].sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === type)
+
+  it('holds sends while a delayed removal is checked, then resumes them and recovers the stream and latest subscriptions', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState(null, '', `/groups/${chatId}`)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    const subscriptions = () => frames('subscribe').length + frames('subscribe_many').length
+    const initialSubscriptions = subscriptions()
+    const watches = () =>
+      sockets[0].sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.mode === 'latest')
+        .length
+    const initialWatches = watches()
+    holdChatRequests = true
+    lookupCalls = 0
+    await act(async () => {
+      removeEverywhere()
+      messenger.sendMessage(chatId, 'Still a member')
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(frames('send')).toEqual([])
+    expect(messenger.pending.map((send) => send.status)).toEqual(['sending'])
+    expect(messenger.selectedId).toBe(chatId)
+    await act(async () => {
+      chatRequests.shift()!(
+        Response.json({
+          chats: [{ ...group, members: groupMembers, lastSequence: '0' }],
+          nextCursor: null,
+        }),
+      )
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(lookupCalls).toBe(1)
+    expect(frames('send').map((frame) => frame.body)).toEqual(['Still a member'])
+    expect(subscriptions()).toBeGreaterThan(initialSubscriptions)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(watches()).toBeGreaterThan(initialWatches)
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(true)
+  })
+
+  it('checks removals and sends once under StrictMode effects', async () => {
+    vi.useFakeTimers()
+    await act(async () => {
+      root.render(
+        <StrictMode>
+          <Harness />
+        </StrictMode>,
+      )
+    })
+    await act(async () => {
+      sockets.at(-1)!.open()
+      messenger.closeChat()
+    })
+    const socket = sockets.at(-1)!
+    memberRemoved = true
+    lookupCalls = 0
+    await act(async () => {
+      socket.event(removal(`user:${userId}`, '01BX5ZZKBKACTAV9WEVGEMMVT4'))
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(lookupCalls).toBe(1)
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(false)
+    await act(async () => {
+      messenger.sendMessage(`draft:${recipient.id}`, 'Once')
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(
+      socket.sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === 'send'),
+    ).toHaveLength(1)
+  })
+
+  it('discards the chat and its unsent intents after one primary check confirms the removal', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    memberRemoved = true
+    lookupCalls = 0
+    await act(async () => {
+      removeEverywhere()
+      messenger.sendMessage(chatId, 'Too late')
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(lookupCalls).toBe(1)
+    expect(frames('send')).toEqual([])
+    expect(messenger.pending).toEqual([])
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(false)
+  })
+
+  it('ignores a negative check that a newer join overtook', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    hidden = true
+    memberRemoved = true
+    holdLookups = true
+    await act(async () => {
+      removeEverywhere()
+      messenger.sendMessage(chatId, 'Rejoined')
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(lookupRequests).toHaveLength(1)
+    memberRemoved = false
+    hidden = false
+    holdLookups = false
+    await act(async () => {
+      chatCreated(sockets[0], '01BX5ZZKBKACTAV9WEVGEMMVT3')
+      await vi.advanceTimersByTimeAsync(10)
+      lookupRequests.shift()!()
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(true)
+    expect(frames('send').map((frame) => frame.body)).toEqual(['Rejoined'])
+  })
+
+  it('keeps the selected chat when its directory lookup returns a 404 that a newer join overtook', async () => {
+    vi.useFakeTimers()
+    window.history.replaceState(null, '', `/groups/${chatId}`)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    holdChatRequests = true
+    holdLookups = true
+    memberRemoved = true
+    await act(async () => {
+      messenger.refreshChats(false, true)
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    await act(async () => {
+      chatRequests.shift()!(Response.json({ chats: [], nextCursor: null }))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(lookupRequests).toHaveLength(1)
+    memberRemoved = false
+    holdLookups = false
+    holdChatRequests = false
+    await act(async () => {
+      chatCreated(sockets[0], '01BX5ZZKBKACTAV9WEVGEMMVT5')
+      lookupRequests.shift()!()
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(messenger.selectedId).toBe(chatId)
+    expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(true)
+  })
+
+  it.each(['same room', 'unknown position', 'another room'] as const)(
+    'keeps sends paused when a newer removal overtakes a positive lookup from %s',
+    async (initial) => {
+      vi.useFakeTimers()
+      await renderMessenger()
+      await act(async () => {
+        sockets[0].open()
+        messenger.closeChat()
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      holdChatRequests = true
+      holdLookups = true
+      await act(async () => {
+        sockets[0].event(
+          initial === 'unknown position'
+            ? {
+                type: 'unsubscribed',
+                version: 1,
+                channel: `group:${chatId}:latest`,
+                reason: 'revoked',
+              }
+            : removal(
+                initial === 'same room' ? `user:${userId}` : `group:${chatId}`,
+                '01BX5ZZKBKACTAV9WEVGEMMVT6',
+              ),
+        )
+        messenger.sendMessage(chatId, 'Keep paused')
+        await vi.advanceTimersByTimeAsync(10)
+        chatRequests.shift()!(Response.json({ chats: [], nextCursor: null }))
+        await vi.advanceTimersByTimeAsync(10)
+      })
+      expect(lookupRequests).toHaveLength(1)
+      const calls = lookupCalls
+      memberRemoved = true
+      await act(async () => {
+        sockets[0].event(removal(`user:${userId}`, '01BX5ZZKBKACTAV9WEVGEMMVT7'))
+        lookupRequests.shift()!()
+        await vi.advanceTimersByTimeAsync(10)
+      })
+      expect(lookupCalls).toBe(calls + 1)
+      expect(lookupRequests).toHaveLength(1)
+      expect(frames('send')).toEqual([])
+      expect(messenger.pending.map((send) => send.body)).toEqual(['Keep paused'])
+      await act(async () => {
+        lookupRequests.shift()!()
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(frames('send')).toEqual([])
+      expect(messenger.pending).toEqual([])
+      expect(messenger.chats.some((chat) => chat.id === chatId)).toBe(false)
+    },
+  )
+
+  it('keeps unsent intents through a bounded run of failed checks and retries after reconnecting', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    hidden = true
+    lookupFailures = 1000
+    lookupCalls = 0
+    await act(async () => {
+      removeEverywhere()
+      messenger.sendMessage(chatId, 'Wait for the service')
+      await vi.advanceTimersByTimeAsync(120000)
+    })
+    const bounded = lookupCalls
+    expect(bounded).toBe(12)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120000)
+    })
+    expect(lookupCalls).toBe(bounded)
+    expect(messenger.pending.map((send) => send.body)).toEqual(['Wait for the service'])
+    expect(frames('send')).toEqual([])
+    lookupFailures = 0
+    await act(async () => {
+      sockets[0].close()
+      await vi.advanceTimersByTimeAsync(40000)
+    })
+    const reconnected = sockets.at(-1)!
+    await act(async () => {
+      reconnected.open()
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(
+      reconnected.sent
+        .map((raw) => JSON.parse(raw))
+        .filter((frame) => frame.type === 'send')
+        .map((frame) => frame.body),
+    ).toEqual(['Wait for the service'])
+  })
+})
+
+describe('directory repairs overtaken by live previews', () => {
+  const live = (sequence: string, messageId: string) => ({
+    type: 'latest',
+    version: 1,
+    items: [
+      {
+        channel: `group:${chatId}:latest`,
+        data: {
+          chatId,
+          sequence,
+          messageId,
+          senderId: recipient.id,
+          senderUsername: 'katya',
+          createdAt: '2026-11-19T10:00:00Z',
+          preview: `Live ${sequence}`,
+        },
+        skipped: 0,
+      },
+    ],
+  })
+  const row = () => messenger.chats.find((chat) => chat.id === chatId)!
+
+  it('applies a private-state repair that a live preview overtook and keeps its repair reason', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    await act(async () => sockets[0].event(live('1', '01BX5ZZKBKACTAV9WEVGEMMVQ1')))
+    holdSummaryRequests = true
+    markedUnread = true
+    summarySequence = '1'
+    await act(async () => {
+      sockets[0].event({
+        type: 'chat_preferences_changed',
+        version: 1,
+        eventId: '01BX5ZZKBKACTAV9WEVGEMMVQ9',
+        room: `user:${userId}`,
+        epoch: 'epoch',
+        streamId: '4-0',
+        chatId,
+        memberSeq: '3',
+      })
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(summaryRequests).toHaveLength(1)
+    await act(async () => sockets[0].event(live('2', '01BX5ZZKBKACTAV9WEVGEMMVQ2')))
+    holdSummaryRequests = false
+    await act(async () => {
+      summaryRequests.shift()!()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(row()).toMatchObject({ markedUnread: true, lastSequence: '2' })
+    expect(row().lastMessage?.bodyPreview).toBe('Live 2')
+    summarySequence = '2'
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(summaryBatches).toHaveLength(2)
+    expect(row()).toMatchObject({ markedUnread: true, lastSequence: '2' })
+  })
+
+  it('applies a fresh roster from a directory response that a live preview overtook', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    holdChatRequests = true
+    await act(async () => {
+      sockets[0].event({
+        type: 'membership_changed',
+        version: 1,
+        eventId: '01BX5ZZKBKACTAV9WEVGEMMVQ8',
+        room: `group:${chatId}`,
+        epoch: 'epoch',
+        streamId: '4-0',
+        chatId,
+        seq: '1',
+      })
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    await act(async () => sockets[0].event(live('1', '01BX5ZZKBKACTAV9WEVGEMMVQ1')))
+    await act(async () => {
+      for (const release of chatRequests.splice(0))
+        release(
+          Response.json({
+            chats: [{ ...group, name: 'Renamed', memberCount: 7, lastSequence: '0' }],
+            nextCursor: null,
+          }),
+        )
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(row()).toMatchObject({ name: 'Renamed', memberCount: 7, lastSequence: '1' })
+    expect(row().lastMessage?.bodyPreview).toBe('Live 1')
   })
 })

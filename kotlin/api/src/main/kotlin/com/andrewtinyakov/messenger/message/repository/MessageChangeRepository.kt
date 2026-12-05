@@ -6,9 +6,23 @@ import com.andrewtinyakov.messenger.message.model.change.MessageChangePage
 import java.time.OffsetDateTime
 
 interface MessageChangeRepository {
-    fun page(chatId: ChatId, afterSeq: Long, throughSeq: Long, limit: Int): MessageChangePage
+    fun page(
+        chatId: ChatId,
+        afterSeq: Long,
+        throughSeq: Long,
+        limit: Int,
+    ): MessageChangePage
 
-    fun edit(chatId: ChatId, messageId: MessageId, body: String, now: OffsetDateTime, seq: Long)
+    fun edit(
+        chatId: ChatId,
+        messageId: MessageId,
+        body: String,
+        now: OffsetDateTime,
+        seq: Long,
+    )
 
-    fun prune(before: OffsetDateTime, limit: Int): Int
+    fun prune(
+        before: OffsetDateTime,
+        limit: Int,
+    ): Int
 }

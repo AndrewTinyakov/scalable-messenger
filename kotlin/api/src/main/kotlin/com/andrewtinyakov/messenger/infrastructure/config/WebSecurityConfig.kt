@@ -18,22 +18,41 @@ import org.springframework.web.filter.CorsFilter
 class WebSecurityConfig {
     @Bean
     @Order(Ordered.LOWEST_PRECEDENCE)
-    fun securityFilterChain(http: HttpSecurity, properties: WebProperties): SecurityFilterChain {
-        val cors = CorsConfiguration().apply {
-            allowedOrigins = properties.cors.allowedOrigins
-            allowedMethods = properties.cors.allowedMethods
-            allowedHeaders = properties.cors.allowedHeaders
-            allowCredentials = properties.cors.allowCredentials
-            exposedHeaders = listOf(HttpHeaders.RETRY_AFTER)
-        }
-        val source = UrlBasedCorsConfigurationSource().apply { registerCorsConfiguration("/**", cors) }
+    fun securityFilterChain(
+        http: HttpSecurity,
+        properties: WebProperties,
+    ): SecurityFilterChain {
+        val cors = CorsConfiguration()
+            .apply {
+                allowedOrigins = properties.cors.allowedOrigins
+                allowedMethods = properties.cors.allowedMethods
+                allowedHeaders = properties.cors.allowedHeaders
+                allowCredentials = properties.cors.allowCredentials
+                exposedHeaders = listOf(HttpHeaders.RETRY_AFTER)
+            }
+        val source = UrlBasedCorsConfigurationSource()
+            .apply {
+                registerCorsConfiguration("/**", cors)
+            }
         http
-            .csrf { csrf -> csrf.disable() }
-            .headers { headers -> headers.httpStrictTransportSecurity { hsts -> hsts.disable() } }
+            .csrf { csrf ->
+                csrf.disable()
+            }
+            .headers { headers ->
+                headers.httpStrictTransportSecurity { hsts ->
+                    hsts.disable()
+                }
+            }
             .addFilterAfter(BrowserRequestFilter(properties.cors.allowedOrigins), CorsFilter::class.java)
-            .sessionManagement { sessions -> sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
-            .requestCache { cache -> cache.disable() }
-            .cors { cors -> cors.configurationSource(source) }
+            .sessionManagement { sessions ->
+                sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+            }
+            .requestCache { cache ->
+                cache.disable()
+            }
+            .cors { cors ->
+                cors.configurationSource(source)
+            }
             .authorizeHttpRequests { requests ->
                 if (properties.security.preflightPaths.isNotEmpty()) {
                     requests.requestMatchers(HttpMethod.OPTIONS, *properties.security.preflightPaths.toTypedArray()).permitAll()

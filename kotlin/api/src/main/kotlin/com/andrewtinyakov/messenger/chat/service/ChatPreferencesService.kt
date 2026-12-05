@@ -30,7 +30,10 @@ class ChatPreferencesService(
     private val tx: TransactionTemplate,
     private val clock: Clock,
 ) {
-    fun pin(chatId: ChatId, userId: UserId): PinnedChatsResponse = changePins(userId) { current ->
+    fun pin(
+        chatId: ChatId,
+        userId: UserId,
+    ): PinnedChatsResponse = changePins(userId) { current ->
         when {
             chatId in current -> {
                 current
@@ -50,50 +53,93 @@ class ChatPreferencesService(
         }
     }
 
-    fun unpin(chatId: ChatId, userId: UserId): PinnedChatsResponse = changePins(userId) { current -> current - chatId }
+    fun unpin(
+        chatId: ChatId,
+        userId: UserId,
+    ): PinnedChatsResponse = changePins(userId) { current ->
+        current - chatId
+    }
 
-    fun reorder(userId: UserId, requested: List<ChatId>): PinnedChatsResponse = changePins(userId) { current ->
+    fun reorder(
+        userId: UserId,
+        requested: List<ChatId>,
+    ): PinnedChatsResponse = changePins(userId) { current ->
         if (requested.distinct() != requested || requested.toSet() != current.toSet()) {
             conflict(ApiErrorCode.PIN_ORDER_CHANGED, "Pinned chats changed. Refresh and try again")
         }
         requested
     }
 
-    fun mute(chatId: ChatId, userId: UserId, durationSeconds: Long?): ChatPreferencesResponse {
+    fun mute(
+        chatId: ChatId,
+        userId: UserId,
+        durationSeconds: Long?,
+    ): ChatPreferencesResponse {
         if (durationSeconds != null && durationSeconds !in MuteEnd.MIN_DURATION_SECONDS..MuteEnd.MAX_DURATION_SECONDS) {
             invalidInput(
                 "durationSeconds",
                 "durationSeconds must be ${MuteEnd.MIN_DURATION_SECONDS} to ${MuteEnd.MAX_DURATION_SECONDS}",
             )
         }
-        val end = durationSeconds?.let { MuteEnd.At(OffsetDateTime.now(clock).plusSeconds(it)) } ?: MuteEnd.Forever
-        return change(chatId, userId) { chatPreferencesRepository.mute(chatId, userId, end) }
+        val end = durationSeconds?.let {
+            MuteEnd.At(OffsetDateTime.now(clock).plusSeconds(it))
+        } ?: MuteEnd.Forever
+        return change(chatId, userId) {
+            chatPreferencesRepository.mute(chatId, userId, end)
+        }
     }
 
-    fun unmute(chatId: ChatId, userId: UserId): ChatPreferencesResponse = change(chatId, userId) {
+    fun unmute(
+        chatId: ChatId,
+        userId: UserId,
+    ): ChatPreferencesResponse = change(chatId, userId) {
         chatPreferencesRepository.mute(chatId, userId, null)
     }
 
-    fun markUnread(chatId: ChatId, userId: UserId, unread: Boolean): ChatPreferencesResponse = change(chatId, userId) {
-        chatPreferencesRepository.markUnread(chatId, userId, if (unread) OffsetDateTime.now(clock) else null)
+    fun markUnread(
+        chatId: ChatId,
+        userId: UserId,
+        unread: Boolean,
+    ): ChatPreferencesResponse = change(chatId, userId) {
+        chatPreferencesRepository.markUnread(
+            chatId,
+            userId,
+            if (unread) {
+                OffsetDateTime.now(clock)
+            } else {
+                null
+            },
+        )
     }
 
-    private fun change(chatId: ChatId, userId: UserId, update: () -> Boolean): ChatPreferencesResponse =
+    private fun change(
+        chatId: ChatId,
+        userId: UserId,
+        update: () -> Boolean,
+    ): ChatPreferencesResponse =
         tx.execute {
-            if (!update()) notFound()
+            if (!update()) {
+                notFound()
+            }
             val memberSeq = chatRepository.allocateMemberSequence(chatId, userId, MemberChange.OTHER) ?: notFound()
             chatOutbox.enqueueMemberPreferencesChanged(userId, chatId, memberSeq)
             checkNotNull(chatPreferencesRepository.find(chatId, userId)).toResponse(chatId.value)
         }
 
-    private fun changePins(userId: UserId, change: (List<ChatId>) -> List<ChatId>): PinnedChatsResponse =
+    private fun changePins(
+        userId: UserId,
+        change: (List<ChatId>) -> List<ChatId>,
+    ): PinnedChatsResponse =
         tx.execute {
             chatPreferencesRepository.lockPins(userId)
             val current = chatPreferencesRepository.pinnedChatIds(userId)
             val next = change(current)
             if (next != current) {
                 chatPreferencesRepository.replacePinnedOrder(userId, next)
-                val moved = (current + next).distinct().filter { current.indexOf(it) != next.indexOf(it) }
+                val moved = (current + next).distinct()
+                    .filter {
+                        current.indexOf(it) != next.indexOf(it)
+                    }
                 chatOutbox.enqueuePinOrderChanged(userId, moved, userRepository.allocateEventSequences(userId, moved.size))
             }
             PinnedChatsResponse(next.map(ChatId::value))

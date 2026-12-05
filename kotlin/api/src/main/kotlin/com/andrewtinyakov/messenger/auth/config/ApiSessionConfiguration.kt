@@ -12,11 +12,15 @@ class ApiSessionConfiguration(
     private val apiSessionInterceptor: ApiSessionInterceptor,
     private val authenticatedSessionArgumentResolver: AuthenticatedSessionArgumentResolver,
 ) : WebMvcConfigurer {
-    override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
+    override fun addArgumentResolvers(
+        resolvers: MutableList<HandlerMethodArgumentResolver>,
+    ) {
         resolvers.add(authenticatedSessionArgumentResolver)
     }
 
-    override fun addInterceptors(registry: InterceptorRegistry) {
+    override fun addInterceptors(
+        registry: InterceptorRegistry,
+    ) {
         registry.addInterceptor(apiSessionInterceptor)
             .addPathPatterns("/**")
             .excludePathPatterns(

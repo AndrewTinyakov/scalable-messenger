@@ -8,8 +8,14 @@ plugins {
 
 group = "com.andrewtinyakov"
 version = "0.1.0"
-java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
-repositories { mavenCentral() }
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+repositories {
+    mavenCentral()
+}
 
 dependencies {
     implementation(project(":shared"))
@@ -24,6 +30,13 @@ dependencies {
     testImplementation("io.micrometer:micrometer-registry-prometheus")
 }
 
-kotlin { compilerOptions { freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property") } }
-ktlint { version.set("1.8.0") }
-tasks.withType<Test> { useJUnitPlatform() }
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+    }
+}
+ktlint {
+}
+tasks.withType<Test> {
+    useJUnitPlatform()
+}

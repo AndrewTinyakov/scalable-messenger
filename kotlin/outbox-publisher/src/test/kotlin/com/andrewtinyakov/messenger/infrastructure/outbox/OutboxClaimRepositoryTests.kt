@@ -48,16 +48,26 @@ class OutboxClaimRepositoryTests {
     @AfterEach
     fun stopConcurrentTasks() {
         executor.shutdownNow()
-        check(executor.awaitTermination(10, TimeUnit.SECONDS)) { "Concurrent test tasks did not terminate" }
+        check(executor.awaitTermination(10, TimeUnit.SECONDS)) {
+            "Concurrent test tasks did not terminate"
+        }
     }
 
-    private fun <T> concurrently(task: () -> T): CompletableFuture<T> = CompletableFuture.supplyAsync({ task() }, executor)
+    private fun <T> concurrently(
+        task: () -> T,
+    ): CompletableFuture<T> = CompletableFuture.supplyAsync({ task() }, executor)
 
     @Test
     fun `expired group prefixes transfer ownership without changing publication order`() {
         val room = "group:${newId()}"
-        val ids = List(3) { EventId(newId()) }
-        outboxRepository.enqueue(ids.map { OutboxMessage(it, room, "{}") })
+        val ids = List(3) {
+            EventId(newId())
+        }
+        outboxRepository.enqueue(
+            ids.map {
+                OutboxMessage(it, room, "{}")
+            },
+        )
         ids.forEach {
             db.update(MESSENGER_OUTBOX_EVENTS).set(MESSENGER_OUTBOX_EVENTS.CREATED_AT, OffsetDateTime.parse("1970-01-01T00:00:00Z"))
                 .where(MESSENGER_OUTBOX_EVENTS.ID.eq(it.value)).execute()
@@ -65,20 +75,42 @@ class OutboxClaimRepositoryTests {
         val now = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS)
         val firstClaim = tx.execute {
             claimRepository.claim(now, 1000, "expired-a", now.plusSeconds(30))
-        }.filter { it.message.room == room }
-        assertEquals(listOf(1 to null), firstClaim.map { it.attempt to it.previousLeaseUntil })
-        val anchor = firstClaim.single().message
-        val tail = tx.execute { claimRepository.claimGroupTail(anchor, now, 2, "expired-a", now.plusSeconds(30)).messages() }
-        val future = now.plusSeconds(31)
-        val retried = tx.execute { claimRepository.claim(future, 1000, "expired-b", future.plusSeconds(30)) }.single {
-            it.message.room ==
-                room
         }
+            .filter {
+                it.message.room == room
+            }
+        assertEquals(
+            listOf(1 to null),
+            firstClaim.map {
+                it.attempt to it.previousLeaseUntil
+            },
+        )
+        val anchor = firstClaim.single().message
+        val tail = tx.execute {
+            claimRepository.claimGroupTail(anchor, now, 2, "expired-a", now.plusSeconds(30)).messages()
+        }
+        val future = now.plusSeconds(31)
+        val retried = tx.execute {
+            claimRepository.claim(future, 1000, "expired-b", future.plusSeconds(30))
+        }
+            .single {
+                it.message.room ==
+                    room
+            }
         assertEquals(2, retried.attempt)
         assertEquals(now.plusSeconds(30).toInstant(), retried.previousLeaseUntil?.toInstant())
         val replacement = retried.message
-        val retriedTail = tx.execute { claimRepository.claimGroupTail(replacement, future, 2, "expired-b", future.plusSeconds(30)) }
-        assertEquals(List(2) { 2 to now.plusSeconds(30).toInstant() }, retriedTail.map { it.attempt to it.previousLeaseUntil?.toInstant() })
+        val retriedTail = tx.execute {
+            claimRepository.claimGroupTail(replacement, future, 2, "expired-b", future.plusSeconds(30))
+        }
+        assertEquals(
+            List(2) {
+                2 to now.plusSeconds(30).toInstant()
+            },
+            retriedTail.map {
+                it.attempt to it.previousLeaseUntil?.toInstant()
+            },
+        )
         val replacementTail = retriedTail.messages()
         assertEquals(listOf(anchor) + tail, listOf(replacement) + replacementTail)
         assertEquals(
@@ -87,7 +119,9 @@ class OutboxClaimRepositoryTests {
                 claimRepository.claimGroupTail(anchor, future, 2, "expired-a", future.plusSeconds(30)).messages()
             },
         )
-        assertThrows(IllegalStateException::class.java) { claimRepository.complete(ids, "expired-a") }
+        assertThrows(IllegalStateException::class.java) {
+            claimRepository.complete(ids, "expired-a")
+        }
         claimRepository.complete(ids, "expired-b")
     }
 
@@ -97,7 +131,10 @@ class OutboxClaimRepositoryTests {
         val inFlight = "group:${newId()}"
         val idle = "group:${newId()}"
         val user = "user:${newId()}"
-        val rows = listOf(inFlight, inFlight, inFlight, idle, idle, user, user).map { OutboxMessage(EventId(newId()), it, "{}") }
+        val rows = listOf(inFlight, inFlight, inFlight, idle, idle, user, user)
+            .map {
+                OutboxMessage(EventId(newId()), it, "{}")
+            }
         outboxRepository.enqueue(rows)
         rows.forEachIndexed { index, row ->
             db.update(MESSENGER_OUTBOX_EVENTS).set(MESSENGER_OUTBOX_EVENTS.CREATED_AT, ancient.plusSeconds(index.toLong()))
@@ -105,7 +142,10 @@ class OutboxClaimRepositoryTests {
         }
         val now = OffsetDateTime.now()
 
-        fun lease(row: OutboxMessage, until: OffsetDateTime) = db.update(MESSENGER_OUTBOX_EVENTS)
+        fun lease(
+            row: OutboxMessage,
+            until: OffsetDateTime,
+        ) = db.update(MESSENGER_OUTBOX_EVENTS)
             .set(MESSENGER_OUTBOX_EVENTS.LEASE_OWNER, "states")
             .set(MESSENGER_OUTBOX_EVENTS.LEASE_UNTIL, until)
             .where(MESSENGER_OUTBOX_EVENTS.ID.eq(row.id.value)).execute()
@@ -123,23 +163,42 @@ class OutboxClaimRepositoryTests {
                     OutboxRowState.BLOCKED to ancient.plusSeconds(1).toInstant(),
                     OutboxRowState.CLAIMABLE to ancient.plusSeconds(3).toInstant(),
                 ),
-                states.oldestCreatedAt.mapValues { it.value.toInstant() },
+                states.oldestCreatedAt.mapValues {
+                    it.value.toInstant()
+                },
             )
             assertTrue(states.truncated)
             assertEquals(2L, claimRepository.oldestRowStates(now, 2).examined)
         } finally {
-            db.deleteFrom(MESSENGER_OUTBOX_EVENTS).where(MESSENGER_OUTBOX_EVENTS.ID.`in`(rows.map { it.id.value })).execute()
+            db.deleteFrom(MESSENGER_OUTBOX_EVENTS).where(
+                MESSENGER_OUTBOX_EVENTS.ID.`in`(
+                    rows.map {
+                        it.id.value
+                    },
+                ),
+            ).execute()
         }
     }
 
     @Test
     fun `group prefix stops before an unavailable earlier event`() {
         val room = "group:${newId()}"
-        val ids = List(3) { EventId(newId()) }
-        outboxRepository.enqueue(ids.map { OutboxMessage(it, room, "{}") })
+        val ids = List(3) {
+            EventId(newId())
+        }
+        outboxRepository.enqueue(
+            ids.map {
+                OutboxMessage(it, room, "{}")
+            },
+        )
         val now = OffsetDateTime.now()
         val lease = now.plusSeconds(30)
-        val anchor = tx.execute { claimRepository.claim(now, 1000, "barrier-a", lease).messages() }.single { it.room == room }
+        val anchor = tx.execute {
+            claimRepository.claim(now, 1000, "barrier-a", lease).messages()
+        }
+            .single {
+                it.room == room
+            }
         db.update(MESSENGER_OUTBOX_EVENTS)
             .set(MESSENGER_OUTBOX_EVENTS.LEASE_OWNER, "barrier-b")
             .set(MESSENGER_OUTBOX_EVENTS.LEASE_UNTIL, lease)
@@ -152,7 +211,12 @@ class OutboxClaimRepositoryTests {
         )
         claimRepository.complete(listOf(ids[0]), "barrier-a")
         claimRepository.complete(listOf(ids[1]), "barrier-b")
-        val last = tx.execute { claimRepository.claim(now, 1000, "barrier-a", lease).messages() }.single { it.room == room }
+        val last = tx.execute {
+            claimRepository.claim(now, 1000, "barrier-a", lease).messages()
+        }
+            .single {
+                it.room == room
+            }
         assertEquals(ids[2], last.id)
         claimRepository.complete(listOf(last.id), "barrier-a")
     }
@@ -160,22 +224,48 @@ class OutboxClaimRepositoryTests {
     @Test
     fun `group tail claims are bounded and cannot overtake another publisher`() {
         val room = "group:${newId()}"
-        val ids = List(5) { EventId(newId()) }
-        outboxRepository.enqueue(ids.map { OutboxMessage(it, room, "{}") })
+        val ids = List(5) {
+            EventId(newId())
+        }
+        outboxRepository.enqueue(
+            ids.map {
+                OutboxMessage(it, room, "{}")
+            },
+        )
         ids.forEach {
             db.update(MESSENGER_OUTBOX_EVENTS).set(MESSENGER_OUTBOX_EVENTS.CREATED_AT, OffsetDateTime.parse("1980-01-01T00:00:00Z"))
                 .where(MESSENGER_OUTBOX_EVENTS.ID.eq(it.value)).execute()
         }
         val now = OffsetDateTime.now()
         val lease = now.plusSeconds(30)
-        val anchor = tx.execute { claimRepository.claim(now, 1000, "prefix-a", lease).messages() }.single { it.room == room }
-        val tail = tx.execute { claimRepository.claimGroupTail(anchor, now, 2, "prefix-a", lease).messages() }
+        val anchor = tx.execute {
+            claimRepository.claim(now, 1000, "prefix-a", lease).messages()
+        }
+            .single {
+                it.room == room
+            }
+        val tail = tx.execute {
+            claimRepository.claimGroupTail(anchor, now, 2, "prefix-a", lease).messages()
+        }
         assertEquals(
-            List(3) { Instant.parse("1980-01-01T00:00:00Z") },
-            (listOf(anchor) + tail).map { it.createdAt?.toInstant() },
+            List(3) {
+                Instant.parse("1980-01-01T00:00:00Z")
+            },
+            (listOf(anchor) + tail).map {
+                it.createdAt?.toInstant()
+            },
         )
-        assertEquals(ids.subList(1, 3), tail.map { it.id })
-        assertTrue(tail.all { it.groupPublicationOrder!! > anchor.groupPublicationOrder!! })
+        assertEquals(
+            ids.subList(1, 3),
+            tail.map {
+                it.id
+            },
+        )
+        assertTrue(
+            tail.all {
+                it.groupPublicationOrder!! > anchor.groupPublicationOrder!!
+            },
+        )
         assertEquals(
             emptyList<OutboxMessage>(),
             tx.execute {
@@ -185,16 +275,34 @@ class OutboxClaimRepositoryTests {
         claimRepository.complete(listOf(anchor.id), "prefix-a")
         assertEquals(
             emptyList<OutboxMessage>(),
-            tx.execute { claimRepository.claim(now, 1000, "prefix-b", lease).messages() }.filter {
-                it.room ==
-                    room
-            },
+            tx.execute {
+                claimRepository.claim(now, 1000, "prefix-b", lease).messages()
+            }
+                .filter {
+                    it.room ==
+                        room
+                },
         )
-        claimRepository.complete(tail.map { it.id }, "prefix-a")
-        val next = tx.execute { claimRepository.claim(now, 1000, "prefix-b", lease).messages() }.single { it.room == room }
+        claimRepository.complete(
+            tail.map {
+                it.id
+            },
+            "prefix-a",
+        )
+        val next = tx.execute {
+            claimRepository.claim(now, 1000, "prefix-b", lease).messages()
+        }
+            .single {
+                it.room == room
+            }
         assertEquals(ids[3], next.id)
         claimRepository.complete(listOf(next.id), "prefix-b")
-        val last = tx.execute { claimRepository.claim(now, 1000, "prefix-b", lease).messages() }.single { it.room == room }
+        val last = tx.execute {
+            claimRepository.claim(now, 1000, "prefix-b", lease).messages()
+        }
+            .single {
+                it.room == room
+            }
         assertEquals(ids[4], last.id)
         claimRepository.complete(listOf(last.id), "prefix-b")
     }
@@ -202,8 +310,17 @@ class OutboxClaimRepositoryTests {
     @Test
     fun `concurrent publishers skip locked events and claim distinct ordered work`() {
         val room = "user:${newId()}"
-        val ids = List(3) { EventId(newId()) }.sortedBy { it.value }
-        outboxRepository.enqueue(messages = ids.map { OutboxMessage(id = it, room = room, payload = "{}") })
+        val ids = List(3) {
+            EventId(newId())
+        }
+            .sortedBy {
+                it.value
+            }
+        outboxRepository.enqueue(
+            messages = ids.map {
+                OutboxMessage(id = it, room = room, payload = "{}")
+            },
+        )
         ids.forEach {
             db.update(MESSENGER_OUTBOX_EVENTS).set(MESSENGER_OUTBOX_EVENTS.CREATED_AT, OffsetDateTime.parse("1990-01-01T00:00:00Z"))
                 .where(MESSENGER_OUTBOX_EVENTS.ID.eq(it.value)).execute()
@@ -233,12 +350,28 @@ class OutboxClaimRepositoryTests {
                 }
             }.get(5, TimeUnit.SECONDS)
 
-            assertEquals(ids.drop(1), second.map { it.id })
-            claimRepository.complete(ids = second.map { it.id }, owner = "claim-second")
+            assertEquals(
+                ids.drop(1),
+                second.map {
+                    it.id
+                },
+            )
+            claimRepository.complete(
+                ids = second.map {
+                    it.id
+                },
+                owner = "claim-second",
+            )
         } finally {
             release.countDown()
         }
-        assertEquals(ids.take(1), first.get(5, TimeUnit.SECONDS).map { it.id })
+        assertEquals(
+            ids.take(1),
+            first.get(5, TimeUnit.SECONDS)
+                .map {
+                    it.id
+                },
+        )
         claimRepository.complete(ids = ids.take(1), owner = "claim-first")
     }
 
@@ -279,15 +412,45 @@ class OutboxClaimRepositoryTests {
         }
         val now = OffsetDateTime.now()
 
-        val firstClaim = tx.execute { claimRepository.claim(now, 1000, "group-order-first", now.plusSeconds(30)).messages() }
-        assertEquals(listOf(EventId(ids[0])), firstClaim.filter { it.room == room }.map { it.id })
+        val firstClaim = tx.execute {
+            claimRepository.claim(now, 1000, "group-order-first", now.plusSeconds(30)).messages()
+        }
+        assertEquals(
+            listOf(EventId(ids[0])),
+            firstClaim.filter {
+                it.room == room
+            }
+                .map {
+                    it.id
+                },
+        )
 
-        val blockedClaim = tx.execute { claimRepository.claim(now, 1000, "group-order-second", now.plusSeconds(30)).messages() }
-        assertEquals(emptyList<String>(), blockedClaim.filter { it.room == room }.map { it.id })
+        val blockedClaim = tx.execute {
+            claimRepository.claim(now, 1000, "group-order-second", now.plusSeconds(30)).messages()
+        }
+        assertEquals(
+            emptyList<String>(),
+            blockedClaim.filter {
+                it.room == room
+            }
+                .map {
+                    it.id
+                },
+        )
 
         claimRepository.complete(listOf(EventId(ids[0])), "group-order-first")
-        val secondClaim = tx.execute { claimRepository.claim(now, 1000, "group-order-second", now.plusSeconds(30)).messages() }
-        assertEquals(listOf(EventId(ids[1])), secondClaim.filter { it.room == room }.map { it.id })
+        val secondClaim = tx.execute {
+            claimRepository.claim(now, 1000, "group-order-second", now.plusSeconds(30)).messages()
+        }
+        assertEquals(
+            listOf(EventId(ids[1])),
+            secondClaim.filter {
+                it.room == room
+            }
+                .map {
+                    it.id
+                },
+        )
         claimRepository.complete(listOf(EventId(ids[1])), "group-order-second")
     }
 
@@ -300,12 +463,16 @@ class OutboxClaimRepositoryTests {
 
         @JvmStatic
         @DynamicPropertySource
-        fun properties(registry: DynamicPropertyRegistry) {
+        fun properties(
+            registry: DynamicPropertyRegistry,
+        ) {
             registry.add("spring.datasource.url", postgres::getJdbcUrl)
             registry.add("spring.datasource.username", postgres::getUsername)
             registry.add("spring.datasource.password", postgres::getPassword)
             registry.add("spring.data.redis.host", redis::getHost)
-            registry.add("spring.data.redis.port") { redis.getMappedPort(6379) }
+            registry.add("spring.data.redis.port") {
+                redis.getMappedPort(6379)
+            }
         }
     }
 }

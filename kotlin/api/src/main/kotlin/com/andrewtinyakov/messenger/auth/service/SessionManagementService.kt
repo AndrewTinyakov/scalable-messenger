@@ -20,15 +20,23 @@ class SessionManagementService(
     private val clock: Clock,
     private val tx: TransactionTemplate,
 ) {
-    fun listSessions(userId: UserId): List<SessionSummary> =
+    fun listSessions(
+        userId: UserId,
+    ): List<SessionSummary> =
         sessionRepository.findUserSessions(userId = userId, now = OffsetDateTime.now(clock), limit = LISTED_SESSIONS_LIMIT)
 
-    fun revokeSession(userId: UserId, sessionId: SessionId) = tx.executeWithoutResult {
+    fun revokeSession(
+        userId: UserId,
+        sessionId: SessionId,
+    ) = tx.executeWithoutResult {
         sessionRepository.deleteUserSession(userId = userId, sessionId = sessionId) ?: notFound()
         sessionOutbox.enqueueRevoked(userId = userId, sessionIds = listOf(sessionId))
     }
 
-    fun revokeOtherSessions(userId: UserId, currentSessionId: SessionId): Int =
+    fun revokeOtherSessions(
+        userId: UserId,
+        currentSessionId: SessionId,
+    ): Int =
         tx.execute {
             val revoked = sessionRepository.deleteOtherUserSessions(userId = userId, keptSessionId = currentSessionId)
             sessionOutbox.enqueueRevoked(userId = userId, sessionIds = revoked)

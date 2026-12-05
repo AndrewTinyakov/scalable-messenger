@@ -8,13 +8,33 @@ class OutboxClaimTiming(
     private var finished = 0L
 
     val begin: Long
-        get() = (if (began != 0L) began else finished) - started
+        get() = (
+            if (began != 0L) {
+                began
+            } else {
+                finished
+            }
+        ) - started
 
     val statements: Long
-        get() = if (began == 0L) 0 else (if (executed != 0L) executed else finished) - began
+        get() = if (began == 0L) {
+            0
+        } else {
+            (
+                if (executed != 0L) {
+                    executed
+                } else {
+                    finished
+                }
+            ) - began
+        }
 
     val commit: Long
-        get() = if (executed == 0L) 0 else finished - executed
+        get() = if (executed == 0L) {
+            0
+        } else {
+            finished - executed
+        }
 
     fun began() {
         began = System.nanoTime()
@@ -25,6 +45,8 @@ class OutboxClaimTiming(
     }
 
     fun finished() {
-        if (finished == 0L) finished = System.nanoTime()
+        if (finished == 0L) {
+            finished = System.nanoTime()
+        }
     }
 }

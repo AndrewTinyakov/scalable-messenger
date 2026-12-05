@@ -57,16 +57,19 @@ private const val CLIENT_ORIGIN = "http://localhost:5173"
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AuthSessionHttpTests {
     companion object {
-        private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine").apply {
-            withDatabaseName("messenger")
-            withUsername("messenger")
-            withPassword("messenger")
-            start()
-        }
+        private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine")
+            .apply {
+                withDatabaseName("messenger")
+                withUsername("messenger")
+                withPassword("messenger")
+                start()
+            }
 
         @JvmStatic
         @DynamicPropertySource
-        fun properties(registry: DynamicPropertyRegistry) {
+        fun properties(
+            registry: DynamicPropertyRegistry,
+        ) {
             registry.add("spring.datasource.url", postgres::getJdbcUrl)
             registry.add("spring.datasource.username", postgres::getUsername)
             registry.add("spring.datasource.password", postgres::getPassword)
@@ -98,9 +101,18 @@ class AuthSessionHttpTests {
         val route = {
             metrics.find("messenger.database.query").tags("entrypoint_kind", "route", "entrypoint", "GET /v1/auth/sessions").timers()
         }
-        val before = route().sumOf { it.count() }
+        val before = route()
+            .sumOf {
+                it.count()
+            }
         assertEquals(200, send(authenticated(get("/api/v1/auth/sessions"), account)).statusCode())
-        assertTrue(route().sumOf { it.count() } >= before + 2, "session lookup and listing both count toward the route")
+        assertTrue(
+            route()
+                .sumOf {
+                    it.count()
+                } >= before + 2,
+            "session lookup and listing both count toward the route",
+        )
     }
 
     @Test
@@ -164,10 +176,22 @@ class AuthSessionHttpTests {
 
         assertEquals(2, sessions.size)
         assertEquals(setOf("id", "deviceLabel", "createdAt", "lastUsedAt", "current"), sessions.first().propertyNames().toSet())
-        val current = sessions.single { it.path("current").booleanValue() }
+        val current = sessions.single {
+            it.path("current").booleanValue()
+        }
         assertEquals("Chrome on macOS", current.path("deviceLabel").stringValue())
-        assertEquals("Firefox on Windows", sessions.single { !it.path("current").booleanValue() }.path("deviceLabel").stringValue())
-        assertEquals(setOf(first.sessionId, second.sessionId), sessions.map { it.path("id").stringValue() }.toSet())
+        assertEquals(
+            "Firefox on Windows",
+            sessions.single {
+                !it.path("current").booleanValue()
+            }.path("deviceLabel").stringValue(),
+        )
+        assertEquals(
+            setOf(first.sessionId, second.sessionId),
+            sessions.map {
+                it.path("id").stringValue()
+            }.toSet(),
+        )
     }
 
     @Test
@@ -254,17 +278,26 @@ class AuthSessionHttpTests {
         register(username = existing)
         val unknown = "nobody_${newId().lowercase().take(16)}"
 
-        val bodies = listOf(existing, unknown).map { username ->
-            val statuses = List(5) { send(post("/api/v1/auth/login", credentials(username, "wrong-password"))).statusCode() }
-            assertEquals(List(5) { 401 }, statuses, username)
-            val blocked = send(post("/api/v1/auth/login", credentials(username, "wrong-password")))
-            assertEquals(429, blocked.statusCode(), username)
-            assertTrue(blocked.headers().firstValue("Retry-After").orElseThrow().toLong() in 590..600)
-            assertEquals(CLIENT_ORIGIN, blocked.headers().firstValue("Access-Control-Allow-Origin").orElseThrow())
-            assertEquals("true", blocked.headers().firstValue("Access-Control-Allow-Credentials").orElseThrow())
-            assertEquals("Retry-After", blocked.headers().firstValue("Access-Control-Expose-Headers").orElseThrow())
-            mapper.readTree(blocked.body())
-        }
+        val bodies = listOf(existing, unknown)
+            .map { username ->
+                val statuses = List(5) {
+                    send(post("/api/v1/auth/login", credentials(username, "wrong-password"))).statusCode()
+                }
+                assertEquals(
+                    List(5) {
+                        401
+                    },
+                    statuses,
+                    username,
+                )
+                val blocked = send(post("/api/v1/auth/login", credentials(username, "wrong-password")))
+                assertEquals(429, blocked.statusCode(), username)
+                assertTrue(blocked.headers().firstValue("Retry-After").orElseThrow().toLong() in 590..600)
+                assertEquals(CLIENT_ORIGIN, blocked.headers().firstValue("Access-Control-Allow-Origin").orElseThrow())
+                assertEquals("true", blocked.headers().firstValue("Access-Control-Allow-Credentials").orElseThrow())
+                assertEquals("Retry-After", blocked.headers().firstValue("Access-Control-Expose-Headers").orElseThrow())
+                mapper.readTree(blocked.body())
+            }
 
         assertEquals(bodies[0], bodies[1])
         assertEquals("TOO_MANY_ATTEMPTS", bodies[0].path("code").stringValue())
@@ -281,23 +314,46 @@ class AuthSessionHttpTests {
         val username = "lockout_${newId().lowercase().take(16)}"
         register(username = username)
 
-        fun attempt(address: String, password: String) =
+        fun attempt(
+            address: String,
+            password: String,
+        ) =
             send(post("/api/v1/auth/login", credentials(username, password)).header("X-Forwarded-For", address)).statusCode()
 
-        assertEquals(List(5) { 401 }, List(5) { attempt("203.0.113.5", "wrong-password") })
+        assertEquals(
+            List(5) {
+                401
+            },
+            List(5) {
+                attempt("203.0.113.5", "wrong-password")
+            },
+        )
         assertEquals(429, attempt("203.0.113.5", "long-demo-password"))
         assertEquals(200, attempt("203.0.113.6", "long-demo-password"))
     }
 
-    private fun register(username: String = "http_${newId().lowercase().take(20)}", userAgent: String? = null): AuthHttpAccount =
+    private fun register(
+        username: String = "http_${newId().lowercase().take(20)}",
+        userAgent: String? = null,
+    ): AuthHttpAccount =
         authenticate("/api/v1/auth/register", username, userAgent, expectedStatus = 201)
 
-    private fun login(username: String, userAgent: String? = null): AuthHttpAccount =
+    private fun login(
+        username: String,
+        userAgent: String? = null,
+    ): AuthHttpAccount =
         authenticate("/api/v1/auth/login", username, userAgent, expectedStatus = 200)
 
-    private fun authenticate(path: String, username: String, userAgent: String?, expectedStatus: Int): AuthHttpAccount {
+    private fun authenticate(
+        path: String,
+        username: String,
+        userAgent: String?,
+        expectedStatus: Int,
+    ): AuthHttpAccount {
         val request = post(path, credentials(username, "long-demo-password"))
-        userAgent?.let { request.header("User-Agent", it) }
+        userAgent?.let {
+            request.header("User-Agent", it)
+        }
         val response = send(request)
         assertEquals(expectedStatus, response.statusCode(), response.body())
         val body: JsonNode = mapper.readTree(response.body())
@@ -311,22 +367,41 @@ class AuthSessionHttpTests {
         )
     }
 
-    private fun credentials(username: String, password: String) = """{"username":"$username","password":"$password"}"""
+    private fun credentials(
+        username: String,
+        password: String,
+    ) = """{"username":"$username","password":"$password"}"""
 
-    private fun authenticated(request: HttpRequest.Builder, account: AuthHttpAccount): HttpRequest.Builder =
+    private fun authenticated(
+        request: HttpRequest.Builder,
+        account: AuthHttpAccount,
+    ): HttpRequest.Builder =
         request.header("Cookie", account.cookie).header("X-Messenger-User", account.userId).header("X-Messenger-Device", account.deviceId)
 
-    private fun get(path: String): HttpRequest.Builder = builder(path).GET()
+    private fun get(
+        path: String,
+    ): HttpRequest.Builder = builder(path).GET()
 
-    private fun delete(path: String): HttpRequest.Builder = browser(builder(path)).DELETE()
+    private fun delete(
+        path: String,
+    ): HttpRequest.Builder = browser(builder(path)).DELETE()
 
-    private fun post(path: String, body: String = ""): HttpRequest.Builder =
+    private fun post(
+        path: String,
+        body: String = "",
+    ): HttpRequest.Builder =
         browser(builder(path)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
 
-    private fun browser(request: HttpRequest.Builder) = request.header("Origin", CLIENT_ORIGIN).header("X-Messenger-CSRF", "1")
+    private fun browser(
+        request: HttpRequest.Builder,
+    ) = request.header("Origin", CLIENT_ORIGIN).header("X-Messenger-CSRF", "1")
 
-    private fun builder(path: String): HttpRequest.Builder =
+    private fun builder(
+        path: String,
+    ): HttpRequest.Builder =
         HttpRequest.newBuilder(URI.create("http://localhost:$port$path")).timeout(Duration.ofSeconds(10))
 
-    private fun send(request: HttpRequest.Builder): HttpResponse<String> = http.send(request.build(), HttpResponse.BodyHandlers.ofString())
+    private fun send(
+        request: HttpRequest.Builder,
+    ): HttpResponse<String> = http.send(request.build(), HttpResponse.BodyHandlers.ofString())
 }

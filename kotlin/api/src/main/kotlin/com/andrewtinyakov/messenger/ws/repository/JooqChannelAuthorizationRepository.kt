@@ -15,7 +15,11 @@ import java.time.OffsetDateTime
 class JooqChannelAuthorizationRepository(
     private val db: DSLContext,
 ) : ChannelAuthorizationRepository {
-    override fun readableGroups(sessionId: SessionId, chatIds: List<ChatId>, now: OffsetDateTime): Set<ChatId>? {
+    override fun readableGroups(
+        sessionId: SessionId,
+        chatIds: List<ChatId>,
+        now: OffsetDateTime,
+    ): Set<ChatId>? {
         val viewer = CHAT_MEMBERS.`as`("viewer")
         val rows = db.select(CHATS.ID).from(SESSIONS)
             .leftJoin(viewer).on(viewer.USER_ID.eq(SESSIONS.USER_ID), viewer.CHAT_ID.`in`(chatIds.map(ChatId::value)))
@@ -26,7 +30,11 @@ class JooqChannelAuthorizationRepository(
                 notHidden(viewer),
             )
             .where(SESSIONS.TOKEN_HASH.eq(sessionId.value), SESSIONS.EXPIRES_AT.gt(now)).fetch()
-        if (rows.isEmpty()) return null
-        return rows.mapNotNull { row -> row.get(CHATS.ID)?.let(::ChatId) }.toSet()
+        if (rows.isEmpty()) {
+            return null
+        }
+        return rows.mapNotNull { row ->
+            row.get(CHATS.ID)?.let(::ChatId)
+        }.toSet()
     }
 }

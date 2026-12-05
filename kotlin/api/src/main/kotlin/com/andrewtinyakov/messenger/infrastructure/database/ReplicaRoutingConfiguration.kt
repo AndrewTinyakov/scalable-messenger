@@ -15,16 +15,22 @@ import org.springframework.context.annotation.Primary
 class ReplicaRoutingConfiguration {
     @Bean
     @ConfigurationProperties("spring.datasource.hikari")
-    fun primaryPool(properties: DataSourceProperties): HikariDataSource =
+    fun primaryPool(
+        properties: DataSourceProperties,
+    ): HikariDataSource =
         properties.initializeDataSourceBuilder().type(HikariDataSource::class.java).build()
 
     @Bean
     @ConfigurationProperties("messenger.database.replica.hikari")
-    fun replicaPool(properties: DataSourceProperties, replica: ReplicaProperties): HikariDataSource =
-        properties.initializeDataSourceBuilder().type(HikariDataSource::class.java).url(requireNotNull(replica.url)).build().apply {
-            poolName = "replica"
-            isReadOnly = true
-        }
+    fun replicaPool(
+        properties: DataSourceProperties,
+        replica: ReplicaProperties,
+    ): HikariDataSource =
+        properties.initializeDataSourceBuilder().type(HikariDataSource::class.java).url(requireNotNull(replica.url)).build()
+            .apply {
+                poolName = "replica"
+                isReadOnly = true
+            }
 
     @Bean
     @Primary
@@ -41,12 +47,19 @@ class ReplicaRoutingConfiguration {
     ) = ReplicaLagMonitor(primary, replica, properties)
 
     @Bean
-    fun replicaLagScheduler(lag: ReplicaLagMonitor) = ReplicaLagScheduler(lag)
+    fun replicaLagScheduler(
+        lag: ReplicaLagMonitor,
+    ) = ReplicaLagScheduler(lag)
 
     @Bean
-    fun replicaRoute(routing: ReplicaRoutingDataSource, lag: ReplicaLagMonitor): ReplicaRoute = object : ReplicaRoute {
+    fun replicaRoute(
+        routing: ReplicaRoutingDataSource,
+        lag: ReplicaLagMonitor,
+    ): ReplicaRoute = object : ReplicaRoute {
         override fun available(): Boolean = lag.healthy
 
-        override fun <T> on(block: () -> T): T = routing.onReplica(block)
+        override fun <T> on(
+            block: () -> T,
+        ): T = routing.onReplica(block)
     }
 }

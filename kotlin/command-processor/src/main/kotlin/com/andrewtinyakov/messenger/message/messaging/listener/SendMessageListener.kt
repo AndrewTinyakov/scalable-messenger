@@ -41,46 +41,78 @@ class SendMessageListener(
         queues = ["#{@sendQueueNames}"],
         containerFactory = "sendBatchListenerContainerFactory",
     )
-    fun onSendCommand(messages: List<Message>, channel: Channel) {
-        val received = SendStageRecorder.beginEach(SendStage.LISTENER_RECEIVED, messages) { it.messageProperties.deliveryTag }
+    fun onSendCommand(
+        messages: List<Message>,
+        channel: Channel,
+    ) {
+        val received = SendStageRecorder.beginEach(SendStage.LISTENER_RECEIVED, messages) {
+            it.messageProperties.deliveryTag
+        }
         val singles = mutableListOf<PendingSend>()
-        decodeDeliveries(messages, received, channel).forEach { delivery ->
-            when (delivery) {
-                is PendingDelivery.Single -> {
-                    singles += delivery.send
-                }
+        decodeDeliveries(messages, received, channel)
+            .forEach { delivery ->
+                when (delivery) {
+                    is PendingDelivery.Single -> {
+                        singles += delivery.send
+                    }
 
-                is PendingDelivery.Envelope -> {
-                    processSingles(singles.toList(), channel)
-                    singles.clear()
-                    processEnvelope(delivery, channel)
+                    is PendingDelivery.Envelope -> {
+                        processSingles(singles.toList(), channel)
+                        singles.clear()
+                        processEnvelope(delivery, channel)
+                    }
                 }
             }
-        }
         processSingles(singles, channel)
     }
 
-    private fun processSingles(sends: List<PendingSend>, channel: Channel) = sends.groupBy { it.target }.values
-        .flatMap { it.chunked(SendBatch.MAX_SIZE) }
-        .forEach { chunk -> processChunk(chunk, channel) }
+    private fun processSingles(
+        sends: List<PendingSend>,
+        channel: Channel,
+    ) = sends.groupBy {
+        it.target
+    }.values
+        .flatMap {
+            it.chunked(SendBatch.MAX_SIZE)
+        }
+        .forEach { chunk ->
+            processChunk(chunk, channel)
+        }
 
     private fun decodeDeliveries(
         messages: List<Message>,
         received: Map<Long, SendStageEvent?>,
         channel: Channel,
-    ): List<PendingDelivery> = messages.groupBy { it.messageProperties.deliveryTag }.values.mapNotNull { fragments ->
+    ): List<PendingDelivery> = messages.groupBy {
+        it.messageProperties.deliveryTag
+    }.values.mapNotNull { fragments ->
         val started = metrics.commandProcessingStarted()
-        runCatching { decodeDelivery(fragments, received, started) }.getOrElse { error ->
-            settle(fragments.first(), started, channel) { throw error }
-            null
+        runCatching {
+            decodeDelivery(fragments, received, started)
         }
+            .getOrElse { error ->
+                settle(fragments.first(), started, channel) {
+                    throw error
+                }
+                null
+            }
     }
 
-    private fun decodeDelivery(fragments: List<Message>, received: Map<Long, SendStageEvent?>, started: Long): PendingDelivery {
+    private fun decodeDelivery(
+        fragments: List<Message>,
+        received: Map<Long, SendStageEvent?>,
+        started: Long,
+    ): PendingDelivery {
         val message = fragments.first()
-        require(fragments.size == 1) { "Producer command batches are unsupported" }
-        require(message.body.size <= MAX_COMMAND_BYTES) { "Command exceeds wire byte limit" }
-        if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) return decodeEnvelope(message, received, started)
+        require(fragments.size == 1) {
+            "Producer command batches are unsupported"
+        }
+        require(message.body.size <= MAX_COMMAND_BYTES) {
+            "Command exceeds wire byte limit"
+        }
+        if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) {
+            return decodeEnvelope(message, received, started)
+        }
         val command: SendMessageCommandV1 = reader.readValue(message.body)
         SendStageRecorder.commit(received[message.messageProperties.deliveryTag], command.requestId)
         val target = SendTarget.from(command.toSendRequest())
@@ -88,28 +120,50 @@ class SendMessageListener(
         return PendingDelivery.Single(PendingSend(message, command, target, started))
     }
 
-    private fun decodeEnvelope(message: Message, received: Map<Long, SendStageEvent?>, started: Long): PendingDelivery {
+    private fun decodeEnvelope(
+        message: Message,
+        received: Map<Long, SendStageEvent?>,
+        started: Long,
+    ): PendingDelivery {
         val envelope: SendMessageBatchCommandV1 = envelopeReader.readValue(message.body)
         val commands = envelope.toCommands()
-        require(commands.map { SendTarget.from(it.toSendRequest()) }.distinct().size == 1) { "A send envelope must share one target" }
+        require(
+            commands.map {
+                SendTarget.from(it.toSendRequest())
+            }.distinct().size == 1,
+        ) {
+            "A send envelope must share one target"
+        }
         SendStageRecorder.commit(received[message.messageProperties.deliveryTag], commands.first().requestId)
         metrics.commandDequeued(Duration.between(envelope.sentAt, OffsetDateTime.now()))
         return PendingDelivery.Envelope(message, commands, started)
     }
 
-    private fun processEnvelope(envelope: PendingDelivery.Envelope, channel: Channel) =
+    private fun processEnvelope(
+        envelope: PendingDelivery.Envelope,
+        channel: Channel,
+    ) =
         settle(envelope.message, envelope.started, channel) {
             try {
                 sendBatchService.process(envelope.commands)
             } catch (error: Exception) {
                 logger.warn("Send envelope failed; resolving {} items in order", envelope.commands.size, error)
-                envelope.commands.forEach { sendBatchService.process(listOf(it)) }
+                envelope.commands.forEach {
+                    sendBatchService.process(listOf(it))
+                }
             }
         }
 
-    private fun processChunk(chunk: List<PendingSend>, channel: Channel) {
+    private fun processChunk(
+        chunk: List<PendingSend>,
+        channel: Channel,
+    ) {
         try {
-            sendBatchService.process(chunk.map { it.command })
+            sendBatchService.process(
+                chunk.map {
+                    it.command
+                },
+            )
         } catch (error: Exception) {
             processIndividually(chunk, error, channel)
             return
@@ -117,25 +171,49 @@ class SendMessageListener(
         acknowledge(chunk, channel)
     }
 
-    private fun processIndividually(chunk: List<PendingSend>, batchFailure: Exception, channel: Channel) {
+    private fun processIndividually(
+        chunk: List<PendingSend>,
+        batchFailure: Exception,
+        channel: Channel,
+    ) {
         logger.warn("Send batch failed; resolving {} commands individually", chunk.size, batchFailure)
         if (chunk.size == 1) {
-            settle(chunk.single(), channel) { throw batchFailure }
+            settle(chunk.single(), channel) {
+                throw batchFailure
+            }
             return
         }
-        chunk.forEach { pending -> settle(pending, channel) { sendBatchService.process(listOf(pending.command)).single() } }
+        chunk.forEach { pending ->
+            settle(pending, channel) {
+                sendBatchService.process(listOf(pending.command)).single()
+            }
+        }
     }
 
-    private fun acknowledge(chunk: List<PendingSend>, channel: Channel) = chunk.forEach { pending -> settle(pending, channel) {} }
+    private fun acknowledge(
+        chunk: List<PendingSend>,
+        channel: Channel,
+    ) = chunk.forEach { pending ->
+        settle(pending, channel) {}
+    }
 
-    private fun settle(pending: PendingSend, channel: Channel, action: () -> Unit) = settle(
+    private fun settle(
+        pending: PendingSend,
+        channel: Channel,
+        action: () -> Unit,
+    ) = settle(
         pending.message,
         pending.started,
         channel,
         action,
     )
 
-    private fun settle(message: Message, started: Long, channel: Channel, action: () -> Unit) =
+    private fun settle(
+        message: Message,
+        started: Long,
+        channel: Channel,
+        action: () -> Unit,
+    ) =
         consumeMessage(message, channel, logger, metrics, CommandKind.SEND, started, action)
 
     @RabbitListener(queues = [CommandTopology.DEAD_QUEUE])
@@ -144,7 +222,11 @@ class SendMessageListener(
         channel: Channel,
     ) = consumeMessage(message = message, channel = channel, logger = logger, metrics = metrics, kind = CommandKind.DEAD_LETTER) {
         val deaths = message.messageProperties.headers["x-death"] as? List<*>
-        require(deaths?.any { (it as? Map<*, *>)?.get("reason")?.toString() == "delivery_limit" } == true) {
+        require(
+            deaths?.any {
+                (it as? Map<*, *>)?.get("reason")?.toString() == "delivery_limit"
+            } == true,
+        ) {
             "Command did not exhaust its delivery limit"
         }
         if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) {

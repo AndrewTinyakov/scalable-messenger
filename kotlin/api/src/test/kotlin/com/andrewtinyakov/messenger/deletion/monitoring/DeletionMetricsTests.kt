@@ -17,9 +17,13 @@ class DeletionMetricsTests {
     private val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
     private val metrics = DeletionMetrics(registry, clock)
 
-    private fun assertScraped(vararg samples: String) {
+    private fun assertScraped(
+        vararg samples: String,
+    ) {
         val scrape = registry.scrape()
-        samples.forEach { sample -> assertTrue(scrape.contains(sample), "missing $sample") }
+        samples.forEach { sample ->
+            assertTrue(scrape.contains(sample), "missing $sample")
+        }
     }
 
     @Test
@@ -46,7 +50,9 @@ class DeletionMetricsTests {
             metrics.accepted(DeletionScope.SELF, DeletionTarget.MESSAGES)
         }
         assertThrows(IllegalStateException::class.java) {
-            metrics.timeAcceptance(DeletionScope.EVERYONE, DeletionTarget.CHAT) { error("rejected") }
+            metrics.timeAcceptance(DeletionScope.EVERYONE, DeletionTarget.CHAT) {
+                error("rejected")
+            }
         }
 
         assertScraped(
@@ -59,9 +65,17 @@ class DeletionMetricsTests {
 
     @Test
     fun `purge batches record rows outcomes and retries`() {
-        metrics.timePurgeBatch { 120 }
-        metrics.timePurgeBatch { null }
-        assertThrows(IllegalStateException::class.java) { metrics.timePurgeBatch { error("database unavailable") } }
+        metrics.timePurgeBatch {
+            120
+        }
+        metrics.timePurgeBatch {
+            null
+        }
+        assertThrows(IllegalStateException::class.java) {
+            metrics.timePurgeBatch {
+                error("database unavailable")
+            }
+        }
 
         assertScraped(
             "messenger_deletion_purged_rows_total 120.0",

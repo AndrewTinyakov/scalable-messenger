@@ -26,7 +26,10 @@ class OutboxBacklogServiceTests {
         val repository = object : OutboxClaimRepository by MemoryOutbox(emptyList()) {
             override fun backlog() = OutboxBacklog(pending = 4, oldestCreatedAt = now.minusSeconds(30).atOffset(ZoneOffset.UTC))
 
-            override fun oldestRowStates(now: OffsetDateTime, window: Int): OutboxRowStates = error("State query failed")
+            override fun oldestRowStates(
+                now: OffsetDateTime,
+                window: Int,
+            ): OutboxRowStates = error("State query failed")
         }
 
         OutboxBacklogService(repository, OutboxMetrics(registry, clock), clock).sampleBacklog()
@@ -45,7 +48,10 @@ class OutboxBacklogServiceTests {
         val repository = object : OutboxClaimRepository by MemoryOutbox(emptyList()) {
             override fun backlog(): OutboxBacklog = error("Count failed")
 
-            override fun oldestRowStates(now: OffsetDateTime, window: Int) =
+            override fun oldestRowStates(
+                now: OffsetDateTime,
+                window: Int,
+            ) =
                 OutboxRowStates(mapOf(OutboxRowState.BLOCKED to 2L), mapOf(OutboxRowState.BLOCKED to now.minusSeconds(8)), window)
         }
 
@@ -63,10 +69,14 @@ class OutboxBacklogServiceTests {
     @Test
     fun `throwing failure counters leave both samples running`() {
         val counters = object : SimpleMeterRegistry() {
-            override fun newCounter(id: Meter.Id): Counter =
+            override fun newCounter(
+                id: Meter.Id,
+            ): Counter =
                 if (id.name.endsWith("sample.failures")) {
                     object : Counter {
-                        override fun increment(amount: Double) = error("Counter failed")
+                        override fun increment(
+                            amount: Double,
+                        ) = error("Counter failed")
 
                         override fun count() = 0.0
 
@@ -79,7 +89,10 @@ class OutboxBacklogServiceTests {
         val failingStates = object : OutboxClaimRepository by MemoryOutbox(emptyList()) {
             override fun backlog(): OutboxBacklog = error("Count failed")
 
-            override fun oldestRowStates(now: OffsetDateTime, window: Int) = OutboxRowStates(
+            override fun oldestRowStates(
+                now: OffsetDateTime,
+                window: Int,
+            ) = OutboxRowStates(
                 mapOf(OutboxRowState.LEASED to 3L),
                 emptyMap(),
                 window,
@@ -91,7 +104,10 @@ class OutboxBacklogServiceTests {
 
         OutboxBacklogService(failingStates, metrics, clock).sampleBacklog()
         val failingBoth = object : OutboxClaimRepository by failingStates {
-            override fun oldestRowStates(now: OffsetDateTime, window: Int): OutboxRowStates = error("State query failed")
+            override fun oldestRowStates(
+                now: OffsetDateTime,
+                window: Int,
+            ): OutboxRowStates = error("State query failed")
         }
         OutboxBacklogService(failingBoth, metrics, clock).sampleBacklog()
 
@@ -99,8 +115,12 @@ class OutboxBacklogServiceTests {
         assertEquals(3.0, counters.get("messenger.outbox.backlog.state.rows").tag("state", "leased").gauge().value())
     }
 
-    private fun assertScraped(vararg samples: String) {
+    private fun assertScraped(
+        vararg samples: String,
+    ) {
         val lines = registry.scrape().lineSequence().toSet()
-        samples.forEach { sample -> assertTrue(sample in lines, "missing $sample") }
+        samples.forEach { sample ->
+            assertTrue(sample in lines, "missing $sample")
+        }
     }
 }

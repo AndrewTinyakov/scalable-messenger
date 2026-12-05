@@ -122,8 +122,12 @@ class OutboxMetrics(
             )
         }
     }.toMap()
-    private val stateRows = OutboxRowState.entries.associateWith { AtomicLong() }
-    private val stateOldestCreatedAt = OutboxRowState.entries.associateWith { AtomicLong() }
+    private val stateRows = OutboxRowState.entries.associateWith {
+        AtomicLong()
+    }
+    private val stateOldestCreatedAt = OutboxRowState.entries.associateWith {
+        AtomicLong()
+    }
     private val stateTruncated = AtomicLong()
     private val stateSampleFailures = registry.describedCounter(
         "messenger.outbox.backlog.state.sample.failures",
@@ -135,7 +139,9 @@ class OutboxMetrics(
             Gauge.builder("messenger.outbox.backlog.state.rows", stateRows.getValue(state), AtomicLong::toDouble)
                 .description("Pending outbox events by claim state among the oldest pending events at the last successful sample.")
                 .tag("state", state.metricValue).register(registry)
-            Gauge.builder("messenger.outbox.backlog.state.oldest.age.seconds", stateOldestCreatedAt.getValue(state)) { it.ageSeconds() }
+            Gauge.builder("messenger.outbox.backlog.state.oldest.age.seconds", stateOldestCreatedAt.getValue(state)) {
+                it.ageSeconds()
+            }
                 .description("Current age since creation of the oldest sampled pending outbox event in each claim state.")
                 .tag("state", state.metricValue).baseUnit("seconds").register(registry)
         }
@@ -152,18 +158,29 @@ class OutboxMetrics(
             .description("Whether the most recent outbox backlog sample succeeded.").register(registry)
     }
 
-    fun backlogSampled(count: Long, oldest: OffsetDateTime?) {
+    fun backlogSampled(
+        count: Long,
+        oldest: OffsetDateTime?,
+    ) {
         pending.set(count)
         oldestCreatedAt.set(oldest?.toEpochSecond() ?: 0L)
         sampleHealthy.set(1)
     }
 
-    fun rowStatesSampled(states: OutboxRowStates) {
+    fun rowStatesSampled(
+        states: OutboxRowStates,
+    ) {
         OutboxRowState.entries.forEach { state ->
             stateRows.getValue(state).set(states.rows[state] ?: 0L)
             stateOldestCreatedAt.getValue(state).set(states.oldestCreatedAt[state]?.toEpochSecond() ?: 0L)
         }
-        stateTruncated.set(if (states.truncated) 1 else 0)
+        stateTruncated.set(
+            if (states.truncated) {
+                1
+            } else {
+                0
+            },
+        )
     }
 
     fun rowStatesSampleFailed() {
@@ -181,21 +198,45 @@ class OutboxMetrics(
         }
     }
 
-    fun claimed(count: Int) = claimed.increment(count.toDouble())
+    fun claimed(
+        count: Int,
+    ) = claimed.increment(count.toDouble())
 
-    fun claimFinished(trigger: OutboxClaimTrigger, result: OutboxClaimResult) {
+    fun claimFinished(
+        trigger: OutboxClaimTrigger,
+        result: OutboxClaimResult,
+    ) {
         try {
             claims.getValue(trigger to result).increment()
         } catch (_: RuntimeException) {
         }
     }
 
-    fun claimWaited(row: ClaimedOutboxMessage, statementsStartedAt: OffsetDateTime) {
+    fun claimWaited(
+        row: ClaimedOutboxMessage,
+        statementsStartedAt: OffsetDateTime,
+    ) {
         try {
-            val room = if (RoomAddress.isGroup(row.message.room)) OutboxRoomKind.GROUP else OutboxRoomKind.USER
+            val room = if (RoomAddress.isGroup(row.message.room)) {
+                OutboxRoomKind.GROUP
+            } else {
+                OutboxRoomKind.USER
+            }
             val retry = row.attempt > 1 && row.previousLeaseUntil != null
-            val basis = if (retry) OutboxClaimWaitBasis.LEASE_EXPIRY else OutboxClaimWaitBasis.CREATED
-            val wait = (if (retry) row.previousLeaseUntil else row.message.createdAt)?.let { Duration.between(it, statementsStartedAt) }
+            val basis = if (retry) {
+                OutboxClaimWaitBasis.LEASE_EXPIRY
+            } else {
+                OutboxClaimWaitBasis.CREATED
+            }
+            val wait = (
+                if (retry) {
+                    row.previousLeaseUntil
+                } else {
+                    row.message.createdAt
+                }
+            )?.let {
+                Duration.between(it, statementsStartedAt)
+            }
             if (wait == null || wait.isNegative) {
                 invalidClaimWaits.getValue(room to basis).increment()
             } else {
@@ -205,13 +246,23 @@ class OutboxMetrics(
         }
     }
 
-    fun retained(reason: OutboxRetentionReason, count: Int) = retained.getValue(reason).increment(count.toDouble())
+    fun retained(
+        reason: OutboxRetentionReason,
+        count: Int,
+    ) = retained.getValue(reason).increment(count.toDouble())
 
     fun started(): Long = System.nanoTime()
 
-    fun batchFinished(started: Long, outcome: OutboxBatchOutcome) = batches.getValue(outcome).recordSince(started)
+    fun batchFinished(
+        started: Long,
+        outcome: OutboxBatchOutcome,
+    ) = batches.getValue(outcome).recordSince(started)
 
-    fun stageFinished(started: Long, stage: OutboxStage, outcome: OutboxStageOutcome) = stages.getValue(
+    fun stageFinished(
+        started: Long,
+        stage: OutboxStage,
+        outcome: OutboxStageOutcome,
+    ) = stages.getValue(
         stage to outcome,
     ).recordSince(started)
 
@@ -219,14 +270,32 @@ class OutboxMetrics(
 
     fun publishFailed() = publishFailures.increment()
 
-    fun publicationFinished(started: Long, outcome: OutboxPublicationOutcome) = publications.getValue(outcome).recordSince(started)
+    fun publicationFinished(
+        started: Long,
+        outcome: OutboxPublicationOutcome,
+    ) = publications.getValue(outcome).recordSince(started)
 
-    fun publicationAttempted(row: OutboxMessage, now: OffsetDateTime) {
+    fun publicationAttempted(
+        row: OutboxMessage,
+        now: OffsetDateTime,
+    ) {
         try {
-            val room = if (RoomAddress.isGroup(row.room)) OutboxRoomKind.GROUP else OutboxRoomKind.USER
-            val age = row.createdAt?.let { Duration.between(it, now) }
+            val room = if (RoomAddress.isGroup(row.room)) {
+                OutboxRoomKind.GROUP
+            } else {
+                OutboxRoomKind.USER
+            }
+            val age = row.createdAt?.let {
+                Duration.between(it, now)
+            }
             if (age == null || age.isNegative) {
-                invalidAges.getValue(room to if (age == null) OutboxInvalidAge.MISSING else OutboxInvalidAge.FUTURE).increment()
+                invalidAges.getValue(
+                    room to if (age == null) {
+                        OutboxInvalidAge.MISSING
+                    } else {
+                        OutboxInvalidAge.FUTURE
+                    },
+                ).increment()
             } else {
                 publicationAges.getValue(room).record(age)
             }
@@ -236,19 +305,33 @@ class OutboxMetrics(
 
     private fun AtomicLong.ageSeconds(): Double {
         val oldest = get()
-        return if (oldest == 0L) 0.0 else (Instant.now(clock).epochSecond - oldest).coerceAtLeast(0).toDouble()
+        return if (oldest == 0L) {
+            0.0
+        } else {
+            (Instant.now(clock).epochSecond - oldest).coerceAtLeast(0).toDouble()
+        }
     }
 
-    private fun Timer.recordSince(started: Long) = record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
+    private fun Timer.recordSince(
+        started: Long,
+    ) = record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
 
     private companion object {
         val PUBLICATION_AGE_BUCKETS = longArrayOf(1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
             .map(Duration::ofMillis).toTypedArray()
 
-        fun MeterRegistry.describedCounter(name: String, description: String, vararg tags: String): Counter =
+        fun MeterRegistry.describedCounter(
+            name: String,
+            description: String,
+            vararg tags: String,
+        ): Counter =
             Counter.builder(name).description(description).tags(*tags).register(this)
 
-        fun MeterRegistry.histogram(name: String, description: String, vararg tags: String): Timer =
+        fun MeterRegistry.histogram(
+            name: String,
+            description: String,
+            vararg tags: String,
+        ): Timer =
             Timer.builder(name).description(description).tags(*tags)
                 .publishPercentileHistogram().minimumExpectedValue(Duration.ofMillis(1))
                 .maximumExpectedValue(Duration.ofMinutes(2)).register(this)

@@ -43,14 +43,21 @@ internal data class SendRequest(
         get() = when {
             body.isBlank() -> SendRejectionReason.EMPTY_BODY
             body.codePointCount(0, body.length) > Message.MAX_BODY_LENGTH -> SendRejectionReason.BODY_TOO_LONG
+            forwardSource == null && !Message.isStorable(body) -> SendRejectionReason.PROCESSING_FAILED
             else -> null
         }
 }
 
 internal fun SendMessageCommandV1.toSendRequest(): SendRequest {
-    require(version == 1) { "Unsupported command version" }
-    require((chatId == null) != (recipientId == null)) { "Exactly one chat target is required" }
-    require((forwardFromChatId == null) == (forwardFromMessageId == null)) { "A forward needs both its source chat and message" }
+    require(version == 1) {
+        "Unsupported command version"
+    }
+    require((chatId == null) != (recipientId == null)) {
+        "Exactly one chat target is required"
+    }
+    require((forwardFromChatId == null) == (forwardFromMessageId == null)) {
+        "A forward needs both its source chat and message"
+    }
     return SendRequest(
         chatId = chatId?.let(::ChatId),
         recipientId = recipientId?.let(::UserId),
@@ -58,13 +65,19 @@ internal fun SendMessageCommandV1.toSendRequest(): SendRequest {
         senderId = UserId(senderId),
         body = body,
         replyToMessageId = replyToMessageId?.let(::MessageId),
-        forwardSource = forwardFromChatId?.let { ForwardSource(ChatId(it), MessageId(forwardFromMessageId!!)) },
+        forwardSource = forwardFromChatId?.let {
+            ForwardSource(ChatId(it), MessageId(forwardFromMessageId!!))
+        },
     )
 }
 
 internal fun SendMessageBatchCommandV1.toCommands(): List<SendMessageCommandV1> {
-    require(items.size in 1..SendBatch.MAX_SIZE) { "Send envelope must contain 1 to ${SendBatch.MAX_SIZE} items" }
-    require((chatId == null) != (recipientId == null)) { "Exactly one chat target is required" }
+    require(items.size in 1..SendBatch.MAX_SIZE) {
+        "Send envelope must contain 1 to ${SendBatch.MAX_SIZE} items"
+    }
+    require((chatId == null) != (recipientId == null)) {
+        "Exactly one chat target is required"
+    }
     return items.map { item ->
         SendMessageCommandV1(
             version = version,

@@ -8,7 +8,11 @@ object LatestChannel {
     private val channel = Regex("[a-z]{1,32}:[0-7][0-9A-HJKMNP-TV-Z]{25}:latest")
     private val groupChannel = Regex("group:([0-7][0-9A-HJKMNP-TV-Z]{25}):latest")
 
-    fun isValid(value: String): Boolean = channel.matches(value)
+    fun isValid(
+        value: String,
+    ): Boolean = channel.matches(value)
 
-    fun group(value: String): ChatId? = groupChannel.matchEntire(value)?.groupValues?.get(1)?.let(::ChatId)
+    fun group(
+        value: String,
+    ): ChatId? = groupChannel.matchEntire(value)?.groupValues?.get(1)?.let(::ChatId)
 }

@@ -50,24 +50,38 @@ class ReadMetrics(
             .register(registry)
     }
 
-    fun advanced(rangesWritten: Int, notificationCoalesced: Boolean) {
+    fun advanced(
+        rangesWritten: Int,
+        notificationCoalesced: Boolean,
+    ) {
         advancedRequests.increment()
         insertedRanges.increment(rangesWritten.toDouble())
-        if (notificationCoalesced) coalescedNotifications.increment() else emittedNotifications.increment()
+        if (notificationCoalesced) {
+            coalescedNotifications.increment()
+        } else {
+            emittedNotifications.increment()
+        }
     }
 
     fun unchanged() = unchangedRequests.increment()
 
-    fun detailsServed(rows: Int) {
+    fun detailsServed(
+        rows: Int,
+    ) {
         servedDetails.increment()
         detailRows.increment(rows.toDouble())
     }
 
     fun detailsExpired() = expiredDetails.increment()
 
-    fun <T> timeCleanup(action: () -> T): T = cleanupDuration.record(Supplier(action))
+    fun <T> timeCleanup(
+        action: () -> T,
+    ): T = cleanupDuration.record(Supplier(action))
 
-    fun cleanupCompleted(cleanup: ReadCleanup, oldestExpiredAge: Duration) {
+    fun cleanupCompleted(
+        cleanup: ReadCleanup,
+        oldestExpiredAge: Duration,
+    ) {
         completedCleanups.increment()
         cleanedRanges.increment(cleanup.ranges.toDouble())
         cleanedNotifications.increment(cleanup.notifications.toDouble())
@@ -91,7 +105,11 @@ class ReadMetrics(
         const val CLEANUP_ROWS = "messenger.read.cleanup.rows"
         const val CLEANUP_ROWS_DESCRIPTION = "Rows removed by expired read timestamp cleanup."
 
-        fun MeterRegistry.describedCounter(name: String, description: String, vararg tags: String): Counter =
+        fun MeterRegistry.describedCounter(
+            name: String,
+            description: String,
+            vararg tags: String,
+        ): Counter =
             Counter.builder(name).description(description).tags(*tags).register(this)
     }
 }

@@ -8,8 +8,14 @@ plugins {
 
 group = "com.andrewtinyakov"
 version = "0.1.0"
-java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
-repositories { mavenCentral() }
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+repositories {
+    mavenCentral()
+}
 
 dependencies {
     implementation(project(":shared"))
@@ -25,10 +31,19 @@ dependencies {
     testImplementation("org.testcontainers:junit-jupiter:1.21.3")
 }
 
-kotlin { compilerOptions { freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property") } }
-ktlint { version.set("1.8.0") }
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+    }
+}
+ktlint {
+}
 tasks.withType<Test> {
     useJUnitPlatform()
     inputs.file(layout.projectDirectory.file("../../ws/internal/roomname/testdata/presence-buckets.json"))
 }
-tasks.test { outputs.upToDateWhen { false } }
+tasks.test {
+    outputs.upToDateWhen {
+        false
+    }
+}

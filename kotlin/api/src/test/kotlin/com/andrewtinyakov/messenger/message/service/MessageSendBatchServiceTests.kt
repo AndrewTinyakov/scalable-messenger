@@ -68,17 +68,26 @@ class MessageSendBatchServiceTests
             val sender = user("batch-round-trips-sender")
             val recipient = user("batch-round-trips-recipient")
             val chat = directChat(sender, recipient)
-            val commands = (1..16).map { command(sender, newId(), "message $it", chat = chat) }
+            val commands = (1..16).map {
+                command(sender, newId(), "message $it", chat = chat)
+            }
             val statements = AtomicInteger()
             val previous = db.configuration().executeListenerProviders()
             val listener = object : ExecuteListener {
-                override fun executeStart(context: ExecuteContext) {
+                override fun executeStart(
+                    context: ExecuteContext,
+                ) {
                     statements.incrementAndGet()
                 }
             }
             db.configuration().set(*previous, DefaultExecuteListenerProvider(listener))
             try {
-                assertEquals(List(16) { CommandResult.SAVED }, batches.process(commands))
+                assertEquals(
+                    List(16) {
+                        CommandResult.SAVED
+                    },
+                    batches.process(commands),
+                )
             } finally {
                 db.configuration().set(*previous)
             }
@@ -129,14 +138,20 @@ class MessageSendBatchServiceTests
             val recipient = user("batch-timing-recipient")
             val chat = directChat(sender, recipient)
             val names = listOf("messenger.send.transaction", "messenger.send.transaction.hold", "messenger.send.transaction.completion")
-            val before = names.associateWith { metrics.find(it).timer()?.count() ?: 0L }
+            val before = names.associateWith {
+                metrics.find(it).timer()?.count() ?: 0L
+            }
 
             transactions.executeWithoutResult {
                 service.process(command(sender, newId(), "timed", chat = chat))
-                names.forEach { assertEquals(before.getValue(it), metrics.find(it).timer()?.count() ?: 0L) }
+                names.forEach {
+                    assertEquals(before.getValue(it), metrics.find(it).timer()?.count() ?: 0L)
+                }
             }
 
-            names.forEach { assertEquals(before.getValue(it) + 1L, metrics.get(it).timer().count()) }
+            names.forEach {
+                assertEquals(before.getValue(it) + 1L, metrics.get(it).timer().count())
+            }
         }
 
         @Test
@@ -181,7 +196,9 @@ class MessageSendBatchServiceTests
                 .add(DSL.constraint(DSL.name(constraint)).check(SEND_REQUESTS.REQUEST_ID.ne(failingRequest)))
                 .execute()
             try {
-                assertThrows(RuntimeException::class.java) { batches.process(commands) }
+                assertThrows(RuntimeException::class.java) {
+                    batches.process(commands)
+                }
                 assertEquals(0, db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat)))
                 assertEquals(0, db.fetchCount(SEND_REQUESTS, SEND_REQUESTS.CHAT_ID.eq(chat)))
                 assertEquals(
@@ -199,9 +216,15 @@ class MessageSendBatchServiceTests
             val sender = user("batch-reversed-sender")
             val recipient = user("batch-reversed-recipient")
             val chat = directChat(sender, recipient)
-            val commands = (1..8).map { command(sender, newId(), "message $it", chat = chat) }
-            val first = concurrently { batches.process(commands) }
-            val second = concurrently { batches.process(commands.reversed()) }
+            val commands = (1..8).map {
+                command(sender, newId(), "message $it", chat = chat)
+            }
+            val first = concurrently {
+                batches.process(commands)
+            }
+            val second = concurrently {
+                batches.process(commands.reversed())
+            }
 
             CompletableFuture.allOf(first, second).get(15, TimeUnit.SECONDS)
 
@@ -302,13 +325,17 @@ class MessageSendBatchServiceTests
             )
         }
 
-        private fun directChat(sender: String, recipient: String): String = newId().also { chat ->
-            db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.DIRECT_PAIR_KEY)
-                .values(chat, ChatKind.DIRECT, listOf(sender, recipient).sorted().joinToString(":"))
-                .execute()
-            db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
-                .values(chat, sender)
-                .values(chat, recipient)
-                .execute()
-        }
+        private fun directChat(
+            sender: String,
+            recipient: String,
+        ): String = newId()
+            .also { chat ->
+                db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.DIRECT_PAIR_KEY)
+                    .values(chat, ChatKind.DIRECT, listOf(sender, recipient).sorted().joinToString(":"))
+                    .execute()
+                db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
+                    .values(chat, sender)
+                    .values(chat, recipient)
+                    .execute()
+            }
     }

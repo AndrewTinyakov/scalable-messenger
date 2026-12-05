@@ -28,23 +28,30 @@ func (c *Connection) EnqueueFrame(frame *protocol.EventFrame) bool {
 }
 
 func (c *Connection) enqueueFrame(frame *protocol.EventFrame, delivered *groupGrant) bool {
-	expected, handled := c.applyControlEvent(frame.Event(), delivered)
-	if handled {
-		return true
+	control := c.applyControlEvent(frame.Event(), delivered)
+	admitted := control.handled || c.admitFrame(frame, control.expected)
+	if control.fencedChat != "" {
+		c.Enqueue(protocol.Event{Type: protocol.EventSubscriptionExpired, Version: 1, ChatID: control.fencedChat})
 	}
-	return c.admitFrame(frame, expected)
+	return admitted
 }
 
-func (c *Connection) applyControlEvent(event protocol.Event, expected *groupGrant) (*groupGrant, bool) {
+type controlOutcome struct {
+	expected   *groupGrant
+	handled    bool
+	fencedChat string
+}
+
+func (c *Connection) applyControlEvent(event protocol.Event, expected *groupGrant) controlOutcome {
 	terminalChat := event.Type == protocol.EventChatDeleted
 	if expected != nil && (event.ChatID != expected.chatID || event.Room != roomname.Group(expected.chatID)) {
-		return nil, true
+		return controlOutcome{handled: true}
 	}
 	if event.Type == protocol.EventSessionRevoked {
 		if event.Room == roomname.User(c.session.UserID) && event.SessionID == c.session.SessionID {
 			c.closeRevoked()
 		}
-		return nil, true
+		return controlOutcome{handled: true}
 	}
 	if terminalChat {
 		if expected != nil {
@@ -52,23 +59,30 @@ func (c *Connection) applyControlEvent(event protocol.Event, expected *groupGran
 			current := c.subscriptions.groups[event.ChatID] == expected
 			c.mu.Unlock()
 			if !current {
-				return nil, true
+				return controlOutcome{handled: true}
 			}
 		}
 		c.server.watchers.Revalidate(c)
-		c.subscriptions.revokeGrant(event.ChatID, expected)
+		c.subscriptions.revokeGrant(event.ChatID, expected, noRemovalNotice)
 		expected = nil
 	}
+	outcome := controlOutcome{expected: expected}
 	if event.Type == protocol.EventMemberRemoved {
 		if event.MemberID == c.session.UserID && (event.Room == roomname.User(c.session.UserID) || event.Room == roomname.Group(event.ChatID)) {
 			c.server.watchers.Revalidate(c)
-			c.subscriptions.revokeGrant(event.ChatID, expected)
+			notice := personalRemovalNotice
+			if roomname.IsGroup(event.Room) {
+				notice = groupRemovalNotice
+			}
+			if c.subscriptions.revokeGrant(event.ChatID, expected, notice) {
+				outcome.fencedChat = event.ChatID
+			}
 		}
 		if roomname.IsGroup(event.Room) && event.MemberID == c.session.UserID {
-			return nil, true
+			outcome.handled = true
 		}
 	}
-	return expected, false
+	return outcome
 }
 
 func (c *Connection) admitFrame(frame *protocol.EventFrame, expected *groupGrant) bool {

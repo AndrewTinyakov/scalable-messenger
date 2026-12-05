@@ -63,16 +63,19 @@ class AuthenticationServiceTests
         private val db: DSLContext,
     ) {
         companion object {
-            private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine").apply {
-                withDatabaseName("messenger")
-                withUsername("messenger")
-                withPassword("messenger")
-                start()
-            }
+            private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine")
+                .apply {
+                    withDatabaseName("messenger")
+                    withUsername("messenger")
+                    withPassword("messenger")
+                    start()
+                }
 
             @JvmStatic
             @DynamicPropertySource
-            fun properties(registry: DynamicPropertyRegistry) {
+            fun properties(
+                registry: DynamicPropertyRegistry,
+            ) {
                 registry.add("spring.datasource.url", postgres::getJdbcUrl)
                 registry.add("spring.datasource.username", postgres::getUsername)
                 registry.add("spring.datasource.password", postgres::getPassword)
@@ -120,7 +123,9 @@ class AuthenticationServiceTests
             val created = authenticationService.register(username, "${prefix}correct")
 
             assertEquals(created.session.userId, authenticationService.login(username, "${prefix}correct").session.userId)
-            assertThrows(ApiException::class.java) { authenticationService.login(username, "${prefix}incorrect") }
+            assertThrows(ApiException::class.java) {
+                authenticationService.login(username, "${prefix}incorrect")
+            }
         }
 
         @Test
@@ -131,7 +136,9 @@ class AuthenticationServiceTests
             db.insertInto(USERS, USERS.ID, USERS.USERNAME, USERS.PASSWORD_HASH).values(userId, username, hash).execute()
 
             assertEquals(userId, authenticationService.login(username, "legacy-password").session.userId.value)
-            assertThrows(ApiException::class.java) { authenticationService.login(username, "incorrect-password") }
+            assertThrows(ApiException::class.java) {
+                authenticationService.login(username, "incorrect-password")
+            }
         }
 
         @Test
@@ -154,7 +161,9 @@ class AuthenticationServiceTests
                 secondSession.sessionId.value,
                 validate(ValidateSessionRequest.newBuilder().setSessionId(secondSession.sessionId.value).build()).sessionId,
             )
-            assertThrows(ApiException::class.java) { authenticationService.authenticatedSession(firstBearer) }
+            assertThrows(ApiException::class.java) {
+                authenticationService.authenticatedSession(firstBearer)
+            }
             assertEquals(second.session.userId, authenticationService.authenticatedSession(secondBearer).userId)
             assertEquals(Status.Code.UNAUTHENTICATED, validateError(validation).status.code)
 
@@ -193,7 +202,9 @@ class AuthenticationServiceTests
 
             assertEquals(listOf(joined.id), authorizeGroups(request).authorizedChatIdsList)
             authenticationService.logout(bearer)
-            val rejected = assertThrows(StatusRuntimeException::class.java) { authorizeGroups(request) }
+            val rejected = assertThrows(StatusRuntimeException::class.java) {
+                authorizeGroups(request)
+            }
             assertEquals(Status.Code.UNAUTHENTICATED, rejected.status.code)
         }
 
@@ -249,7 +260,9 @@ class AuthenticationServiceTests
             )
             authenticationService.logout(token = credentials.token)
 
-            assertThrows(ApiException::class.java) { authenticationService.authenticatedSession(credentials.token) }
+            assertThrows(ApiException::class.java) {
+                authenticationService.authenticatedSession(credentials.token)
+            }
             assertEquals(1, revocationCount(sessionId = credentials.session.sessionId.value))
         }
 
@@ -272,13 +285,17 @@ class AuthenticationServiceTests
                 }
                 assertTrue(ready.await(5, TimeUnit.SECONDS))
                 start.countDown()
-                results.forEach { it.get(10, TimeUnit.SECONDS) }
+                results.forEach {
+                    it.get(10, TimeUnit.SECONDS)
+                }
             } finally {
                 start.countDown()
                 executor.shutdownNow()
                 assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS))
             }
-            assertThrows(ApiException::class.java) { authenticationService.authenticatedSession(credentials.token) }
+            assertThrows(ApiException::class.java) {
+                authenticationService.authenticatedSession(credentials.token)
+            }
             assertEquals(1, revocationCount(sessionId = credentials.session.sessionId.value))
         }
 
@@ -316,7 +333,9 @@ class AuthenticationServiceTests
             assertTrue(validation.single().lowercase().contains("sessions"))
             assertTrue(!validation.single().lowercase().contains("users"))
 
-            val logout = statements { authenticationService.logout(token = credentials.token) }
+            val logout = statements {
+                authenticationService.logout(token = credentials.token)
+            }
             assertEquals(2, logout.size)
             assertTrue(logout[0].trimStart().startsWith("delete", ignoreCase = true))
             assertTrue(logout[1].trimStart().startsWith("insert", ignoreCase = true))
@@ -329,11 +348,18 @@ class AuthenticationServiceTests
             val batch = AuthorizeGroupsRequest.newBuilder().setSessionId(credentials.session.sessionId.value).addChatIds(missing).build()
             val single = AuthorizeGroupRequest.newBuilder().setSessionId(credentials.session.sessionId.value).setChatId(missing).build()
 
-            assertEquals(1, statements { assertEquals(emptyList<String>(), authorizeGroups(batch).authorizedChatIdsList) }.size)
             assertEquals(
                 1,
                 statements {
-                    val rejected = assertThrows(StatusRuntimeException::class.java) { authorizeGroup(single) }
+                    assertEquals(emptyList<String>(), authorizeGroups(batch).authorizedChatIdsList)
+                }.size,
+            )
+            assertEquals(
+                1,
+                statements {
+                    val rejected = assertThrows(StatusRuntimeException::class.java) {
+                        authorizeGroup(single)
+                    }
                     assertEquals(Status.Code.PERMISSION_DENIED, rejected.status.code)
                 }.size,
             )
@@ -344,10 +370,14 @@ class AuthenticationServiceTests
                 }.size,
             )
             authenticationService.logout(token = credentials.token)
-            val expired = assertThrows(StatusRuntimeException::class.java) { authorizeGroups(batch) }
+            val expired = assertThrows(StatusRuntimeException::class.java) {
+                authorizeGroups(batch)
+            }
             assertEquals(Status.Code.UNAUTHENTICATED, expired.status.code)
             val malformed =
-                assertThrows(StatusRuntimeException::class.java) { authorizeGroup(single.toBuilder().setChatId("invalid").build()) }
+                assertThrows(StatusRuntimeException::class.java) {
+                    authorizeGroup(single.toBuilder().setChatId("invalid").build())
+                }
             assertEquals(Status.Code.UNAUTHENTICATED, malformed.status.code)
             val malformedBatch = assertThrows(StatusRuntimeException::class.java) {
                 authorizeGroups(batch.toBuilder().clearChatIds().addChatIds("invalid").build())
@@ -355,18 +385,26 @@ class AuthenticationServiceTests
             assertEquals(Status.Code.INVALID_ARGUMENT, malformedBatch.status.code)
         }
 
-        private fun revocationCount(sessionId: String): Int = db.fetchCount(
+        private fun revocationCount(
+            sessionId: String,
+        ): Int = db.fetchCount(
             MESSENGER_OUTBOX_EVENTS,
             DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "type").eq("session_revoked"),
             DSL.jsonbGetAttributeAsText(MESSENGER_OUTBOX_EVENTS.PAYLOAD, "sessionId").eq(sessionId),
         )
 
-        private fun statements(action: () -> Unit): List<String> {
+        private fun statements(
+            action: () -> Unit,
+        ): List<String> {
             val statements = mutableListOf<String>()
             val owner = Thread.currentThread()
             val listener = object : ExecuteListener {
-                override fun executeStart(ctx: ExecuteContext) {
-                    if (Thread.currentThread() == owner) statements.add(requireNotNull(ctx.sql()).substringAfter("*/ "))
+                override fun executeStart(
+                    ctx: ExecuteContext,
+                ) {
+                    if (Thread.currentThread() == owner) {
+                        statements.add(requireNotNull(ctx.sql()).substringAfter("*/ "))
+                    }
                 }
             }
             val configuration = db.configuration()
@@ -380,69 +418,97 @@ class AuthenticationServiceTests
             }
         }
 
-        private fun authorizeGroup(request: AuthorizeGroupRequest): AuthorizeGroupResponse {
+        private fun authorizeGroup(
+            request: AuthorizeGroupRequest,
+        ): AuthorizeGroupResponse {
             var value: AuthorizeGroupResponse? = null
             var error: Throwable? = null
             chatAuthorizationGrpcService.authorizeGroup(
                 request,
                 object : StreamObserver<AuthorizeGroupResponse> {
-                    override fun onNext(response: AuthorizeGroupResponse) {
+                    override fun onNext(
+                        response: AuthorizeGroupResponse,
+                    ) {
                         value = response
                     }
 
-                    override fun onError(cause: Throwable) {
+                    override fun onError(
+                        cause: Throwable,
+                    ) {
                         error = cause
                     }
 
                     override fun onCompleted() {}
                 },
             )
-            error?.let { throw it }
+            error?.let {
+                throw it
+            }
             return requireNotNull(value)
         }
 
-        private fun authorizeGroups(request: AuthorizeGroupsRequest): AuthorizeGroupsResponse {
+        private fun authorizeGroups(
+            request: AuthorizeGroupsRequest,
+        ): AuthorizeGroupsResponse {
             var value: AuthorizeGroupsResponse? = null
             var error: Throwable? = null
             chatAuthorizationGrpcService.authorizeGroups(
                 request,
                 object : StreamObserver<AuthorizeGroupsResponse> {
-                    override fun onNext(response: AuthorizeGroupsResponse) {
+                    override fun onNext(
+                        response: AuthorizeGroupsResponse,
+                    ) {
                         value = response
                     }
 
-                    override fun onError(cause: Throwable) {
+                    override fun onError(
+                        cause: Throwable,
+                    ) {
                         error = cause
                     }
 
                     override fun onCompleted() {}
                 },
             )
-            error?.let { throw it }
+            error?.let {
+                throw it
+            }
             return requireNotNull(value)
         }
 
-        private fun validate(request: ValidateSessionRequest): ValidateSessionResponse {
+        private fun validate(
+            request: ValidateSessionRequest,
+        ): ValidateSessionResponse {
             var value: ValidateSessionResponse? = null
             var error: Throwable? = null
             chatAuthorizationGrpcService.validateSession(
                 request,
                 object : StreamObserver<ValidateSessionResponse> {
-                    override fun onNext(response: ValidateSessionResponse) {
+                    override fun onNext(
+                        response: ValidateSessionResponse,
+                    ) {
                         value = response
                     }
 
-                    override fun onError(cause: Throwable) {
+                    override fun onError(
+                        cause: Throwable,
+                    ) {
                         error = cause
                     }
 
                     override fun onCompleted() {}
                 },
             )
-            error?.let { throw it }
+            error?.let {
+                throw it
+            }
             return requireNotNull(value)
         }
 
-        private fun validateError(request: ValidateSessionRequest): StatusRuntimeException =
-            assertThrows(StatusRuntimeException::class.java) { validate(request) }
+        private fun validateError(
+            request: ValidateSessionRequest,
+        ): StatusRuntimeException =
+            assertThrows(StatusRuntimeException::class.java) {
+                validate(request)
+            }
     }

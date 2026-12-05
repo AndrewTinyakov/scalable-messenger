@@ -18,10 +18,14 @@ class ReadCleanupService(
     private val clock: Clock,
     private val metrics: ReadMetrics,
 ) {
-    fun cleanup(limit: Int = properties.cleanupBatchSize): ReadCleanup? = metrics.timeCleanup {
+    fun cleanup(
+        limit: Int = properties.cleanupBatchSize,
+    ): ReadCleanup? = metrics.timeCleanup {
         val now = OffsetDateTime.now(clock)
         val result = try {
-            tx.execute { readRepository.cleanup(now, limit) }
+            tx.execute {
+                readRepository.cleanup(now, limit)
+            }
         } catch (failure: Exception) {
             metrics.cleanupFailed()
             throw failure
@@ -29,7 +33,12 @@ class ReadCleanupService(
         if (result == null) {
             metrics.cleanupBusy()
         } else {
-            metrics.cleanupCompleted(result, result.oldestExpiredAt?.let { Duration.between(it, now) } ?: Duration.ZERO)
+            metrics.cleanupCompleted(
+                result,
+                result.oldestExpiredAt?.let {
+                    Duration.between(it, now)
+                } ?: Duration.ZERO,
+            )
         }
         result
     }

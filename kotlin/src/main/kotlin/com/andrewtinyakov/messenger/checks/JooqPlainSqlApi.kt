@@ -11,12 +11,22 @@ import java.util.jar.JarFile
 internal class JooqPlainSqlApi(
     jooqJar: File,
 ) {
-    private val types = JarFile(jooqJar).use { jar ->
-        jar.entries().asSequence()
-            .filter { it.name.startsWith("org/jooq/") && it.name.endsWith(".class") }
-            .map { entry -> jar.getInputStream(entry).use { ClassReader(it) } }
-            .associate { it.className to readType(it) }
-    }
+    private val types = JarFile(jooqJar)
+        .use { jar ->
+            jar.entries().asSequence()
+                .filter {
+                    it.name.startsWith("org/jooq/") && it.name.endsWith(".class")
+                }
+                .map { entry ->
+                    jar.getInputStream(entry)
+                        .use {
+                            ClassReader(it)
+                        }
+                }
+                .associate {
+                    it.className to readType(it)
+                }
+        }
 
     private val cache = mutableMapOf<JooqMethod, Boolean>()
 
@@ -26,28 +36,46 @@ internal class JooqPlainSqlApi(
         }
     }
 
-    fun forbids(method: JooqMethod, applicationParents: Map<String, List<String>>): Boolean =
+    fun forbids(
+        method: JooqMethod,
+        applicationParents: Map<String, List<String>>,
+    ): Boolean =
         if (method.owner.startsWith("org/jooq/")) {
-            cache.getOrPut(method) { isForbiddenLibraryMethod(method) }
-        } else {
-            method.name != "<init>" && applicationParents[method.owner].orEmpty().any {
-                forbids(method.copy(owner = it), applicationParents)
+            cache.getOrPut(method) {
+                isForbiddenLibraryMethod(method)
             }
+        } else {
+            method.name != "<init>" && applicationParents[method.owner].orEmpty()
+                .any {
+                    forbids(method.copy(owner = it), applicationParents)
+                }
         }
 
-    fun inherits(owner: String, ancestor: String, applicationParents: Map<String, List<String>>): Boolean =
+    fun inherits(
+        owner: String,
+        ancestor: String,
+        applicationParents: Map<String, List<String>>,
+    ): Boolean =
         owner == ancestor || (types[owner]?.parents ?: applicationParents[owner].orEmpty()).any {
             inherits(it, ancestor, applicationParents)
         }
 
-    private fun isForbiddenLibraryMethod(method: JooqMethod): Boolean {
+    private fun isForbiddenLibraryMethod(
+        method: JooqMethod,
+    ): Boolean {
         val type = types[method.owner] ?: return false
         return type.plainSql || method in type.plainMethods || isRawFragmentApi(method) ||
             (method.owner == "org/jooq/Parser" && method.name.startsWith("parse") && method.descriptor.startsWith("(Ljava/lang/String;")) ||
-            (method.name != "<init>" && type.parents.any { forbids(method.copy(owner = it), emptyMap()) })
+            (
+                method.name != "<init>" && type.parents.any {
+                    forbids(method.copy(owner = it), emptyMap())
+                }
+            )
     }
 
-    private fun isRawFragmentApi(method: JooqMethod): Boolean = when (method.owner) {
+    private fun isRawFragmentApi(
+        method: JooqMethod,
+    ): Boolean = when (method.owner) {
         "org/jooq/impl/DSL" -> {
             method.name in rawFragmentFactories
         }
@@ -66,13 +94,20 @@ internal class JooqPlainSqlApi(
         }
     }
 
-    private fun readType(reader: ClassReader): JooqType {
+    private fun readType(
+        reader: ClassReader,
+    ): JooqType {
         var plainSql = false
         val methods = mutableSetOf<JooqMethod>()
         reader.accept(
             object : ClassVisitor(ASM9) {
-                override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
-                    if (descriptor == annotation) plainSql = true
+                override fun visitAnnotation(
+                    descriptor: String,
+                    visible: Boolean,
+                ): AnnotationVisitor? {
+                    if (descriptor == annotation) {
+                        plainSql = true
+                    }
                     return null
                 }
 
@@ -83,8 +118,13 @@ internal class JooqPlainSqlApi(
                     signature: String?,
                     exceptions: Array<out String>?,
                 ): MethodVisitor = object : MethodVisitor(ASM9) {
-                    override fun visitAnnotation(annotationDescriptor: String, visible: Boolean): AnnotationVisitor? {
-                        if (annotationDescriptor == annotation) methods += JooqMethod(reader.className, name, descriptor)
+                    override fun visitAnnotation(
+                        annotationDescriptor: String,
+                        visible: Boolean,
+                    ): AnnotationVisitor? {
+                        if (annotationDescriptor == annotation) {
+                            methods += JooqMethod(reader.className, name, descriptor)
+                        }
                         return null
                     }
                 }

@@ -6,40 +6,90 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"messenger/ws/internal/roomname"
 )
 
-var setPresenceScript = redis.NewScript(`
-local function online()
-  for _,field in ipairs(redis.call('HKEYS',KEYS[1])) do
+const presenceScriptPrelude = `local prefix=ARGV[1]
+local t=redis.call('TIME')
+local nowMicros=t[1]*1000000+t[2]
+local nowMillis=math.floor(nowMicros/1000)
+local function online(key)
+  for _,field in ipairs(redis.call('HKEYS',key)) do
     if string.sub(field,1,2)=='g:' then return true end
   end
   return false
 end
-local before=online()
-if ARGV[2]=='1' then redis.call('HSET',KEYS[1],ARGV[1],1) else redis.call('HDEL',KEYS[1],ARGV[1]) end
-local after=online()
-if before==after then return 0 end
-local t=redis.call('TIME')
-local now=t[1]*1000000+t[2]
-local version=math.max((tonumber(redis.call('HGET',KEYS[1],'v')) or 0)+1,now)
-redis.call('HSET',KEYS[1],'v',string.format('%.0f',version))
-local seen=tonumber(redis.call('HGET',KEYS[1],'ls')) or 0
-if after then
-  redis.call('PERSIST',KEYS[1])
-else
-  seen=math.floor(now/1000)
-  redis.call('HSET',KEYS[1],'ls',seen)
-  redis.call('PEXPIRE',KEYS[1],ARGV[5])
+local function contribute(userID,gateway,on)
+  local key=prefix..'u:'..userID
+  local before=online(key)
+  if on then redis.call('HSET',key,'g:'..gateway,1) else redis.call('HDEL',key,'g:'..gateway) end
+  local after=online(key)
+  if before==after then return 0 end
+  local version=math.max((tonumber(redis.call('HGET',key,'v')) or 0)+1,nowMicros)
+  redis.call('HSET',key,'v',string.format('%.0f',version))
+  local seen=tonumber(redis.call('HGET',key,'ls')) or 0
+  if after then
+    redis.call('PERSIST',key)
+  else
+    seen=nowMillis
+    redis.call('HSET',key,'ls',seen)
+    redis.call('PEXPIRE',key,ARGV[2])
+  end
+  local seq=redis.call('INCR',prefix..'seq')
+  redis.call('SPUBLISH',prefix..'live',cjson.encode({u=userID,v=string.format('%.0f',version),s=seq,o=after,l=seen}))
+  return 1
 end
-local seq=redis.call('INCR',KEYS[2])
-redis.call('SPUBLISH',ARGV[4],cjson.encode({u=ARGV[3],v=string.format('%.0f',version),s=seq,o=after,l=seen}))
-return 1`)
+local function expire(limit)
+  local due=redis.call('ZRANGEBYSCORE',prefix..'leases','-inf',nowMillis,'LIMIT',0,limit)
+  for _,member in ipairs(due) do
+    redis.call('ZREM',prefix..'leases',member)
+    local split=string.find(member,'|',1,true)
+    if split then contribute(string.sub(member,split+1),string.sub(member,1,split-1),false) end
+  end
+  return #due
+end
+redis.call('ZREMRANGEBYSCORE',prefix..'retired','-inf',nowMillis)
+`
 
-const presenceStateTTLMillis = 30 * 24 * 60 * 60 * 1000
+var (
+	setPresenceScript = redis.NewScript(presenceScriptPrelude + `
+local gateway,userID=ARGV[4],ARGV[5]
+if redis.call('ZSCORE',prefix..'retired',gateway) then return -1 end
+local changed
+if ARGV[6]=='1' then
+  redis.call('ZADD',prefix..'leases',nowMillis+tonumber(ARGV[7]),gateway..'|'..userID)
+  changed=contribute(userID,gateway,true)
+else
+  redis.call('ZREM',prefix..'leases',gateway..'|'..userID)
+  changed=contribute(userID,gateway,false)
+end
+expire(tonumber(ARGV[3]))
+return changed`)
+	retirePresenceScript = redis.NewScript(presenceScriptPrelude + `
+local gateway=ARGV[4]
+redis.call('ZADD',prefix..'retired',nowMillis+tonumber(ARGV[5]),gateway)
+for i=6,#ARGV do
+  redis.call('ZREM',prefix..'leases',gateway..'|'..ARGV[i])
+  contribute(ARGV[i],gateway,false)
+end
+expire(tonumber(ARGV[3]))
+return 1`)
+	expirePresenceScript = redis.NewScript(presenceScriptPrelude + `
+return expire(tonumber(ARGV[3]))`)
+)
+
+const (
+	presenceStateTTLMillis = 30 * 24 * 60 * 60 * 1000
+	PresenceLease          = 30 * time.Minute
+	presenceRetiredFence   = 24 * time.Hour
+	presenceExpireLimit    = 16
+)
+
+var ErrPresenceFenced = errors.New("presence writer retired")
 
 type PresenceState struct {
 	Online   bool
@@ -48,11 +98,24 @@ type PresenceState struct {
 }
 
 func presenceStateKey(bucket int, userID string) string {
-	return "messenger:{" + roomname.PresenceBucket(bucket) + "}:u:" + userID
+	return presenceBucketPrefix(bucket) + "u:" + userID
 }
 
 func presenceSeqKey(bucket int) string {
-	return "messenger:{" + roomname.PresenceBucket(bucket) + "}:seq"
+	return presenceBucketPrefix(bucket) + "seq"
+}
+
+func presenceBucketPrefix(bucket int) string {
+	return "messenger:{" + roomname.PresenceBucket(bucket) + "}:"
+}
+
+func presenceBucketKeys(bucket int) []string {
+	prefix := presenceBucketPrefix(bucket)
+	return []string{prefix + "seq", prefix + "leases", prefix + "retired"}
+}
+
+func presenceScriptArgs(bucket int, extra ...any) []any {
+	return append([]any{presenceBucketPrefix(bucket), presenceStateTTLMillis, presenceExpireLimit}, extra...)
 }
 
 func presenceGatewayKey(gateway string) string {
@@ -86,14 +149,19 @@ func (c *Client) SetPresence(ctx context.Context, gateway string, active map[str
 		if on {
 			value = "1"
 		}
-		commands[userID] = setPresenceScript.Eval(ctx, pipe, []string{presenceStateKey(b, userID), presenceSeqKey(b)}, "g:"+gateway, value, userID, Channel(roomname.PresenceBucket(b)), presenceStateTTLMillis)
+		keys := append([]string{presenceStateKey(b, userID)}, presenceBucketKeys(b)...)
+		commands[userID] = setPresenceScript.Eval(ctx, pipe, keys, presenceScriptArgs(b, gateway, userID, value, PresenceLease.Milliseconds())...)
 	}
 	_, _ = pipe.Exec(ctx)
 	var cleared []any
 	for userID, command := range commands {
-		if err := command.Err(); err != nil && !errors.Is(err, redis.Nil) {
+		result, err := command.Int64()
+		switch {
+		case err != nil && !errors.Is(err, redis.Nil):
 			failed[userID] = err
-		} else if !active[userID] {
+		case result < 0:
+			failed[userID] = ErrPresenceFenced
+		case !active[userID]:
 			cleared = append(cleared, userID)
 		}
 	}
@@ -105,6 +173,61 @@ func (c *Client) SetPresence(ctx context.Context, gateway string, active map[str
 		}
 	}
 	return failed
+}
+
+func (c *Client) FencePresenceGateway(ctx context.Context, gateway string) error {
+	until := time.Now().Add(presenceRetiredFence).UnixMilli()
+	pipe := c.redis.Pipeline()
+	commands := make([]*redis.IntCmd, 0, roomname.PresenceBuckets)
+	for b := range roomname.PresenceBuckets {
+		commands = append(commands, pipe.ZAdd(ctx, presenceBucketPrefix(b)+"retired", redis.Z{Score: float64(until), Member: gateway}))
+	}
+	_, _ = pipe.Exec(ctx)
+	for _, command := range commands {
+		if err := command.Err(); err != nil {
+			return fmt.Errorf("fence presence gateway: %w", err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) RetirePresenceGateway(ctx context.Context, gateway string, users []string) error {
+	byBucket := make(map[int][]any)
+	for _, userID := range users {
+		b := roomname.PresenceBucketOf(userID)
+		byBucket[b] = append(byBucket[b], userID)
+	}
+	pipe := c.redis.Pipeline()
+	commands := make([]*redis.Cmd, 0, len(byBucket))
+	for b, bucketUsers := range byBucket {
+		args := append([]any{gateway, presenceRetiredFence.Milliseconds()}, bucketUsers...)
+		commands = append(commands, retirePresenceScript.Eval(ctx, pipe, presenceBucketKeys(b), presenceScriptArgs(b, args...)...))
+	}
+	_, _ = pipe.Exec(ctx)
+	for _, command := range commands {
+		if err := command.Err(); err != nil {
+			return fmt.Errorf("retire presence gateway: %w", err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) ExpirePresenceLeases(ctx context.Context, buckets []int) (int64, error) {
+	pipe := c.redis.Pipeline()
+	commands := make([]*redis.Cmd, 0, len(buckets))
+	for _, b := range buckets {
+		commands = append(commands, expirePresenceScript.Eval(ctx, pipe, presenceBucketKeys(b), presenceScriptArgs(b)...))
+	}
+	_, _ = pipe.Exec(ctx)
+	var expired int64
+	for _, command := range commands {
+		count, err := command.Int64()
+		if err != nil {
+			return expired, fmt.Errorf("expire presence leases: %w", err)
+		}
+		expired += count
+	}
+	return expired, nil
 }
 
 func (c *Client) PresenceGatewayUsers(ctx context.Context, gateway string, cursor uint64) ([]string, uint64, error) {

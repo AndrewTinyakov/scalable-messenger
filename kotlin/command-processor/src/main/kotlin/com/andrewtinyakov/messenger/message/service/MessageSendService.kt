@@ -48,7 +48,9 @@ class MessageSendService(
     private val clock: Clock,
     private val metrics: MessageSendMetrics,
 ) {
-    fun process(command: SendMessageCommandV1): CommandResult {
+    fun process(
+        command: SendMessageCommandV1,
+    ): CommandResult {
         val request = command.toSendRequest()
         return inSingleSendTransaction(request) { window ->
             lockRequests(listOf(request))
@@ -56,7 +58,9 @@ class MessageSendService(
         }
     }
 
-    fun rejectExhausted(command: SendMessageCommandV1) {
+    fun rejectExhausted(
+        command: SendMessageCommandV1,
+    ) {
         val request = command.toSendRequest()
         tx.executeWithoutResult {
             messageRepository.lockSend(senderId = request.senderId, requestId = request.requestId)
@@ -68,12 +72,20 @@ class MessageSendService(
         }
     }
 
-    internal fun processBatchInTransaction(commands: List<SendMessageCommandV1>): List<CommandResult> {
-        check(TransactionSynchronizationManager.isActualTransactionActive()) { "Send batch requires an active transaction" }
-        val requests = commands.map { it.toSendRequest() }
+    internal fun processBatchInTransaction(
+        commands: List<SendMessageCommandV1>,
+    ): List<CommandResult> {
+        check(TransactionSynchronizationManager.isActualTransactionActive()) {
+            "Send batch requires an active transaction"
+        }
+        val requests = commands.map {
+            it.toSendRequest()
+        }
         lockRequests(requests)
         val window = metrics.transactionStarted(requests.size)
-        SendTransactionCompletion.onCompletion { window.completed() }
+        SendTransactionCompletion.onCompletion {
+            window.completed()
+        }
         try {
             return send(requests, window)
         } finally {
@@ -81,7 +93,10 @@ class MessageSendService(
         }
     }
 
-    private fun inSingleSendTransaction(request: SendRequest, action: (TransactionWindow) -> CommandResult): CommandResult {
+    private fun inSingleSendTransaction(
+        request: SendRequest,
+        action: (TransactionWindow) -> CommandResult,
+    ): CommandResult {
         val window = metrics.transactionStarted()
         var synchronized = false
         try {
@@ -99,47 +114,95 @@ class MessageSendService(
                 }
             }
         } finally {
-            if (!synchronized) window.completed()
+            if (!synchronized) {
+                window.completed()
+            }
         }
     }
 
-    private fun send(requests: List<SendRequest>, window: TransactionWindow): List<CommandResult> {
+    private fun send(
+        requests: List<SendRequest>,
+        window: TransactionWindow,
+    ): List<CommandResult> {
         val target = sharedTarget(requests)
         val priorResults = findPriorResults(requests)
-        val firstAttempts = requests.filterNot { it.key in priorResults }.distinctBy { it.key }
-        val requestRejections = firstAttempts.associate { it.key to requestRejection(it) }
-        val sendable = firstAttempts.filter { requestRejections[it.key] == null }
+        val firstAttempts = requests.filterNot {
+            it.key in priorResults
+        }
+            .distinctBy {
+                it.key
+            }
+        val requestRejections = firstAttempts.associate {
+            it.key to requestRejection(it)
+        }
+        val sendable = firstAttempts.filter {
+            requestRejections[it.key] == null
+        }
         val chat = lockChat(resolveChat(target, sendable), requests, window)
         val context = inspectChat(chat, requests, sendable)
         val decisions = decide(requests, priorResults, requestRejections, context)
         return recordDecisions(decisions, context)
     }
 
-    private fun lockRequests(requests: List<SendRequest>) {
-        requests.map { it.key }.distinct()
+    private fun lockRequests(
+        requests: List<SendRequest>,
+    ) {
+        requests.map {
+            it.key
+        }.distinct()
             .sortedWith(compareBy({ it.first.value }, { it.second.value }))
-            .forEach { (sender, request) -> messageRepository.lockSend(sender, request) }
-        SendStageRecorder.requests(SendStage.REQUEST_LOCKS_ACQUIRED, requests) { it.requestId.value }
+            .forEach { (sender, request) ->
+                messageRepository.lockSend(sender, request)
+            }
+        SendStageRecorder.requests(SendStage.REQUEST_LOCKS_ACQUIRED, requests) {
+            it.requestId.value
+        }
     }
 
-    private fun sharedTarget(requests: List<SendRequest>): SendTarget {
+    private fun sharedTarget(
+        requests: List<SendRequest>,
+    ): SendTarget {
         val target = SendTarget.from(requests.first())
-        require(requests.all { SendTarget.from(it) == target }) { "Send batch must share one target" }
+        require(
+            requests.all {
+                SendTarget.from(it) == target
+            },
+        ) {
+            "Send batch must share one target"
+        }
         return target
     }
 
-    private fun findPriorResults(requests: List<SendRequest>): Map<Pair<UserId, RequestId>, SendResult> {
+    private fun findPriorResults(
+        requests: List<SendRequest>,
+    ): Map<Pair<UserId, RequestId>, SendResult> {
         val results = messageRepository.findSendResults(
-            requests.groupBy { it.senderId }.mapValues { (_, sends) -> sends.map { it.requestId } },
-        ).associateBy { it.senderId to it.requestId }
-        SendStageRecorder.requests(SendStage.RESULTS_LOOKED_UP, requests) { it.requestId.value }
+            requests.groupBy {
+                it.senderId
+            }
+                .mapValues { (_, sends) ->
+                    sends.map {
+                        it.requestId
+                    }
+                },
+        )
+            .associateBy {
+                it.senderId to it.requestId
+            }
+        SendStageRecorder.requests(SendStage.RESULTS_LOOKED_UP, requests) {
+            it.requestId.value
+        }
         return results
     }
 
-    private fun requestRejection(request: SendRequest): SendRejectionReason? =
+    private fun requestRejection(
+        request: SendRequest,
+    ): SendRejectionReason? =
         request.draftReferenceRejection ?: request.bodyRejection ?: recipientRejection(request)
 
-    private fun recipientRejection(request: SendRequest): SendRejectionReason? {
+    private fun recipientRejection(
+        request: SendRequest,
+    ): SendRejectionReason? {
         val recipientId = request.recipientId ?: return null
         return when {
             recipientId == request.senderId -> SendRejectionReason.INVALID_RECIPIENT
@@ -148,61 +211,122 @@ class MessageSendService(
         }
     }
 
-    private fun resolveChat(target: SendTarget, sendable: List<SendRequest>): ChatId? = when (target) {
+    private fun resolveChat(
+        target: SendTarget,
+        sendable: List<SendRequest>,
+    ): ChatId? = when (target) {
         is SendTarget.ExistingChat -> {
             target.id
         }
 
         is SendTarget.DirectPair -> {
-            sendable.firstOrNull()?.let { first ->
-                directChatService.createForFirstMessage(
-                    senderId = first.senderId,
-                    recipientId = checkNotNull(first.recipientId),
-                    requestId = first.requestId,
-                )
-            }
+            sendable.firstOrNull()
+                ?.let { first ->
+                    directChatService.createForFirstMessage(
+                        senderId = first.senderId,
+                        recipientId = checkNotNull(first.recipientId),
+                        requestId = first.requestId,
+                    )
+                }
         }
     }
 
-    private fun lockChat(chatId: ChatId?, requests: List<SendRequest>, window: TransactionWindow): Chat? {
-        val chat = chatId?.let { metrics.timeChatLock { chatRepository.findByIdForUpdate(chatId = it) } }
-        if (chat != null) window.chatLocked()
-        SendStageRecorder.requests(SendStage.CHAT_LOCKED, requests) { it.requestId.value }
+    private fun lockChat(
+        chatId: ChatId?,
+        requests: List<SendRequest>,
+        window: TransactionWindow,
+    ): Chat? {
+        val chat = chatId?.let {
+            metrics.timeChatLock {
+                chatRepository.findByIdForUpdate(chatId = it)
+            }
+        }
+        if (chat != null) {
+            window.chatLocked()
+        }
+        SendStageRecorder.requests(SendStage.CHAT_LOCKED, requests) {
+            it.requestId.value
+        }
         return chat
     }
 
-    private fun inspectChat(chat: Chat?, requests: List<SendRequest>, sendable: List<SendRequest>): SendChatContext {
-        val members = chat?.let { chatRepository.existingMemberIds(it.id, requests.map { request -> request.senderId }.distinct()) }
+    private fun inspectChat(
+        chat: Chat?,
+        requests: List<SendRequest>,
+        sendable: List<SendRequest>,
+    ): SendChatContext {
+        val members = chat?.let {
+            chatRepository.existingMemberIds(
+                it.id,
+                requests.map { request ->
+                    request.senderId
+                }.distinct(),
+            )
+        }
             .orEmpty()
-        SendStageRecorder.requests(SendStage.MEMBERSHIP_CHECKED, requests) { it.requestId.value }
-        val memberRequests = sendable.filter { it.senderId in members }
+        SendStageRecorder.requests(SendStage.MEMBERSHIP_CHECKED, requests) {
+            it.requestId.value
+        }
+        val memberRequests = sendable.filter {
+            it.senderId in members
+        }
         return SendChatContext(
             chat = chat,
             members = members,
-            replyTargets = chat?.let { findReplyTargets(it.id, memberRequests) }.orEmpty(),
+            replyTargets = chat?.let {
+                findReplyTargets(it.id, memberRequests)
+            }.orEmpty(),
             forwardSources = findForwardSources(memberRequests),
         )
     }
 
-    private fun findReplyTargets(chatId: ChatId, requests: List<SendRequest>): Map<Pair<UserId, MessageId>, Message> =
-        requests.filter { it.replyToMessageId != null }
-            .groupBy { it.senderId }
+    private fun findReplyTargets(
+        chatId: ChatId,
+        requests: List<SendRequest>,
+    ): Map<Pair<UserId, MessageId>, Message> =
+        requests.filter {
+            it.replyToMessageId != null
+        }
+            .groupBy {
+                it.senderId
+            }
             .flatMap { (sender, sends) ->
-                messageRepository.findMessagesByIds(chatId, sender, sends.mapNotNull { it.replyToMessageId }.distinct())
-                    .filter { it.deletedAt == null }
-                    .map { (sender to it.id) to it }
+                messageRepository.findMessagesByIds(
+                    chatId,
+                    sender,
+                    sends.mapNotNull {
+                        it.replyToMessageId
+                    }.distinct(),
+                )
+                    .filter {
+                        it.deletedAt == null
+                    }
+                    .map {
+                        (sender to it.id) to it
+                    }
             }.toMap()
 
-    private fun findForwardSources(requests: List<SendRequest>): Map<Pair<UserId, ForwardSource>, Message> =
-        requests.mapNotNull { request -> request.forwardSource?.let { request.senderId to it } }
+    private fun findForwardSources(
+        requests: List<SendRequest>,
+    ): Map<Pair<UserId, ForwardSource>, Message> =
+        requests.mapNotNull { request ->
+            request.forwardSource?.let {
+                request.senderId to it
+            }
+        }
             .groupBy({ (sender, source) -> sender to source.chatId }, { (_, source) -> source.messageId })
             .flatMap { (key, ids) ->
                 val (sender, sourceChat) = key
-                ids.distinct().chunked(Message.MAX_LOOKUP_IDS).flatMap { chunk ->
-                    messageRepository.findMessagesByIds(sourceChat, sender, chunk)
-                        .filter { it.deletedAt == null }
-                        .map { (sender to ForwardSource(sourceChat, it.id)) to it }
-                }
+                ids.distinct().chunked(Message.MAX_LOOKUP_IDS)
+                    .flatMap { chunk ->
+                        messageRepository.findMessagesByIds(sourceChat, sender, chunk)
+                            .filter {
+                                it.deletedAt == null
+                            }
+                            .map {
+                                (sender to ForwardSource(sourceChat, it.id)) to it
+                            }
+                    }
             }.toMap()
 
     private fun decide(
@@ -219,12 +343,19 @@ class MessageSendService(
             } else {
                 fingerprintsInBatch[request.key] = request.fingerprint
                 val reason = requestRejections[request.key] ?: context.rejection(request)
-                if (reason != null) SendDecision.Rejected(request, reason) else SendDecision.Accepted(request)
+                if (reason != null) {
+                    SendDecision.Rejected(request, reason)
+                } else {
+                    SendDecision.Accepted(request)
+                }
             }
         }
     }
 
-    private fun recordDecisions(decisions: List<SendDecision>, context: SendChatContext): List<CommandResult> {
+    private fun recordDecisions(
+        decisions: List<SendDecision>,
+        context: SendChatContext,
+    ): List<CommandResult> {
         val results = decisions.map { decision ->
             when (decision) {
                 is SendDecision.Repeated -> duplicateOutcome(decision.request, decision.previousFingerprint)
@@ -232,16 +363,34 @@ class MessageSendService(
                 is SendDecision.Accepted -> CommandResult.SAVED
             }
         }
-        val accepted = decisions.filterIsInstance<SendDecision.Accepted>().map { it.request }
-        if (accepted.isNotEmpty()) saveAccepted(checkNotNull(context.chat), accepted, context)
+        val accepted = decisions.filterIsInstance<SendDecision.Accepted>()
+            .map {
+                it.request
+            }
+        if (accepted.isNotEmpty()) {
+            saveAccepted(checkNotNull(context.chat), accepted, context)
+        }
         return results
     }
 
-    private fun saveAccepted(chat: Chat, accepted: List<SendRequest>, context: SendChatContext) {
-        val firstSequence = checkNotNull(chatRepository.allocateSequencesForMembers(chat.id, accepted.map { it.senderId })) {
+    private fun saveAccepted(
+        chat: Chat,
+        accepted: List<SendRequest>,
+        context: SendChatContext,
+    ) {
+        val firstSequence = checkNotNull(
+            chatRepository.allocateSequencesForMembers(
+                chat.id,
+                accepted.map {
+                    it.senderId
+                },
+            ),
+        ) {
             "Chat membership changed during a locked send batch"
         }
-        SendStageRecorder.requests(SendStage.SEQUENCES_ALLOCATED, accepted) { it.requestId.value }
+        SendStageRecorder.requests(SendStage.SEQUENCES_ALLOCATED, accepted) {
+            it.requestId.value
+        }
         val rooms = messageSendOutbox.rooms(chat)
         val pending = accepted.mapIndexed { index, request ->
             prepareMessage(
@@ -253,19 +402,39 @@ class MessageSendService(
                 forwarded = context.forwardSource(request),
             )
         }
-        messageRepository.insertSavedMessages(pending.map { it.saved })
-        SendStageRecorder.requests(SendStage.MESSAGES_RESULTS_WRITTEN, accepted) { it.requestId.value }
-        messageSendOutbox.enqueueSaved(pending.flatMap { it.events })
-        SendStageRecorder.requests(SendStage.OUTBOX_WRITTEN, accepted) { it.requestId.value }
+        messageRepository.insertSavedMessages(
+            pending.map {
+                it.saved
+            },
+        )
+        SendStageRecorder.requests(SendStage.MESSAGES_RESULTS_WRITTEN, accepted) {
+            it.requestId.value
+        }
+        messageSendOutbox.enqueueSaved(
+            pending.flatMap {
+                it.events
+            },
+        )
+        SendStageRecorder.requests(SendStage.OUTBOX_WRITTEN, accepted) {
+            it.requestId.value
+        }
     }
 
-    private fun duplicateOutcome(request: SendRequest, previousFingerprint: String): CommandResult {
-        if (previousFingerprint == request.fingerprint) return CommandResult.DUPLICATE
+    private fun duplicateOutcome(
+        request: SendRequest,
+        previousFingerprint: String,
+    ): CommandResult {
+        if (previousFingerprint == request.fingerprint) {
+            return CommandResult.DUPLICATE
+        }
         messageSendOutbox.enqueueRejection(request, SendRejectionReason.REQUEST_ID_CONFLICT)
         return CommandResult.CONFLICT
     }
 
-    private fun rejectedOutcome(request: SendRequest, reason: SendRejectionReason): CommandResult {
+    private fun rejectedOutcome(
+        request: SendRequest,
+        reason: SendRejectionReason,
+    ): CommandResult {
         messageRepository.insertSendResult(rejected(request, reason))
         SendStageRecorder.record(SendStage.MESSAGES_RESULTS_WRITTEN, requestId = request.requestId.value)
         messageSendOutbox.enqueueRejection(request = request, reason = reason)
@@ -291,7 +460,9 @@ class MessageSendService(
             body = forwarded?.body ?: request.body,
             createdAt = now,
             reply = reply,
-            forwardedFromUserId = forwarded?.let { it.forwardedFromUserId ?: it.senderId },
+            forwardedFromUserId = forwarded?.let {
+                it.forwardedFromUserId ?: it.senderId
+            },
         )
         val saved = SavedMessage(
             message,
@@ -313,7 +484,10 @@ class MessageSendService(
         )
     }
 
-    private fun rejected(request: SendRequest, reason: SendRejectionReason) = SendResult(
+    private fun rejected(
+        request: SendRequest,
+        reason: SendRejectionReason,
+    ) = SendResult(
         senderId = request.senderId,
         requestId = request.requestId,
         chatId = request.chatId,

@@ -48,7 +48,9 @@ class JooqOutboxClaimRepository(
         owner: String,
         leaseUntil: OffsetDateTime,
     ): List<ClaimedOutboxMessage> {
-        if (limit <= 0 || anchor.groupPublicationOrder == null) return emptyList()
+        if (limit <= 0 || anchor.groupPublicationOrder == null) {
+            return emptyList()
+        }
         val head = db.selectFrom(MESSENGER_OUTBOX_EVENTS)
             .where(MESSENGER_OUTBOX_EVENTS.ROOM.eq(anchor.room), MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT.isNull)
             .orderBy(MESSENGER_OUTBOX_EVENTS.PUBLICATION_ORDER)
@@ -78,10 +80,16 @@ class JooqOutboxClaimRepository(
                     unavailableEarlier.not(),
                 ).orderBy(MESSENGER_OUTBOX_EVENTS.PUBLICATION_ORDER).limit(limit).forUpdate(),
         )
-        return lease(picked, owner, minOf(leaseUntil, head.leaseUntil!!)).sortedBy { it.message.groupPublicationOrder }
+        return lease(picked, owner, minOf(leaseUntil, head.leaseUntil!!))
+            .sortedBy {
+                it.message.groupPublicationOrder
+            }
     }
 
-    private fun nextGroupEvent(room: Field<String?>, publicationOrder: Field<Long?>): Condition {
+    private fun nextGroupEvent(
+        room: Field<String?>,
+        publicationOrder: Field<Long?>,
+    ): Condition {
         val earlier = MESSENGER_OUTBOX_EVENTS.`as`("earlier")
         return DSL.notExists(
             DSL.selectOne().from(earlier).where(
@@ -114,29 +122,42 @@ class JooqOutboxClaimRepository(
                 MESSENGER_OUTBOX_EVENTS.ATTEMPTS,
                 previousLeaseUntil,
             )
-            .fetch { it.toClaimed(previousLeaseUntil) }
+            .fetch {
+                it.toModel(previousLeaseUntil)
+            }
     }
 
-    override fun complete(ids: Collection<EventId>, owner: String) {
-        if (ids.isEmpty()) return
+    override fun complete(
+        ids: Collection<EventId>,
+        owner: String,
+    ) {
+        if (ids.isEmpty()) {
+            return
+        }
         val updated = db.deleteFrom(MESSENGER_OUTBOX_EVENTS)
             .where(
                 MESSENGER_OUTBOX_EVENTS.ID.`in`(ids.map(EventId::value)),
                 MESSENGER_OUTBOX_EVENTS.LEASE_OWNER.eq(owner),
                 MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT.isNull,
             ).execute()
-        check(updated == ids.size) { "Expected to complete ${ids.size} outbox events, completed $updated" }
+        check(updated == ids.size) {
+            "Expected to complete ${ids.size} outbox events, completed $updated"
+        }
     }
 
     override fun backlog(): OutboxBacklog {
-        val row = db.select(DSL.count(), DSL.min(MESSENGER_OUTBOX_EVENTS.CREATED_AT))
+        val pending = DSL.count()
+        val oldestCreatedAt = DSL.min(MESSENGER_OUTBOX_EVENTS.CREATED_AT)
+        return db.select(pending, oldestCreatedAt)
             .from(MESSENGER_OUTBOX_EVENTS)
             .where(MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT.isNull)
-            .fetchSingle()
-        return OutboxBacklog(pending = row.value1().toLong(), oldestCreatedAt = row.value2())
+            .fetchSingle().toModel(pending, oldestCreatedAt)
     }
 
-    override fun oldestRowStates(now: OffsetDateTime, window: Int): OutboxRowStates {
+    override fun oldestRowStates(
+        now: OffsetDateTime,
+        window: Int,
+    ): OutboxRowStates {
         val oldest = db.select(
             MESSENGER_OUTBOX_EVENTS.ROOM,
             MESSENGER_OUTBOX_EVENTS.ROOM_KIND,
@@ -156,30 +177,50 @@ class JooqOutboxClaimRepository(
                 DSL.inline(OutboxRowState.CLAIMABLE.name),
             ).otherwise(DSL.inline(OutboxRowState.BLOCKED.name))
             .`as`("state")
-        val rows = db.select(state, DSL.count(), DSL.min(oldest.field(MESSENGER_OUTBOX_EVENTS.CREATED_AT)))
+        val count = DSL.count()
+        val oldestCreatedAt = DSL.min(oldest.field(MESSENGER_OUTBOX_EVENTS.CREATED_AT))
+        val rows = db.select(state, count, oldestCreatedAt)
             .from(oldest)
             .groupBy(state)
             .fetch()
         return OutboxRowStates(
-            rows = rows.associate { OutboxRowState.valueOf(it.value1()!!) to it.value2().toLong() },
-            oldestCreatedAt = rows.mapNotNull { row -> row.value3()?.let { OutboxRowState.valueOf(row.value1()!!) to it } }.toMap(),
+            rows = rows.associate {
+                OutboxRowState.valueOf(it.get(state)!!) to it.get(count).toLong()
+            },
+            oldestCreatedAt = rows.mapNotNull { row ->
+                row.get(oldestCreatedAt)
+                    ?.let {
+                        OutboxRowState.valueOf(row.get(state)!!) to it
+                    }
+            }.toMap(),
             window = window,
         )
     }
+
+    private fun Record.toModel(
+        pending: Field<Int>,
+        oldestCreatedAt: Field<OffsetDateTime>,
+    ): OutboxBacklog = OutboxBacklog(pending = get(pending).toLong(), oldestCreatedAt = get(oldestCreatedAt))
 
     private companion object {
         val PREVIOUS_LEASE_UNTIL: Field<OffsetDateTime?> = MESSENGER_OUTBOX_EVENTS.LEASE_UNTIL.`as`("previous_lease_until")
     }
 }
 
-private fun Record.toClaimed(previousLeaseUntil: Field<OffsetDateTime?>): ClaimedOutboxMessage {
+private fun Record.toModel(
+    previousLeaseUntil: Field<OffsetDateTime?>,
+): ClaimedOutboxMessage {
     val roomKind = get(MESSENGER_OUTBOX_EVENTS.ROOM_KIND)
     return ClaimedOutboxMessage(
         message = OutboxMessage(
             id = EventId(get(MESSENGER_OUTBOX_EVENTS.ID)!!),
             room = get(MESSENGER_OUTBOX_EVENTS.ROOM)!!,
             payload = get(MESSENGER_OUTBOX_EVENTS.PAYLOAD)!!.data(),
-            groupPublicationOrder = if (roomKind == RoomKind.GROUP) get(MESSENGER_OUTBOX_EVENTS.PUBLICATION_ORDER) else null,
+            groupPublicationOrder = if (roomKind == RoomKind.GROUP) {
+                get(MESSENGER_OUTBOX_EVENTS.PUBLICATION_ORDER)
+            } else {
+                null
+            },
             createdAt = get(MESSENGER_OUTBOX_EVENTS.CREATED_AT),
         ),
         attempt = get(MESSENGER_OUTBOX_EVENTS.ATTEMPTS)!!,

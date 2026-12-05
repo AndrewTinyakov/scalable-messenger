@@ -98,7 +98,9 @@ class ChatServiceTests
         fun `chat pages order by activity with deterministic ties and sends update activity transactionally`() {
             val owner = user("activity-owner")
             val peer = user("activity-peer")
-            val chats = (1..3).map { chatService.createGroup(UserId(owner), "Activity $it", listOf(peer).map(::UserId)) }
+            val chats = (1..3).map {
+                chatService.createGroup(UserId(owner), "Activity $it", listOf(peer).map(::UserId))
+            }
             db.update(CHAT_MEMBERS).set(CHAT_MEMBERS.JOINED_AT, OffsetDateTime.parse("2026-01-01T00:00:00Z"))
                 .where(CHAT_MEMBERS.USER_ID.eq(owner)).execute()
             db.update(CHATS).set(CHATS.LAST_ACTIVITY_AT, OffsetDateTime.parse("2026-02-01T00:00:00Z"))
@@ -106,7 +108,12 @@ class ChatServiceTests
             val first = chatService.list(UserId(owner), null, 1)
             val second = chatService.list(UserId(owner), first.nextCursor, 1)
             val third = chatService.list(UserId(owner), second.nextCursor, 1)
-            assertEquals(listOf(chats[1].id, chats[0].id, chats[2].id), (first.chats + second.chats + third.chats).map { it.id })
+            assertEquals(
+                listOf(chats[1].id, chats[0].id, chats[2].id),
+                (first.chats + second.chats + third.chats).map {
+                    it.id
+                },
+            )
             assertEquals(null, third.nextCursor)
             messageSendService.process(command(peer, newId(), "Latest", chat = chats[2].id))
             assertEquals(chats[2].id, chatService.list(UserId(owner), null, 1).chats.single().id)
@@ -128,7 +135,11 @@ class ChatServiceTests
             val peer = user("unread-peer")
             val chat = chatService.createGroup(UserId(owner), "Unread", listOf(peer).map(::UserId))
 
-            fun insert(after: Int, through: Int, sender: String) {
+            fun insert(
+                after: Int,
+                through: Int,
+                sender: String,
+            ) {
                 insertMessages(chat.id, sender, after, through)
                 db.update(CHATS).set(CHATS.NEXT_SEQUENCE, through + 1L).where(CHATS.ID.eq(chat.id)).execute()
             }
@@ -160,7 +171,9 @@ class ChatServiceTests
                 .set(CHAT_READ_PROGRESS.THROUGH_SEQUENCE, 257L)
                 .set(CHAT_READ_PROGRESS.READ_AT, DSL.currentOffsetDateTime()).execute()
             assertEquals(false, read().unreadCountCapped)
-            val listed = chatService.list(UserId(owner), null, 100).chats.single { it.id == chat.id }
+            val listed = chatService.list(UserId(owner), null, 100).chats.single {
+                it.id == chat.id
+            }
             assertEquals(read().unreadCount, listed.unreadCount)
         }
 
@@ -172,7 +185,9 @@ class ChatServiceTests
             assertEquals(null, chat.lastMessage)
             messageSendService.process(command(member, newId(), "Earlier", chat = chat.id))
             messageSendService.process(command(owner, newId(), "x".repeat(180), chat = chat.id))
-            val listed = chatService.list(UserId(owner), null, 100).chats.single { it.id == chat.id }
+            val listed = chatService.list(UserId(owner), null, 100).chats.single {
+                it.id == chat.id
+            }
             assertEquals(emptyList<Any>(), listed.members)
             assertEquals("summary-owner", listed.lastMessage!!.senderUsername)
             assertEquals("2", listed.lastMessage.sequence)
@@ -195,7 +210,9 @@ class ChatServiceTests
             db.update(CHATS).set(CHATS.CLEARED_THROUGH_SEQUENCE, 3L).where(CHATS.ID.eq(chat.id)).execute()
             assertEquals(null, chatService.get(ChatId(chat.id), UserId(owner)).lastMessage)
             chatMembershipService.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
-            assertThrows(ApiException::class.java) { chatService.get(ChatId(chat.id), UserId(member)) }
+            assertThrows(ApiException::class.java) {
+                chatService.get(ChatId(chat.id), UserId(member))
+            }
         }
 
         @Test
@@ -208,11 +225,21 @@ class ChatServiceTests
             messageSendService.process(command(member, newId(), "Second", chat = chat.id))
             db.update(CHATS).set(CHATS.DELETED_AT, DSL.currentOffsetDateTime()).where(CHATS.ID.eq(closed.id)).execute()
 
-            fun summary(viewer: String) =
+            fun summary(
+                viewer: String,
+            ) =
                 chatService.summaries(UserId(viewer), listOf(ChatId(chat.id), ChatId(closed.id), ChatId(newId())))
-            assertEquals(listOf(chat.id), summary(owner).map { it.id.value })
+            assertEquals(
+                listOf(chat.id),
+                summary(owner)
+                    .map {
+                        it.id.value
+                    },
+            )
 
-            fun matchesGet(viewer: String) {
+            fun matchesGet(
+                viewer: String,
+            ) {
                 val single = chatService.get(ChatId(chat.id), UserId(viewer))
                 val batched = summary(viewer).single().toResponse(members = emptyList())
                 assertEquals(single.lastSequence, batched.lastSequence)
@@ -232,12 +259,19 @@ class ChatServiceTests
             assertEquals(null, summary(member).single().lastMessage)
             chatMembershipService.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
             assertEquals(emptyList<Any>(), summary(member))
-            assertThrows(ApiException::class.java) { chatService.summaries(UserId(owner), emptyList()) }
+            assertThrows(ApiException::class.java) {
+                chatService.summaries(UserId(owner), emptyList())
+            }
             assertThrows(ApiException::class.java) {
                 chatService.summaries(UserId(owner), listOf(ChatId(chat.id), ChatId(chat.id)))
             }
             assertThrows(ApiException::class.java) {
-                chatService.summaries(UserId(owner), List(Chat.MAX_SUMMARY_LOOKUP_IDS + 1) { ChatId(newId()) })
+                chatService.summaries(
+                    UserId(owner),
+                    List(Chat.MAX_SUMMARY_LOOKUP_IDS + 1) {
+                        ChatId(newId())
+                    },
+                )
             }
         }
 
@@ -247,9 +281,14 @@ class ChatServiceTests
             val member = user("snapshot-chat-member")
             val chat = chatService.createGroup(UserId(owner), "Snapshot", listOf(member).map(::UserId))
             val removingRepository = object : ChatDirectoryRepository by chatDirectoryRepository {
-                override fun findMemberDetails(chatId: ChatId, userId: UserId): MemberChatDetails? {
+                override fun findMemberDetails(
+                    chatId: ChatId,
+                    userId: UserId,
+                ): MemberChatDetails? {
                     val snapshot = chatDirectoryRepository.findMemberDetails(chatId = chatId, userId = userId)
-                    concurrently { chatMembershipService.removeMember(chatId, UserId(owner), UserId(member)) }.join()
+                    concurrently {
+                        chatMembershipService.removeMember(chatId, UserId(owner), UserId(member))
+                    }.join()
                     return snapshot
                 }
             }
@@ -265,8 +304,15 @@ class ChatServiceTests
             val snapshot = concurrentReads.get(ChatId(chat.id), UserId(member))
 
             assertEquals(2, snapshot.memberCount)
-            assertEquals(setOf(owner, member), snapshot.members.map { it.id }.toSet())
-            assertThrows(ApiException::class.java) { chatService.get(ChatId(chat.id), UserId(member)) }
+            assertEquals(
+                setOf(owner, member),
+                snapshot.members.map {
+                    it.id
+                }.toSet(),
+            )
+            assertThrows(ApiException::class.java) {
+                chatService.get(ChatId(chat.id), UserId(member))
+            }
         }
 
         @Test
@@ -317,13 +363,22 @@ class ChatServiceTests
         @Test
         fun `multiple initial and added member chunks keep exact stored counts`() {
             val owner = user("chunk-owner")
-            val members = (1..501).map { user("chunk-initial-$it") }
-            val additions = (1..501).map { user("chunk-addition-$it") }
+            val members = (1..501).map {
+                user("chunk-initial-$it")
+            }
+            val additions = (1..501).map {
+                user("chunk-addition-$it")
+            }
 
             val chat = chatService.createGroup(UserId(owner), "Chunks", members.map(::UserId))
             assertEquals(502, chat.memberCount)
             assertEquals(50, chat.members.size)
-            assertEquals((members + owner).sorted().take(50), chat.members.map { it.id })
+            assertEquals(
+                (members + owner).sorted().take(50),
+                chat.members.map {
+                    it.id
+                },
+            )
 
             chatService.addMembers(ChatId(chat.id), UserId(owner), additions.map(::UserId))
 
@@ -342,10 +397,14 @@ class ChatServiceTests
             val chat = chatService.createGroup(UserId(owner), "Removal", listOf(member).map(::UserId))
             val chatId = ChatId(chat.id)
 
-            assertThrows(ApiException::class.java) { chatMembershipService.removeMember(chatId, UserId(owner), UserId(newId())) }
+            assertThrows(ApiException::class.java) {
+                chatMembershipService.removeMember(chatId, UserId(owner), UserId(newId()))
+            }
             assertEquals(2, chatService.get(chatId, UserId(owner)).memberCount)
             chatMembershipService.removeMember(chatId, UserId(owner), UserId(member))
-            assertThrows(ApiException::class.java) { chatMembershipService.removeMember(chatId, UserId(owner), UserId(member)) }
+            assertThrows(ApiException::class.java) {
+                chatMembershipService.removeMember(chatId, UserId(owner), UserId(member))
+            }
 
             assertEquals(1, chatService.get(chatId, UserId(owner)).memberCount)
             assertEquals(
@@ -360,8 +419,14 @@ class ChatServiceTests
             val member = user("remove-rollback-member")
             val chat = chatService.createGroup(UserId(owner), "Rollback removal", listOf(member).map(::UserId))
             val failingOutbox = object : OutboxRepository by outboxRepository {
-                override fun enqueue(messages: Collection<OutboxMessage>) {
-                    outboxRepository.enqueue(messages.map { it.copy(id = messages.first().id) })
+                override fun enqueue(
+                    messages: Collection<OutboxMessage>,
+                ) {
+                    outboxRepository.enqueue(
+                        messages.map {
+                            it.copy(id = messages.first().id)
+                        },
+                    )
                 }
             }
             val failing = ChatMembershipService(
@@ -372,7 +437,9 @@ class ChatServiceTests
                 chatOutbox = ChatOutbox(failingOutbox, mapper),
             )
 
-            assertThrows(RuntimeException::class.java) { failing.removeMember(ChatId(chat.id), UserId(owner), UserId(member)) }
+            assertThrows(RuntimeException::class.java) {
+                failing.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
+            }
 
             assertEquals(2, chatService.get(ChatId(chat.id), UserId(member)).memberCount)
             assertEquals(
@@ -390,7 +457,10 @@ class ChatServiceTests
             val removed = CountDownLatch(1)
             val release = CountDownLatch(1)
             val pausedRepository = object : GroupMembershipRepository by groupMembershipRepository {
-                override fun deleteMemberAndDecrementCount(chatId: ChatId, userId: UserId): Boolean {
+                override fun deleteMemberAndDecrementCount(
+                    chatId: ChatId,
+                    userId: UserId,
+                ): Boolean {
                     val result = groupMembershipRepository.deleteMemberAndDecrementCount(chatId = chatId, userId = userId)
                     removed.countDown()
                     check(release.await(10, TimeUnit.SECONDS))
@@ -405,12 +475,16 @@ class ChatServiceTests
                     userRepository = userRepository,
                     chatOutbox = ChatOutbox(outboxRepository, mapper),
                 )
-            val removal = concurrently { removing.removeMember(ChatId(chat.id), UserId(owner), UserId(member)) }
+            val removal = concurrently {
+                removing.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
+            }
             try {
                 assertTrue(removed.await(10, TimeUnit.SECONDS))
                 val addingStarted = CountDownLatch(1)
                 val addingRepository = object : ChatRepository by chatRepository {
-                    override fun findByIdForUpdate(chatId: ChatId): Chat? {
+                    override fun findByIdForUpdate(
+                        chatId: ChatId,
+                    ): Chat? {
                         addingStarted.countDown()
                         return chatRepository.findByIdForUpdate(chatId = chatId)
                     }
@@ -436,7 +510,12 @@ class ChatServiceTests
 
             val current = chatService.get(ChatId(chat.id), UserId(owner))
             assertEquals(2, current.memberCount)
-            assertEquals(setOf(owner, addition), current.members.map { it.id }.toSet())
+            assertEquals(
+                setOf(owner, addition),
+                current.members.map {
+                    it.id
+                }.toSet(),
+            )
         }
 
         @Test
@@ -453,12 +532,27 @@ class ChatServiceTests
             )
             val removals = (1..2).map {
                 concurrently {
-                    runCatching { removing.removeMember(ChatId(chat.id), UserId(owner), UserId(member)) }
+                    runCatching {
+                        removing.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
+                    }
                 }
-            }.map { it.get(10, TimeUnit.SECONDS) }
+            }
+                .map {
+                    it.get(10, TimeUnit.SECONDS)
+                }
 
-            assertEquals(1, removals.count { it.isSuccess })
-            assertEquals(1, removals.count { it.exceptionOrNull() is ApiException })
+            assertEquals(
+                1,
+                removals.count {
+                    it.isSuccess
+                },
+            )
+            assertEquals(
+                1,
+                removals.count {
+                    it.exceptionOrNull() is ApiException
+                },
+            )
             assertEquals(1, chatService.get(ChatId(chat.id), UserId(owner)).memberCount)
             assertEquals(
                 2,
@@ -476,7 +570,10 @@ class ChatServiceTests
             val release = CountDownLatch(1)
             val removalBackend = CompletableFuture<Int>()
             val paused = object : GroupMembershipRepository by groupMembershipRepository {
-                override fun deleteMemberAndDecrementCount(chatId: ChatId, userId: UserId): Boolean {
+                override fun deleteMemberAndDecrementCount(
+                    chatId: ChatId,
+                    userId: UserId,
+                ): Boolean {
                     val result = groupMembershipRepository.deleteMemberAndDecrementCount(chatId = chatId, userId = userId)
                     removalBackend.complete(db.fetchValue(postgresFunction("pg_backend_pid", SQLDataType.INTEGER))!!)
                     deleted.countDown()
@@ -491,7 +588,9 @@ class ChatServiceTests
                 userRepository = userRepository,
                 chatOutbox = ChatOutbox(outboxRepository, mapper),
             )
-            val removal = concurrently { removing.removeMember(ChatId(chat.id), UserId(owner), UserId(member)) }
+            val removal = concurrently {
+                removing.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
+            }
             try {
                 assertTrue(deleted.await(10, TimeUnit.SECONDS))
                 val send = concurrently {
@@ -503,7 +602,9 @@ class ChatServiceTests
                 val blockers = postgresFunction("pg_blocking_pids", SQLDataType.INTEGER.arrayDataType, pid)
                 val removalPid = DSL.inline(removalBackend.get(10, TimeUnit.SECONDS))
                 while (!db.fetchExists(statActivity, removalPid.eq(DSL.any(blockers)))) {
-                    check(System.nanoTime() < deadline) { "Send did not wait for the removal transaction" }
+                    check(System.nanoTime() < deadline) {
+                        "Send did not wait for the removal transaction"
+                    }
                     Thread.sleep(10)
                 }
                 release.countDown()
@@ -535,7 +636,9 @@ class ChatServiceTests
                 }
             }
             val observing = object : ChatRepository by chatRepository {
-                override fun findByIdForUpdate(chatId: ChatId): Chat? {
+                override fun findByIdForUpdate(
+                    chatId: ChatId,
+                ): Chat? {
                     removalStarted.countDown()
                     return chatRepository.findByIdForUpdate(chatId = chatId)
                 }
@@ -549,7 +652,9 @@ class ChatServiceTests
             )
             try {
                 assertTrue(locked.await(10, TimeUnit.SECONDS))
-                val removal = concurrently { removing.removeMember(ChatId(chat.id), UserId(owner), UserId(member)) }
+                val removal = concurrently {
+                    removing.removeMember(ChatId(chat.id), UserId(owner), UserId(member))
+                }
                 assertTrue(removalStarted.await(10, TimeUnit.SECONDS))
                 release.countDown()
                 assertEquals(CommandResult.SAVED, sending.get(10, TimeUnit.SECONDS))
@@ -588,7 +693,9 @@ class ChatServiceTests
         fun `concurrent group creation cannot exceed a users group capacity`() {
             val owner = user("group-capacity-owner")
             val member = user("group-capacity-member")
-            val seeded = (1..199).map { newId() }
+            val seeded = (1..199).map {
+                newId()
+            }
             db.batch(
                 seeded.map {
                     db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.NAME, CHATS.OWNER_ID, CHATS.MEMBER_COUNT)
@@ -606,12 +713,27 @@ class ChatServiceTests
                 concurrently {
                     ready.countDown()
                     check(ready.await(10, TimeUnit.SECONDS))
-                    runCatching { chatService.createGroup(UserId(owner), "Capacity $index", listOf(member).map(::UserId)) }
+                    runCatching {
+                        chatService.createGroup(UserId(owner), "Capacity $index", listOf(member).map(::UserId))
+                    }
                 }
-            }.map { it.get(10, TimeUnit.SECONDS) }
+            }
+                .map {
+                    it.get(10, TimeUnit.SECONDS)
+                }
 
-            assertEquals(1, attempts.count { it.isSuccess })
-            assertEquals(1, attempts.count { it.exceptionOrNull() is ApiException })
+            assertEquals(
+                1,
+                attempts.count {
+                    it.isSuccess
+                },
+            )
+            assertEquals(
+                1,
+                attempts.count {
+                    it.exceptionOrNull() is ApiException
+                },
+            )
             assertEquals(
                 mapOf(UserId(owner) to 200, UserId(member) to 200),
                 groupMembershipRepository.groupCountsByUser(userIds = listOf(UserId(owner), UserId(member))),
@@ -625,7 +747,9 @@ class ChatServiceTests
             val other = user("batch-group-other")
             val included = chatService.createGroup(UserId(owner), "Included", listOf(member).map(::UserId))
             val excluded = chatService.createGroup(UserId(owner), "Excluded", listOf(other).map(::UserId))
-            val memberChatIds = chatService.list(UserId(member), cursor = null, limit = 100).chats.map { it.id }
+            val memberChatIds = chatService.list(UserId(member), cursor = null, limit = 100).chats.map {
+                it.id
+            }
             assertTrue(included.id in memberChatIds)
             assertFalse(excluded.id in memberChatIds)
         }
@@ -699,7 +823,10 @@ class ChatServiceTests
             val notification = mapper.readTree(payload)
             assertEquals(
                 setOf("type", "version", "eventId", "room", "chatId", "seq"),
-                notification.properties().map { it.key }.toSet(),
+                notification.properties()
+                    .map {
+                        it.key
+                    }.toSet(),
             )
             assertEquals("1", notification.get("seq").stringValue())
             assertEquals(1, notification.get("version").intValue())
@@ -727,8 +854,14 @@ class ChatServiceTests
             val addition = user("add-rollback-new")
             val chat = chatService.createGroup(UserId(owner), "Rollback add", listOf(first).map(::UserId))
             val failingOutbox = object : OutboxRepository by outboxRepository {
-                override fun enqueue(messages: Collection<OutboxMessage>) {
-                    outboxRepository.enqueue(messages.map { it.copy(id = messages.first().id) })
+                override fun enqueue(
+                    messages: Collection<OutboxMessage>,
+                ) {
+                    outboxRepository.enqueue(
+                        messages.map {
+                            it.copy(id = messages.first().id)
+                        },
+                    )
                 }
             }
             val failing = ChatService(
@@ -745,7 +878,9 @@ class ChatServiceTests
             }
 
             assertEquals(2, chatService.get(ChatId(chat.id), UserId(owner)).memberCount)
-            assertThrows(ApiException::class.java) { chatService.get(ChatId(chat.id), UserId(addition)) }
+            assertThrows(ApiException::class.java) {
+                chatService.get(ChatId(chat.id), UserId(addition))
+            }
             assertEquals(
                 2,
                 db.fetchCount(MESSENGER_OUTBOX_EVENTS, eventChatId.eq(chat.id)),
@@ -769,16 +904,25 @@ class ChatServiceTests
         @Test
         fun `large group list returns an exact count and a bounded member preview`() {
             val owner = user("preview-owner")
-            val members = (1..60).map { user("preview-member-$it") }
+            val members = (1..60).map {
+                user("preview-member-$it")
+            }
             val chat = chatService.createGroup(UserId(owner), "Group", members.map(::UserId))
 
-            val listed = chatService.list(UserId(owner), null, 50).chats.first { it.id == chat.id }
+            val listed = chatService.list(UserId(owner), null, 50).chats.first {
+                it.id == chat.id
+            }
             val opened = chatService.get(ChatId(chat.id), UserId(owner))
 
             assertEquals(61, listed.memberCount)
             assertEquals(0, listed.members.size)
             assertEquals(50, opened.members.size)
-            assertEquals((members + owner).sorted().take(50), opened.members.map { it.id })
+            assertEquals(
+                (members + owner).sorted().take(50),
+                opened.members.map {
+                    it.id
+                },
+            )
             assertEquals(61, opened.memberCount)
         }
 
@@ -786,23 +930,37 @@ class ChatServiceTests
         fun `chat list cursor visits each chat once when join times tie`() {
             val owner = user("page-owner")
             val member = user("page-member")
-            val ids = (1..3).map { chatService.createGroup(UserId(owner), "Page $it", listOf(member).map(::UserId)).id }
+            val ids = (1..3).map {
+                chatService.createGroup(UserId(owner), "Page $it", listOf(member).map(::UserId)).id
+            }
             db.update(CHAT_MEMBERS).set(CHAT_MEMBERS.JOINED_AT, OffsetDateTime.parse("2026-09-26T10:00:00Z"))
                 .where(CHAT_MEMBERS.USER_ID.eq(owner)).execute()
 
             val first = chatService.list(UserId(owner), null, 2)
             val second = chatService.list(UserId(owner), first.nextCursor, 2)
 
-            assertEquals(ids.toSet(), (first.chats + second.chats).map { it.id }.toSet())
+            assertEquals(
+                ids.toSet(),
+                (first.chats + second.chats).map {
+                    it.id
+                }.toSet(),
+            )
             assertEquals(2, first.chats.size)
             assertEquals(1, second.chats.size)
             assertEquals(null, second.nextCursor)
         }
 
-        private fun activityAt(chatId: String): OffsetDateTime? =
+        private fun activityAt(
+            chatId: String,
+        ): OffsetDateTime? =
             db.select(CHATS.LAST_ACTIVITY_AT).from(CHATS).where(CHATS.ID.eq(chatId)).fetchSingle().value1()
 
-        private fun insertMessages(chatId: String, sender: String, from: Int, through: Int) {
+        private fun insertMessages(
+            chatId: String,
+            sender: String,
+            from: Int,
+            through: Int,
+        ) {
             val series = DSL.generateSeries(from, through).`as`("series", "sequence")
             val sequence = series.field(0, SQLDataType.BIGINT)!!
             db.insertInto(
@@ -826,7 +984,12 @@ class ChatServiceTests
                 ).execute()
         }
 
-        private fun hideMessages(chatId: String, user: String, after: Long, through: Long) {
+        private fun hideMessages(
+            chatId: String,
+            user: String,
+            after: Long,
+            through: Long,
+        ) {
             db.insertInto(
                 HIDDEN_MESSAGE_RANGES,
                 HIDDEN_MESSAGE_RANGES.CHAT_ID,

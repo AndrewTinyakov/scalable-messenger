@@ -3,7 +3,8 @@ package com.andrewtinyakov.messenger.infrastructure.outbox.monitoring
 enum class OutboxClaimTrigger(
     val metricValue: String,
 ) {
-    CONNECTED("connected"),
+    STARTED("started"),
+    RETRY("retry"),
     NOTIFIED("notified"),
     POLL("poll"),
     CONTINUED("continued"),

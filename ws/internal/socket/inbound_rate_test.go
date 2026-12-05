@@ -37,6 +37,7 @@ func TestInboundRateChargesFramesAndBytes(t *testing.T) {
 }
 
 func TestReaderPacesInlineFramesBeforeHandlingThem(t *testing.T) {
+	const frames = 14
 	sessionID := strings.Repeat("a", 64)
 	joined := make(chan struct{}, 1)
 	rooms := &sessionRooms{join: func(roomregistry.Recipient) { joined <- struct{}{} }}
@@ -44,10 +45,10 @@ func TestReaderPacesInlineFramesBeforeHandlingThem(t *testing.T) {
 		return grpcauth.Session{UserID: sessionTestUser, DeviceID: "device", SessionID: sessionID}, nil
 	})
 	server.config.InboundFrameRate = 10
+	server.config.QueueItems = frames + 1
 	server.config.MaxFrameBytes = 4096
 	socket := dialSessionSocket(t, http.HandlerFunc(server.upgrade), testWSToken(secret, sessionID))
 	<-joined
-	const frames = 14
 	started := time.Now()
 	for range frames {
 		if err := socket.WriteMessage(websocket.TextMessage, []byte(`{"type":"dismissed","version":1,"chatId":"`+sessionTestUser+`","sequence":"0"}`)); err != nil {

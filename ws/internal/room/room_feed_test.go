@@ -233,3 +233,60 @@ func waitRoomEvent(t *testing.T, events <-chan protocol.Event) protocol.Event {
 		return protocol.Event{}
 	}
 }
+
+type gatedResubscribeStore struct {
+	*restartStore
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (store *gatedResubscribeStore) Subscribe(ctx context.Context, room string) (roomFeed, error) {
+	store.mu.Lock()
+	resubscribing := store.subscribeCalls > 0
+	store.mu.Unlock()
+	if resubscribing {
+		close(store.entered)
+		<-store.release
+	}
+	return store.restartStore.Subscribe(ctx, room)
+}
+
+func TestJoinDuringFeedOutageWaitsForTheRecoveredFeed(t *testing.T) {
+	first := &restartFeed{results: make(chan feedResult, 1)}
+	second := &restartFeed{results: make(chan feedResult)}
+	store := &gatedResubscribeStore{restartStore: &restartStore{feeds: []roomFeed{first, second}}, entered: make(chan struct{}), release: make(chan struct{})}
+	rooms := newRooms(store, slog.New(slog.NewTextHandler(io.Discard, nil)), 8, 8, 4096, time.Second, monitoring.New(prometheus.NewRegistry()))
+	t.Cleanup(rooms.Close)
+	existing := &eventSink{events: make(chan protocol.Event, 8)}
+	if err := rooms.Join(context.Background(), existing, "group:chat", "chat", "epoch", "1-0"); err != nil {
+		t.Fatal(err)
+	}
+	if event := waitRoomEvent(t, existing.events); event.Type != protocol.EventSubscribed {
+		t.Fatalf("first event = %q, want subscribed", event.Type)
+	}
+	first.results <- feedResult{err: errors.New("feed disconnected")}
+	if event := waitRoomEvent(t, existing.events); event.Type != protocol.EventRecoveryFailed {
+		t.Fatalf("outage event = %q, want recovery_failed", event.Type)
+	}
+	<-store.entered
+	late := &eventSink{events: make(chan protocol.Event, 8)}
+	joined := make(chan error, 1)
+	go func() { joined <- rooms.Join(context.Background(), late, "group:chat", "chat", "epoch", "1-0") }()
+	select {
+	case err := <-joined:
+		t.Fatalf("join completed on the failed feed generation with %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(store.release)
+	if err := <-joined; err != nil {
+		t.Fatal(err)
+	}
+	var lateEvents []string
+	for range 3 {
+		event := waitRoomEvent(t, late.events)
+		lateEvents = append(lateEvents, string(event.Type)+":"+event.EventID)
+	}
+	if want := []string{"message_saved:event-2", "message_saved:event-3", "subscribed:"}; !reflect.DeepEqual(lateEvents, want) {
+		t.Fatalf("late join events = %v, want %v", lateEvents, want)
+	}
+}

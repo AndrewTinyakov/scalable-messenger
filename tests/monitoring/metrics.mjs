@@ -4,26 +4,22 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const histogramSeries = ['', '_bucket', '_sum', '_count'];
-const units = ['', '_seconds', '_bytes', '_rows', '_messages', '_items', '_entries', '_events'];
-const micrometerSeries = {
-  Counter: ['_total'],
-  Timer: ['_seconds_bucket', '_seconds_count', '_seconds_sum', '_seconds_max'],
-  Gauge: units,
-  DistributionSummary: units.flatMap((unit) => ['_bucket', '_count', '_sum', '_max'].map((series) => `${unit}${series}`)),
-};
-const micrometerRegistrations = {
+const classicHistogram = ['_bucket', '_sum', '_count'];
+const goSeries = { Counter: [''], Gauge: [''], Histogram: classicHistogram, Summary: ['', '_sum', '_count'] };
+const exporterSeries = { COUNTER: [''], GAUGE: [''], HISTOGRAM: classicHistogram, DURATION: ['_milliseconds'], LABEL: [], DISCARD: [] };
+const registrationKinds = {
   'Counter.builder': 'Counter',
-  describedCounter: 'Counter',
-  '.counter': 'Counter',
   'Timer.builder': 'Timer',
-  histogram: 'Timer',
-  'metrics.record': 'Timer',
   'Gauge.builder': 'Gauge',
   'DistributionSummary.builder': 'DistributionSummary',
+  '.counter': 'Counter',
+  describedCounter: 'Counter',
+  histogram: 'Timer',
+  'metrics.record': 'Timer',
 };
-const micrometerCall = new RegExp(
-  `(${Object.keys(micrometerRegistrations).map((call) => call.replace('.', '\\.')).join('|')})\\(\\s*(?:registry\\s*,\\s*)?(?:"(messenger\\.[a-z0-9_.]+)"|([A-Z][A-Z0-9_]*))`,
+const helperDefinitions = { describedCounter: 'describedCounter', histogram: 'histogram', 'metrics.record': 'record' };
+const registrationCall = new RegExp(
+  `(${Object.keys(registrationKinds).map((call) => call.replace('.', '\\.')).join('|')})\\(\\s*(?:registry\\s*,\\s*)?(?:"(messenger\\.[a-z0-9_.]+)"|([A-Z][A-Z0-9_]*))`,
   'g',
 );
 
@@ -35,37 +31,64 @@ function read(path) {
   return readFileSync(`${root}${path}`, 'utf8');
 }
 
+function configuredHistograms() {
+  const names = [];
+  for (const path of tracked('kotlin/*/src/main/resources/application.yaml')) {
+    const distribution = parse(read(path))?.management?.metrics?.distribution ?? {};
+    names.push(...Object.keys(distribution['percentiles-histogram'] ?? {}), ...Object.keys(distribution.slo ?? {}));
+  }
+  return names;
+}
+
+function micrometerSeries(name, kind, chain, histograms) {
+  const baseUnit = kind === 'Timer' ? 'seconds' : chain.match(/\.baseUnit\("([a-z]+)"\)/)?.[1];
+  const unit = baseUnit && !name.endsWith(`.${baseUnit}`) ? `_${baseUnit}` : '';
+  const histogram = /publishPercentileHistogram|serviceLevelObjectives/.test(chain) ||
+    histograms.some((configured) => name === configured || name.startsWith(`${configured}.`));
+  switch (kind) {
+    case 'Counter':
+      return [`${unit}_total`];
+    case 'Gauge':
+      return [unit];
+    default:
+      return ['_count', '_sum', '_max', ...(histogram ? ['_bucket'] : [])].map((series) => `${unit}${series}`);
+  }
+}
+
 export function registeredMetrics() {
   const series = new Set();
   const add = (name, suffixes) => suffixes.forEach((suffix) => series.add(`${name}${suffix}`));
   for (const path of tracked('ws/internal/*.go', 'ws/cmd/*.go').filter((path) => !path.endsWith('_test.go'))) {
-    const text = read(path);
-    const typed = new Set();
-    for (const [, kind, name] of text.matchAll(/New(Counter|Gauge|Histogram|Summary)(?:Vec|Func)?\(\s*prometheus\.\w+Opts\{[^}]*?Name:\s*"(messenger_[a-z0-9_]+)"/g)) {
-      typed.add(name);
-      add(name, kind === 'Histogram' ? histogramSeries : kind === 'Summary' ? ['', '_sum', '_count'] : ['']);
-    }
-    for (const [, name] of text.matchAll(/"(messenger_[a-z0-9_]+)"/g)) {
-      if (!typed.has(name)) {
-        add(name, ['']);
-      }
+    for (const [, kind, name] of read(path).matchAll(/New(Counter|Gauge|Histogram|Summary)(?:Vec|Func)?\(\s*prometheus\.\w+Opts\{[^}]*?Name:\s*"(messenger_[a-z0-9_]+)"/g)) {
+      add(name, goSeries[kind]);
     }
   }
-  for (const path of tracked('kotlin/*/src/main/*.kt')) {
-    const text = read(path);
+  const kotlin = tracked('kotlin/*/src/main/*.kt').map(read);
+  const histograms = configuredHistograms();
+  const helperChains = Object.fromEntries(Object.entries(helperDefinitions).map(([call, definition]) => {
+    const pattern = new RegExp(`fun (?:MeterRegistry\\.)?${definition}\\(`);
+    const source = kotlin.find((text) => pattern.test(text) && /Timer|Counter/.test(text)) ?? '';
+    const start = source.search(pattern);
+    return [call, start < 0 ? '' : source.slice(start, start + 800)];
+  }));
+  for (const text of kotlin) {
     const constants = new Map([...text.matchAll(/const val ([A-Z][A-Z0-9_]*) = "(messenger\.[a-z0-9_.]+)"/g)].map(([, name, value]) => [name, value]));
-    for (const [, call, literal, constant] of text.matchAll(micrometerCall)) {
+    for (const match of text.matchAll(registrationCall)) {
+      const [, call, literal, constant] = match;
       const name = literal ?? constants.get(constant);
       if (name) {
-        add(name.replaceAll('.', '_'), micrometerSeries[micrometerRegistrations[call]]);
+        const end = text.indexOf('.register(', match.index);
+        const inline = text.slice(match.index, end < 0 ? match.index + 600 : end);
+        add(name.replaceAll('.', '_'), micrometerSeries(name, registrationKinds[call], helperChains[call] ?? inline, histograms));
       }
     }
   }
   for (const [query, { metrics = [] }] of Object.entries(parse(read('deploy/postgres-exporter/queries.yaml')))) {
     for (const [column, { usage }] of metrics.flatMap(Object.entries)) {
-      if (usage !== 'LABEL') {
-        add(`${query}_${column}`, usage === 'HISTOGRAM' ? histogramSeries : ['']);
+      if (!(usage in exporterSeries)) {
+        throw new Error(`deploy/postgres-exporter/queries.yaml: ${query}.${column} uses unsupported usage ${usage}`);
       }
+      add(`${query}_${column}`, exporterSeries[usage]);
     }
   }
   return series;

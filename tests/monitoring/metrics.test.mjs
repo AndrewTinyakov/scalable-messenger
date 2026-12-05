@@ -21,6 +21,10 @@ test('queried series must match the registered meter type', () => {
     ['messenger_history_body_bytes_total', ['b.json']],
     ['messenger_scheduling_enabled_total', ['b.json']],
     ['messenger_outbox_publish_seconds_bucket', ['b.json']],
+    ['messenger_commands_dead_seconds_bucket', ['b.json']],
+    ['messenger_read_cleanup_backlog_bytes', ['b.json']],
+    ['messenger_read_cleanup_oldest_age', ['b.json']],
+    ['messenger_ws_command_queue_wait_seconds', ['b.json']],
   ]);
   assert.deepEqual(unregisteredMetrics(queried, registered), [
     'messenger_ws_connectionz in a.json',
@@ -29,5 +33,9 @@ test('queried series must match the registered meter type', () => {
     'messenger_history_body_bytes_total in b.json',
     'messenger_scheduling_enabled_total in b.json',
     'messenger_outbox_publish_seconds_bucket in b.json',
+    'messenger_commands_dead_seconds_bucket in b.json',
+    'messenger_read_cleanup_backlog_bytes in b.json',
+    'messenger_read_cleanup_oldest_age in b.json',
+    'messenger_ws_command_queue_wait_seconds in b.json',
   ]);
 });

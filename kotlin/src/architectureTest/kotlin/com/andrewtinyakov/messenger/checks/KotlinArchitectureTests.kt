@@ -187,7 +187,7 @@ class KotlinArchitectureTests {
                 val module = clazz.containingFile.relativePath().split('/')[1]
                 val parts = clazz.containingFile.packageParts.orEmpty()
                 val feature = parts.take(
-                    if (parts.firstOrNull() == "infrastructure") {
+                    if (parts.firstOrNull() in setOf("infrastructure", "shared")) {
                         2
                     } else {
                         1

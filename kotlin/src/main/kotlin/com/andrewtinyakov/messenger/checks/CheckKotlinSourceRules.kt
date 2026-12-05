@@ -12,8 +12,10 @@ import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtPsiUtil
@@ -107,10 +109,18 @@ internal class KotlinSourceRules : AutoCloseable {
 
     private fun KtParameter.isRawIdentifier(): Boolean {
         val parameterName = name ?: return false
-        val type = typeReference?.text?.replace(WHITESPACE, "")?.replace(KOTLIN_PACKAGE, "") ?: return false
+        val type = typeReference?.text?.replace(WHITESPACE, "")?.replace(KOTLIN_PACKAGE, "")?.replace("?", "") ?: return false
         val owner = ownerFunction as? KtNamedFunction ?: return false
-        val exposed = !owner.isLocal && !owner.hasModifier(KtTokens.PRIVATE_KEYWORD)
-        return exposed && IDENTIFIER_NAME.matches(parameterName) && type in RAW_IDENTIFIER_TYPES
+        return owner.isExposed() && IDENTIFIER_NAME.matches(parameterName) && type in RAW_IDENTIFIER_TYPES
+    }
+
+    private fun KtNamedFunction.isExposed(): Boolean {
+        val enclosing = generateSequence(PsiTreeUtil.getParentOfType(this, KtClassOrObject::class.java)) {
+            PsiTreeUtil.getParentOfType(it, KtClassOrObject::class.java)
+        }
+        return !isLocal && !hasModifier(KtTokens.PRIVATE_KEYWORD) && enclosing.none {
+            it.isLocal || it.hasModifier(KtTokens.PRIVATE_KEYWORD) || (it is KtObjectDeclaration && it.isObjectLiteral())
+        }
     }
 
     private fun violation(
@@ -132,6 +142,6 @@ internal class KotlinSourceRules : AutoCloseable {
         val IDENTIFIER_NAME = Regex("""(id|ids|[a-z][A-Za-z]*Ids?)""")
         val WHITESPACE = Regex("""\s+""")
         val KOTLIN_PACKAGE = Regex("""kotlin\.(collections\.)?""")
-        val RAW_IDENTIFIER_TYPES = setOf("String", "String?", "List<String>", "Set<String>", "Collection<String>")
+        val RAW_IDENTIFIER_TYPES = setOf("String", "List<String>", "Set<String>", "Collection<String>")
     }
 }

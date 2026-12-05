@@ -77,8 +77,15 @@ class KotlinSourceRulesTests {
                     >,
                 ) {
                     fun row(messageId: String) = messageId
+                    object {
+                        fun hidden(chatId: String) = chatId
+                    }
                     rows.map { chatId: String -> chatId }
                 }
+                fun nullable(memberIds: List<kotlin.String>?, deviceIds: Set<String?>) = Unit
+            }
+            private class Rows {
+                fun read(chatId: String) = chatId
             }
             """.trimIndent()
 
@@ -88,6 +95,8 @@ class KotlinSourceRulesTests {
                 "$REPOSITORY:2:30: use the typed ID for memberIds, converting at the transport boundary",
                 "$REPOSITORY:5:9: use the typed ID for userId, converting at the transport boundary",
                 "$REPOSITORY:6:9: use the typed ID for deviceIds, converting at the transport boundary",
+                "$REPOSITORY:16:18: use the typed ID for memberIds, converting at the transport boundary",
+                "$REPOSITORY:16:51: use the typed ID for deviceIds, converting at the transport boundary",
             ),
             violations(REPOSITORY, source),
         )

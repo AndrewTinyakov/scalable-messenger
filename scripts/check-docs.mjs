@@ -14,9 +14,10 @@ const placementMessage =
   'markdown lives in README.md, AGENTS.md, CONTEXT.md, docs/adr, docs/benchmarks, the operator guides or a directory README; record decisions as an ADR and keep research notes and reports out of the repository'
 const machinePath = /(^|[\s(`'"<])(file:\/\/|\/Users\/|\/home\/|\/tmp\/|\/private\/var\/)/
 const adrStatus = /^Status: (proposed|accepted|superseded)\b/m
-const fencedBlock = /^```[\s\S]*?^```/gm
+const fencedBlock = /^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?^ {0,3}\1\2*[ \t]*$/gm
+const indentedBlock = /(^|\n[ \t]*\n)((?:(?: {4}|\t)[^\n]*(?:\n|$))+)/g
 const inlineCode = /`[^`\n]*`/g
-const markdownLink = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gm
+const markdownLink = /!?\[[^\]]*\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))/gm
 const external = /^([a-z][a-z0-9+.-]*:|#)/i
 
 function blank(text, pattern) {
@@ -37,9 +38,9 @@ export function checkDocs(files, read, exists) {
     if (!placements.some((pattern) => pattern.test(path))) {
       violations.push(`${path}: ${placementMessage}`)
     }
-    const withoutFences = blank(text, fencedBlock)
+    const withoutFences = blank(blank(text, fencedBlock), indentedBlock)
     for (const match of blank(withoutFences, inlineCode).matchAll(markdownLink)) {
-      const target = match[1] ?? match[2] ?? match[3]
+      const target = match[1] ?? match[2] ?? match[3] ?? match[4]
       const at = `${path}:${location(text, match.index)}`
       if (machinePath.test(` ${target}`)) {
         violations.push(`${at}: link to a repository-relative path instead of the machine-local ${target}`)

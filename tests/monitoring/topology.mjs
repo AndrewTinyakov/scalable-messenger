@@ -12,16 +12,24 @@ function resolveVariables(value, env) {
 }
 
 function serviceNetworks(service) {
-  return new Set(Array.isArray(service.networks) ? service.networks : Object.keys(service.networks ?? { default: null }));
+  return Array.isArray(service.networks) ? service.networks : Object.keys(service.networks ?? { default: null });
 }
 
 function composeHosts(compose, env) {
   const hosts = new Map();
+  const own = (host, owner) => hosts.set(host, [...(hosts.get(host) ?? []), owner]);
   for (const [name, service] of Object.entries(compose.services)) {
     const replicas = Number(resolveVariables(service.deploy?.replicas ?? 1, env));
-    const aliases = Array.isArray(service.networks) ? [] : Object.values(service.networks ?? {}).flatMap((network) => network?.aliases ?? []);
-    for (const host of [name, service.hostname, ...aliases].filter(Boolean)) {
-      hosts.set(host, { replicas, networks: serviceNetworks(service) });
+    const networks = serviceNetworks(service);
+    for (const host of [name, service.hostname].filter(Boolean)) {
+      own(host, { replicas, networks: new Set(networks) });
+    }
+    if (!Array.isArray(service.networks)) {
+      for (const [network, settings] of Object.entries(service.networks ?? {})) {
+        for (const alias of settings?.aliases ?? []) {
+          own(alias, { replicas, networks: new Set([network]) });
+        }
+      }
     }
   }
   return hosts;
@@ -31,38 +39,53 @@ function hostOf(target) {
   return target.replace(/^[a-z]+:\/\//, '').replace(/:\d+$/, '');
 }
 
-function shareNetwork(first, second) {
-  return [...first.networks].some((network) => second.networks.has(network));
+function visibleOwners(hosts, name, viewer) {
+  return (hosts.get(name) ?? []).filter((owner) => [...owner.networks].some((network) => viewer.networks.has(network)));
+}
+
+function literalRelay(rule) {
+  return !rule.source_labels && !rule.regex && !String(rule.replacement).includes('$');
 }
 
 export function expectedScrapeTargets({ compose = readYaml('compose.yaml'), prometheus = readYaml('deploy/prometheus/prometheus.yaml'), env = process.env } = {}) {
   const hosts = composeHosts(compose, env);
-  const scraper = hosts.get('prometheus');
+  const [scraper] = hosts.get('prometheus');
   const expected = {};
   const unknownHosts = [];
   const unreachable = [];
+  const unsupported = [];
+  const resolve = (job, name, viewer, viewerName) => {
+    if (!hosts.has(name)) {
+      unknownHosts.push(`${job}: ${name}`);
+      return [];
+    }
+    const owners = visibleOwners(hosts, name, viewer);
+    if (owners.length === 0) {
+      unreachable.push(`${job}: ${viewerName} cannot reach ${name}`);
+    }
+    return owners;
+  };
   for (const job of prometheus.scrape_configs) {
-    const relay = (job.relabel_configs ?? []).find((rule) => rule.target_label === '__address__' && rule.replacement);
-    const relayHost = relay ? hosts.get(hostOf(relay.replacement)) : undefined;
-    if (relay && !relayHost) {
-      unknownHosts.push(`${job.job_name}: ${hostOf(relay.replacement)}`);
+    const rewrites = (job.relabel_configs ?? []).filter((rule) => rule.target_label === '__address__');
+    for (const rule of rewrites.filter((rule) => !literalRelay(rule))) {
+      unsupported.push(`${job.job_name}: describe the __address__ rewrite to the topology check or replace it with an unconditional literal relay`);
     }
-    if (relayHost && !shareNetwork(scraper, relayHost)) {
-      unreachable.push(`${job.job_name}: prometheus cannot reach ${hostOf(relay.replacement)}`);
-    }
-    const staticHosts = (job.static_configs ?? []).flatMap((config) => config.targets).map(hostOf);
-    const dnsHosts = (job.dns_sd_configs ?? []).flatMap((config) => config.names);
-    for (const name of [...staticHosts, ...dnsHosts].filter((name) => name !== 'localhost')) {
-      const host = hosts.get(name);
-      if (!host) {
-        unknownHosts.push(`${job.job_name}: ${name}`);
-      } else if (relayHost ? !shareNetwork(relayHost, host) : !shareNetwork(scraper, host)) {
-        unreachable.push(`${job.job_name}: ${relay ? hostOf(relay.replacement) : 'prometheus'} cannot reach ${name}`);
+    const relay = rewrites.find(literalRelay);
+    const relayName = relay && hostOf(relay.replacement);
+    const [relayHost] = relay ? resolve(job.job_name, relayName, scraper, 'prometheus') : [];
+    for (const name of (job.static_configs ?? []).flatMap((config) => config.targets).map(hostOf).filter((name) => name !== 'localhost')) {
+      if (relayHost) {
+        resolve(job.job_name, name, relayHost, relayName);
+      } else if (!relay) {
+        resolve(job.job_name, name, scraper, 'prometheus');
       }
     }
-    expected[job.job_name] = staticHosts.length + dnsHosts.reduce((count, name) => count + (hosts.get(name)?.replicas ?? 0), 0);
+    const staticCount = (job.static_configs ?? []).flatMap((config) => config.targets).length;
+    const dnsCount = (job.dns_sd_configs ?? []).flatMap((config) => config.names)
+      .reduce((count, name) => count + resolve(job.job_name, name, scraper, 'prometheus').reduce((sum, owner) => sum + owner.replicas, 0), 0);
+    expected[job.job_name] = staticCount + dnsCount;
   }
-  return { expected, unknownHosts, unreachable };
+  return { expected, unknownHosts, unreachable, unsupported };
 }
 
 export function minimumScrapeTargets(rules = readYaml('deploy/prometheus/alerts.yaml')) {

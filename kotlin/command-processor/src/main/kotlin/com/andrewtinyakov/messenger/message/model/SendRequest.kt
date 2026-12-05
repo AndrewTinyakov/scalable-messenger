@@ -43,6 +43,7 @@ internal data class SendRequest(
         get() = when {
             body.isBlank() -> SendRejectionReason.EMPTY_BODY
             body.codePointCount(0, body.length) > Message.MAX_BODY_LENGTH -> SendRejectionReason.BODY_TOO_LONG
+            forwardSource == null && !Message.isStorable(body) -> SendRejectionReason.PROCESSING_FAILED
             else -> null
         }
 }

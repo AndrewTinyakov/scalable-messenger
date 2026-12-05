@@ -105,6 +105,29 @@ class MessageFeatureHttpTests
         }
 
         @Test
+        fun `HTTP edit with an embedded NUL fails field validation and writes no version or chat sequence`() {
+            val owner = account()
+            val chat = chats.createGroup(UserId(owner.first), "HTTP NUL edit", listOf(UserId(account().first))).id
+            sends.process(command(owner.first, newId(), "original", chat = chat))
+            val id = mapper.readTree(request("/$chat/messages", owner.second).body()).path("messages").first().path("id").stringValue()
+
+            val rejected = request("/$chat/messages/$id", owner.second, "PATCH", """{"body":"bad\u0000body","expectedVersion":"1"}""")
+
+            assertEquals(400, rejected.statusCode(), rejected.body())
+            val problem = mapper.readTree(rejected.body())
+            assertEquals("VALIDATION_FAILED", problem.path("code").stringValue())
+            assertEquals("body", problem.path("errors").first().path("field").stringValue())
+            val unchanged = mapper.readTree(request("/$chat/messages", owner.second).body())
+            assertEquals("1", unchanged.path("snapshotSequence").stringValue())
+            assertEquals("original", unchanged.path("messages").first().path("body").stringValue())
+            assertEquals("1", unchanged.path("messages").first().path("messageVersion").stringValue())
+            val edited = request("/$chat/messages/$id", owner.second, "PATCH", """{"body":"edited","expectedVersion":"1"}""")
+            assertEquals(200, edited.statusCode(), edited.body())
+            assertEquals("2", mapper.readTree(edited.body()).path("messageVersion").stringValue())
+            assertEquals("2", mapper.readTree(request("/$chat/messages", owner.second).body()).path("snapshotSequence").stringValue())
+        }
+
+        @Test
         fun `HTTP changes page whole mutation batches and checks cursors against chat sequence`() {
             val owner = account()
             val member = account()

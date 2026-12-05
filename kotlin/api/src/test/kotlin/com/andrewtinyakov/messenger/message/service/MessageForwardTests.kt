@@ -37,7 +37,7 @@ class MessageForwardTests
             mutations.edit(ChatId(source), UserId(author), MessageId(original), "edited body", 1L)
             assertEquals(
                 CommandResult.SAVED,
-                sends.process(forward(relay, target, source, original, "stale client copy")),
+                sends.process(forward(relay, target, source, original, "stale client\u0000copy")),
             )
             val copied = history.messages(ChatId(target), UserId(reader), null, null, 10).messages.single()
             assertEquals("edited body", copied.body)

@@ -22,7 +22,10 @@ internal class OutboxWakeupListener(
     private val thread = Thread.ofPlatform().name("outbox-listener").daemon(true).unstarted(::run)
     private val watchdog = ScheduledThreadPoolExecutor(1) { task ->
         Thread.ofPlatform().name("outbox-listener-watchdog").daemon(true).unstarted(task)
-    }.apply { removeOnCancelPolicy = true }
+    }
+        .apply {
+            removeOnCancelPolicy = true
+        }
     private val readDeadline = properties.pollInterval + properties.listenTimeout.multipliedBy(2)
 
     private val state = AtomicReference<OutboxListenerState>(OutboxListenerState.Disconnected)
@@ -35,7 +38,9 @@ internal class OutboxWakeupListener(
     }
 
     fun stop() {
-        (state.getAndSet(OutboxListenerState.Stopping) as? OutboxListenerState.Connected)?.let { abort(it.connection) }
+        (state.getAndSet(OutboxListenerState.Stopping) as? OutboxListenerState.Connected)?.let {
+            abort(it.connection)
+        }
         thread.interrupt()
         var interrupted = false
         while (thread.isAlive) {
@@ -46,26 +51,31 @@ internal class OutboxWakeupListener(
             }
         }
         watchdog.shutdownNow()
-        if (interrupted) Thread.currentThread().interrupt()
+        if (interrupted) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     private fun run() {
         while (!stopping) {
             try {
-                connections.open().use { opened ->
-                    val attached = OutboxListenerState.Connected(opened)
-                    if (state.compareAndSet(OutboxListenerState.Disconnected, attached)) {
-                        try {
-                            listen(opened)
-                        } finally {
-                            state.compareAndSet(attached, OutboxListenerState.Disconnected)
+                connections.open()
+                    .use { opened ->
+                        val attached = OutboxListenerState.Connected(opened)
+                        if (state.compareAndSet(OutboxListenerState.Disconnected, attached)) {
+                            try {
+                                listen(opened)
+                            } finally {
+                                state.compareAndSet(attached, OutboxListenerState.Disconnected)
+                            }
                         }
                     }
-                }
             } catch (_: InterruptedException) {
                 return
             } catch (error: Exception) {
-                if (stopping) return
+                if (stopping) {
+                    return
+                }
                 logger.warn("Outbox listen connection failed; claims continue on the poll interval", error)
                 try {
                     Thread.sleep(properties.pollInterval)
@@ -76,7 +86,9 @@ internal class OutboxWakeupListener(
         }
     }
 
-    private fun listen(connection: Connection) {
+    private fun listen(
+        connection: Connection,
+    ) {
         bounded(connection) {
             connection.autoCommit = true
             PostgresStatements.execute(connection, PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL)))
@@ -86,18 +98,29 @@ internal class OutboxWakeupListener(
         val validationSeconds = properties.listenTimeout.toSeconds().toInt()
         var verifiedAt = System.nanoTime()
         while (!stopping) {
-            val notifications = bounded(connection) { postgres.getNotifications(properties.pollInterval.toMillis().toInt()) }
+            val notifications = bounded(connection) {
+                postgres.getNotifications(properties.pollInterval.toMillis().toInt())
+            }
             if (!notifications.isNullOrEmpty()) {
                 wakeup.signal()
                 verifiedAt = System.nanoTime()
             } else if (Duration.ofNanos(System.nanoTime() - verifiedAt) >= properties.listenTimeout && !stopping) {
-                check(bounded(connection) { connection.isValid(validationSeconds) }) { "Outbox listen connection stopped responding" }
+                check(
+                    bounded(connection) {
+                        connection.isValid(validationSeconds)
+                    },
+                ) {
+                    "Outbox listen connection stopped responding"
+                }
                 verifiedAt = System.nanoTime()
             }
         }
     }
 
-    private fun <T> bounded(connection: Connection, action: () -> T): T {
+    private fun <T> bounded(
+        connection: Connection,
+        action: () -> T,
+    ): T {
         val deadline = watchdog.schedule({ abort(connection) }, readDeadline.toMillis(), TimeUnit.MILLISECONDS)
         try {
             return action()
@@ -106,7 +129,9 @@ internal class OutboxWakeupListener(
         }
     }
 
-    private fun abort(connection: Connection) {
+    private fun abort(
+        connection: Connection,
+    ) {
         try {
             connection.abort(Runnable::run)
         } catch (error: SQLException) {

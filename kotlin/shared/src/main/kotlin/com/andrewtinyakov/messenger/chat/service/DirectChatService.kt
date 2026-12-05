@@ -16,14 +16,24 @@ class DirectChatService(
     private val directChatOutbox: DirectChatOutbox,
     private val userRepository: UserRepository,
 ) {
-    fun findBetween(userId: UserId, recipientId: UserId): ChatId? =
+    fun findBetween(
+        userId: UserId,
+        recipientId: UserId,
+    ): ChatId? =
         chatRepository.findByDirectKey(key = directPairKey(userId, recipientId))
 
-    fun createForFirstMessage(senderId: UserId, recipientId: UserId, requestId: RequestId): ChatId {
+    fun createForFirstMessage(
+        senderId: UserId,
+        recipientId: UserId,
+        requestId: RequestId,
+    ): ChatId {
         val members = listOf(senderId, recipientId)
         val key = directPairKey(senderId, recipientId)
         chatRepository.lockDirectPair(key = key)
-        chatRepository.findByDirectKey(key = key)?.let { return it }
+        chatRepository.findByDirectKey(key = key)
+            ?.let {
+                return it
+            }
         val id = ChatId(newId())
         val userSeqs = userRepository.allocateEventSequences(members)
         val events = directChatOutbox.chatCreatedMessages(

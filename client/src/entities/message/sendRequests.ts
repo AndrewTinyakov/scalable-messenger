@@ -12,11 +12,16 @@ import {
   type SendBackoff,
 } from './sendLanes'
 import {
+  clearSendSnapshot,
   isUnresolved,
   MAX_UNRESOLVED_SENDS,
-  readStoredSends,
+  mergeByCreation,
+  readSendSnapshot,
   retainSends,
-  writeStoredSends,
+  retire,
+  writeSendSnapshot,
+  type SendSnapshot,
+  type SendStorage,
 } from './sendStorage'
 
 export type SendResult = components['schemas']['SendStatusResponse']
@@ -26,8 +31,20 @@ export interface SavedSend {
   draftChatId?: string
 }
 
+export type SendQueueRelease = () => void
+
+export interface SendQueueLocks {
+  claim(name: string, wait: boolean, signal: AbortSignal): Promise<SendQueueRelease | null>
+}
+
+export type SendPersistence = 'durable' | 'memory'
+
 export interface SendRequestAdapters {
-  storage: Pick<Storage, 'getItem' | 'setItem'>
+  storage?: SendStorage
+  queueId: string
+  locks?: SendQueueLocks
+  subscribe?(listener: (key: string) => void): () => void
+  onPersistence?(persistence: SendPersistence): void
   statuses(requestIds: string[]): Promise<{ requestId: string; result: SendResult }[]>
   status(requestId: string): Promise<SendResult>
   send(send: PendingSend): void
@@ -62,6 +79,14 @@ type Reconciliation =
   | { phase: 'ready' | 'polling'; failures: number }
   | { phase: 'backoff'; failures: number; until: number }
 
+type Ownership = 'starting' | 'running' | 'memory' | 'closed'
+
+interface Session {
+  abort: AbortController
+  waits: Set<string>
+  transferRetry?: boolean
+}
+
 interface Poll {
   saved: SavedSend[]
   outcome: 'done' | 'busy' | 'failed'
@@ -69,8 +94,24 @@ interface Poll {
 
 export class SendRequests {
   resolved?: (saved: SavedSend[]) => void
-  private sends: PendingSend[]
+  private sends: PendingSend[] = []
+  private retired: string[] = []
+  private readonly legacyImports = new Set<string>()
+  private readonly discardedTargets = new Map<string, number>()
+  private persisted = new Set<string>()
+  private recoverable = new Set<string>()
+  private readonly adoptedRequests = new Set<string>()
+  private persistence: SendPersistence = 'durable'
+  private ownership: Ownership = 'closed'
+  private ownQueueReady = false
+  private transferLocked = false
   private readonly key: string
+  private readonly queuePrefix: string
+  private readonly claims = new Map<string, SendQueueRelease>()
+  private readonly untransferred = new Set<string>()
+  private session?: Session
+  private unsubscribe: () => void = () => {}
+  private readonly paused = new Set<string>()
   private readonly flights = new Map<string, Flight>()
   private readonly cycles = new Map<string, ConfirmationCycle>()
   private readonly lanes = new Map<string, LaneState>()
@@ -87,13 +128,292 @@ export class SendRequests {
   private handledRetryIntent = 0
 
   constructor(
-    prefix: string,
+    private readonly prefix: string,
     private readonly adapters: SendRequestAdapters,
   ) {
-    this.key = `${prefix}.pending`
-    this.sends = readStoredSends(adapters.storage, this.key)
-    for (const send of this.sends) if (isUnresolved(send)) this.unverified.add(send.requestId)
-    writeStoredSends(adapters.storage, this.key, this.sends)
+    this.queuePrefix = `${prefix}.pending.`
+    this.key = `${this.queuePrefix}${adapters.queueId}`
+    if (!adapters.locks) this.restoreOwnedQueue(true)
+  }
+
+  open(): void {
+    if (this.ownership !== 'closed') return
+    const session: Session = { abort: new AbortController(), waits: new Set() }
+    this.session = session
+    if (!this.adapters.locks) {
+      this.ownership = 'running'
+      this.pump()
+      return
+    }
+    this.ownership = 'starting'
+    void this.openOwnedQueue(session)
+  }
+
+  private async openOwnedQueue(session: Session): Promise<void> {
+    const claimed = await this.claim(session, this.key, true)
+    if (this.session !== session) return
+    const restored =
+      claimed &&
+      (await this.withTransferLock(session, () => {
+        const hadSnapshot = this.restoreOwnedQueue(true)
+        this.ownQueueReady = true
+        if (
+          hadSnapshot ||
+          this.sends.length ||
+          this.retired.length ||
+          this.legacyImports.size ||
+          this.discardedTargets.size
+        )
+          this.persist()
+      }))
+    if (this.session !== session) return
+    if (!restored) {
+      this.claims.get(this.key)?.()
+      this.claims.delete(this.key)
+      this.restoreOwnedQueue(false)
+      this.ownership = 'memory'
+      this.setPersistence(this.sends.some(isUnresolved) ? 'memory' : 'durable')
+      this.adapters.onChange(this.list())
+      this.pump()
+      if (this.unverified.size && this.adapters.isConnected()) void this.followUp()
+      return
+    }
+    this.adapters.onChange(this.list())
+    this.unsubscribe =
+      this.adapters.subscribe?.((key) => {
+        if (this.isForeignQueue(key)) this.awaitQueue(key)
+      }) ?? (() => {})
+    await Promise.all(
+      this.adoptableQueues().map(async (key) => {
+        const adopted = await this.claim(session, key, false, () => this.adopt(key))
+        if (!adopted && this.session === session) this.awaitQueue(key)
+      }),
+    )
+    if (this.session !== session) return
+    this.ownership = 'running'
+    this.pump()
+    if (this.unverified.size && this.adapters.isConnected()) void this.followUp()
+  }
+
+  private restoreOwnedQueue(claimed: boolean): boolean {
+    const storage = this.adapters.storage
+    const snapshot = claimed && storage ? readSendSnapshot(storage, this.key) : null
+    const foreign = claimed && this.adapters.locks ? this.foreignSnapshots() : []
+    const retired = this.discardEvidence(snapshot ? [snapshot, ...foreign] : foreign)
+    const retained = this.sends.filter(
+      (send) => !this.recoverable.has(send.requestId) && !this.isDiscarded(send, retired),
+    )
+    const retainedIds = new Set(retained.map((send) => send.requestId))
+    const stored = (snapshot?.sends ?? []).filter(
+      (send) => !retainedIds.has(send.requestId) && !this.isDiscarded(send, retired),
+    )
+    const locallyImported = [...this.legacyImports].filter((id) => retainedIds.has(id))
+    this.legacyImports.clear()
+    for (const id of snapshot?.legacyImports ?? []) this.legacyImports.add(id)
+    for (const id of locallyImported) this.legacyImports.add(id)
+    this.retired = retire(snapshot?.retired ?? [], this.retired)
+    this.recoverable = new Set(stored.map((send) => send.requestId))
+    this.sends = mergeByCreation(stored, retained)
+    this.persisted = new Set(
+      this.sends.filter((send) => send.status !== 'saved').map((send) => send.requestId),
+    )
+    for (const id of this.unverified) if (!retainedIds.has(id)) this.unverified.delete(id)
+    for (const send of stored) if (isUnresolved(send)) this.unverified.add(send.requestId)
+    return snapshot !== null
+  }
+
+  close(): void {
+    if (this.ownership === 'closed') return
+    const destinationSaved = this.retryPersistence(false)
+    const sources = destinationSaved ? [...this.untransferred] : []
+    const releases = [...this.claims.values()]
+    this.ownQueueReady = false
+    this.ownership = 'closed'
+    this.session?.abort.abort()
+    this.session = undefined
+    this.unsubscribe()
+    this.unsubscribe = () => {}
+    this.claims.clear()
+    this.untransferred.clear()
+    if (sources.length) void this.finishTransferOnClose(sources, releases)
+    else for (const release of releases) release()
+    this.reconciliation = { phase: 'ready', failures: 0 }
+    this.disconnected()
+  }
+
+  flushPersistence(): void {
+    this.retryPersistence(false)
+  }
+
+  pause(chatId: string): void {
+    this.paused.add(chatId)
+  }
+
+  resume(chatId: string): void {
+    if (this.paused.delete(chatId)) this.pump()
+  }
+
+  persistenceState(): SendPersistence {
+    return this.persistence
+  }
+
+  private isForeignQueue(key: string): boolean {
+    return (
+      key.startsWith(this.queuePrefix) &&
+      key !== this.key &&
+      !key.slice(this.queuePrefix.length).includes('.')
+    )
+  }
+
+  private foreignQueues(): string[] {
+    return this.adapters.storage?.keys().filter((key) => this.isForeignQueue(key)) ?? []
+  }
+
+  private foreignSnapshots(exclude?: string): SendSnapshot[] {
+    const storage = this.adapters.storage
+    if (!storage) return []
+    return this.foreignQueues()
+      .filter((key) => key !== exclude)
+      .map((key) => readSendSnapshot(storage, key))
+      .filter((snapshot) => snapshot !== null)
+  }
+
+  private discardEvidence(snapshots: SendSnapshot[]): Set<string> {
+    const retired = new Set(this.retired)
+    for (const snapshot of snapshots) {
+      for (const id of snapshot.retired) retired.add(id)
+      for (const [target, cutoff] of snapshot.discardedTargets)
+        this.discardedTargets.set(target, Math.max(this.discardedTargets.get(target) ?? 0, cutoff))
+    }
+    return retired
+  }
+
+  private isDiscarded(send: PendingSend, retired: Set<string>): boolean {
+    return (
+      retired.has(send.requestId) ||
+      Date.parse(send.createdAt) < (this.discardedTargets.get(send.chatId) ?? -1)
+    )
+  }
+
+  private adoptableQueues(): string[] {
+    return [`${this.prefix}.pending`, ...this.foreignQueues()]
+  }
+
+  private async claim(
+    session: Session,
+    key: string,
+    wait: boolean,
+    owned?: () => void,
+  ): Promise<boolean> {
+    const release = await this.adapters
+      .locks!.claim(key, wait, session.abort.signal)
+      .catch(() => null)
+    if (!release) return false
+    if (this.session !== session) {
+      release()
+      return true
+    }
+    if (key === this.key) {
+      this.claims.set(key, release)
+      return true
+    }
+    try {
+      return owned ? await this.withTransferLock(session, owned) : true
+    } finally {
+      if (this.untransferred.has(key)) this.claims.set(key, release)
+      else release()
+    }
+  }
+
+  private async withTransferLock(session: Session, transfer: () => void): Promise<boolean> {
+    const release = await this.claimTransferLock(session.abort.signal)
+    if (!release) return false
+    try {
+      if (this.session !== session) return false
+      this.transferLocked = true
+      transfer()
+      return true
+    } finally {
+      this.transferLocked = false
+      release()
+    }
+  }
+
+  private claimTransferLock(signal: AbortSignal): Promise<SendQueueRelease | null> {
+    return this.adapters
+      .locks!.claim(`${this.queuePrefix}transfer.lock`, true, signal)
+      .catch(() => null)
+  }
+
+  private async finishTransferOnClose(
+    sources: string[],
+    releases: SendQueueRelease[],
+  ): Promise<void> {
+    const storage = this.adapters.storage!
+    const releaseTransfer = await this.claimTransferLock(new AbortController().signal)
+    try {
+      if (releaseTransfer) for (const key of sources) clearSendSnapshot(storage, key)
+    } finally {
+      releaseTransfer?.()
+      for (const release of releases) release()
+    }
+  }
+
+  private awaitQueue(key: string): void {
+    const session = this.session
+    if (!this.adapters.locks || !session || session.waits.has(key)) return
+    session.waits.add(key)
+    void this.claim(session, key, true, () => {
+      this.adopt(key)
+      if (this.ownership === 'running') {
+        this.pump()
+        if (this.adapters.isConnected()) void this.followUp()
+      }
+    }).finally(() => session.waits.delete(key))
+  }
+
+  private adopt(key: string): void {
+    const storage = this.adapters.storage
+    if (!storage) return
+    const snapshot = readSendSnapshot(storage, key)
+    if (!snapshot) return
+    const foreign = this.foreignSnapshots(key)
+    const retired = this.discardEvidence([snapshot, ...foreign])
+    const known = new Set([
+      ...this.sends.map((send) => send.requestId),
+      ...this.retired,
+      ...this.legacyImports,
+    ])
+    for (const live of foreign) {
+      for (const send of live.sends) known.add(send.requestId)
+      for (const requestId of live.legacyImports) known.add(requestId)
+    }
+    const adopted = snapshot.sends.filter(
+      (send) => !known.has(send.requestId) && !this.isDiscarded(send, retired),
+    )
+    const discarded = [...snapshot.sends, ...this.sends].filter((send) =>
+      this.isDiscarded(send, retired),
+    )
+    for (const send of adopted) {
+      this.adoptedRequests.add(send.requestId)
+      this.recoverable.add(send.requestId)
+      if (isUnresolved(send)) this.unverified.add(send.requestId)
+    }
+    if (key === `${this.prefix}.pending`) {
+      const adoptedIds = new Set(adopted.map((send) => send.requestId))
+      for (const id of snapshot.legacyImports) if (adoptedIds.has(id)) this.legacyImports.add(id)
+    } else {
+      for (const id of snapshot.legacyImports) this.legacyImports.add(id)
+    }
+    this.retired = retire(this.retired, snapshot.retired)
+    this.untransferred.add(key)
+    this.commit(
+      mergeByCreation(
+        this.sends.filter((send) => !this.isDiscarded(send, retired)),
+        adopted,
+      ),
+    )
+    if (discarded.length && this.persistence === 'memory') this.eraseDiscardedSnapshot(discarded)
   }
 
   list(): PendingSend[] {
@@ -107,6 +427,7 @@ export class SendRequests {
     forward?: ForwardSource,
     peerId?: string,
   ): { ok: boolean; error?: string } {
+    if (this.ownership === 'closed') return { ok: false }
     const trimmed = forward ? body : body.trim()
     if (!trimmed.trim() || [...trimmed].length > 4000) return { ok: false }
     if (forward && (replyToMessageId || chatId.startsWith('draft:'))) return { ok: false }
@@ -215,16 +536,31 @@ export class SendRequests {
   }
 
   async reconcile(retryUnknown = false): Promise<SavedSend[]> {
+    const session = this.session
+    if (!session || this.ownership === 'starting') return []
+    this.retryPersistence()
     if (retryUnknown) this.retryIntent += 1
     this.pump()
-    return (await this.poll()).saved
+    const { saved } = await this.poll()
+    return this.session === session ? saved : []
   }
 
   async retry(requestId: string): Promise<SavedSend | undefined> {
+    const session = this.session
     const send = this.find(requestId)
-    if (!send || send.status !== 'retryable' || !this.adapters.isConnected()) return undefined
+    if (
+      !session ||
+      this.ownership === 'starting' ||
+      !send ||
+      send.status !== 'retryable' ||
+      !this.adapters.isConnected()
+    )
+      return undefined
     const generation = this.generation
-    const result = await this.adapters.status(requestId)
+    const result = await this.adapters.status(requestId).catch((cause: unknown) => {
+      if (this.session === session) throw cause
+    })
+    if (this.session !== session || !result) return undefined
     if (result.status === 'SAVED') {
       if (!result.messageId || !result.chatId)
         throw new Error('Saved status is missing message details')
@@ -252,11 +588,20 @@ export class SendRequests {
     return undefined
   }
 
-  forget(chatId: string, recipientId?: string): void {
+  forget(chatId: string, recipientId?: string, readAt?: number): void {
+    if (this.ownership === 'closed') return
+    const cutoff = readAt ?? this.adapters.now()
+    for (const target of recipientId === undefined ? [chatId] : [chatId, `draft:${recipientId}`])
+      this.discardedTargets.set(target, Math.max(this.discardedTargets.get(target) ?? 0, cutoff))
     const removed = (send: PendingSend) =>
-      send.chatId === chatId || (recipientId !== undefined && send.recipientId === recipientId)
+      (send.chatId === chatId || (recipientId !== undefined && send.recipientId === recipientId)) &&
+      (readAt === undefined ||
+        !this.adoptedRequests.has(send.requestId) ||
+        Date.parse(send.createdAt) < readAt)
     const gone = this.sends.filter(removed)
+    this.paused.delete(chatId)
     this.commit(this.sends.filter((send) => !removed(send)))
+    if (gone.length && this.persistence === 'memory') this.eraseDiscardedSnapshot(gone)
     for (const send of gone) {
       this.flights.delete(send.requestId)
       this.cycles.delete(send.requestId)
@@ -289,6 +634,7 @@ export class SendRequests {
   }
 
   private step(): void {
+    if (this.ownership !== 'running' && this.ownership !== 'memory') return
     if (!this.adapters.isConnected()) return this.armPacer(Infinity)
     const now = this.adapters.now()
     const lanes = sendLanes(dispatchable(this.sends))
@@ -305,6 +651,7 @@ export class SendRequests {
     for (const [key, queue] of lanes) {
       const head = queue[0]
       if (
+        queue.some((send) => this.paused.has(send.chatId)) ||
         this.unverified.has(head.requestId) ||
         queue.some((send) => this.flights.has(send.requestId))
       )
@@ -372,7 +719,8 @@ export class SendRequests {
   }
 
   private async confirm(): Promise<void> {
-    if (!this.adapters.isConnected()) return
+    const session = this.session
+    if (!session || !this.adapters.isConnected()) return
     const now = this.adapters.now()
     const due: string[] = []
     for (const [requestId, flight] of this.flights) {
@@ -386,6 +734,7 @@ export class SendRequests {
     if (!due.length) return
     const generation = this.generation
     const { saved, outcome } = await this.poll(due)
+    if (this.session !== session) return
     if (saved.length) this.resolved?.(saved)
     if (generation !== this.generation) return
     const later = this.adapters.now()
@@ -402,6 +751,8 @@ export class SendRequests {
   }
 
   private async poll(requestIds?: string[]): Promise<Poll> {
+    const session = this.session
+    if (!session) return { saved: [], outcome: 'done' }
     const previous = this.reconciliation
     if (previous.phase === 'polling') return { saved: [], outcome: 'busy' }
     const intent = this.retryIntent
@@ -422,6 +773,7 @@ export class SendRequests {
       for (let offset = 0; offset < targets.length; offset += SEND_STATUS_BATCH_SIZE) {
         const batch = targets.slice(offset, offset + SEND_STATUS_BATCH_SIZE)
         const results = await this.adapters.statuses(batch)
+        if (this.session !== session) return { saved: [], outcome: 'done' }
         const byId = new Map(results.map((entry) => [entry.requestId, entry.result]))
         for (const requestId of batch) {
           const result = byId.get(requestId)
@@ -445,9 +797,12 @@ export class SendRequests {
       if (retry && this.adapters.isConnected()) this.handledRetryIntent = intent
       this.reconciliation = { phase: 'ready', failures: 0 }
       if (this.adapters.isConnected() && this.retryIntent > this.handledRetryIntent)
-        queueMicrotask(() => void this.followUp())
+        queueMicrotask(() => {
+          if (this.session === session) void this.followUp()
+        })
       return { saved, outcome: 'done' }
     } catch {
+      if (this.session !== session) return { saved: [], outcome: 'done' }
       const failures = previous.failures + 1
       this.reconciliation = {
         phase: 'backoff',
@@ -461,8 +816,9 @@ export class SendRequests {
   }
 
   private async followUp(): Promise<void> {
+    const session = this.session
     const saved = await this.reconcile()
-    if (saved.length) this.resolved?.(saved)
+    if (this.session === session && saved.length) this.resolved?.(saved)
   }
 
   private unknownResult(requestId: string, retry: boolean): void {
@@ -576,8 +932,93 @@ export class SendRequests {
   }
 
   private commit(sends: PendingSend[]): void {
+    if (this.ownership === 'closed') return
     this.sends = retainSends(sends)
-    writeStoredSends(this.adapters.storage, this.key, this.sends)
+    const stored = new Set(
+      this.sends.filter((send) => send.status !== 'saved').map((send) => send.requestId),
+    )
+    this.retired = retire(
+      this.retired,
+      [...this.persisted].filter((requestId) => !stored.has(requestId)),
+    )
+    this.persisted = stored
+    for (const id of this.adoptedRequests) if (!stored.has(id)) this.adoptedRequests.delete(id)
+    if (!this.adapters.locks || this.ownQueueReady) this.persist()
+    else this.setPersistence(this.sends.some(isUnresolved) ? 'memory' : 'durable')
     this.adapters.onChange(this.list())
+  }
+
+  private persist(cleanup = true): boolean {
+    const storage = this.adapters.storage
+    const durable = storage
+      ? writeSendSnapshot(storage, this.key, {
+          sends: this.sends,
+          retired: this.retired,
+          legacyImports: [...this.legacyImports],
+          discardedTargets: [...this.discardedTargets],
+        })
+      : !this.sends.some(isUnresolved)
+    if (durable && storage) {
+      this.recoverable = new Set(this.persisted)
+      if (cleanup && this.transferLocked) this.releaseTransferred(storage)
+      else if (cleanup && this.untransferred.size) {
+        const session = this.session
+        if (session && !session.transferRetry) {
+          session.transferRetry = true
+          void this.withTransferLock(session, () => this.persist()).finally(() => {
+            session.transferRetry = false
+          })
+        }
+      }
+    }
+    this.setPersistence(durable && !this.untransferred.size ? 'durable' : 'memory')
+    return durable
+  }
+
+  private retryPersistence(cleanup = true): boolean {
+    if (
+      this.persistence === 'memory' &&
+      this.adapters.storage &&
+      (!this.adapters.locks || this.ownQueueReady)
+    )
+      return this.persist(cleanup)
+    return false
+  }
+
+  private eraseDiscardedSnapshot(discarded: PendingSend[]): void {
+    const storage = this.adapters.storage
+    if (!storage || (this.adapters.locks && !this.ownQueueReady)) return
+    const discardedIds = new Set(discarded.map((send) => send.requestId))
+    for (const key of [this.key, ...this.untransferred]) {
+      const snapshot = readSendSnapshot(storage, key)
+      if (!snapshot) continue
+      const sends = snapshot.sends.filter((send) => !discardedIds.has(send.requestId))
+      if (sends.length !== snapshot.sends.length) {
+        if (
+          !sends.length &&
+          !snapshot.retired.length &&
+          !snapshot.legacyImports.length &&
+          !snapshot.discardedTargets.length
+        )
+          clearSendSnapshot(storage, key)
+        else writeSendSnapshot(storage, key, { ...snapshot, sends })
+      }
+    }
+  }
+
+  private setPersistence(persistence: SendPersistence): void {
+    if (persistence !== this.persistence) {
+      this.persistence = persistence
+      this.adapters.onPersistence?.(persistence)
+    }
+  }
+
+  private releaseTransferred(storage: SendStorage): void {
+    for (const key of this.untransferred) {
+      if (!clearSendSnapshot(storage, key)) continue
+      this.claims.get(key)?.()
+      this.claims.delete(key)
+      this.untransferred.delete(key)
+    }
   }
 }

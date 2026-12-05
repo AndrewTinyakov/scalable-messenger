@@ -15,5 +15,7 @@ internal class OutboxWakeup {
         pending.clear()
     }
 
-    fun await(timeout: Duration): Boolean = pending.poll(timeout.toNanos(), TimeUnit.NANOSECONDS) != null
+    fun await(
+        timeout: Duration,
+    ): Boolean = pending.poll(timeout.toNanos(), TimeUnit.NANOSECONDS) != null
 }

@@ -13,18 +13,32 @@ import org.objectweb.asm.tree.MethodNode
 internal class JooqPlainSqlScanner(
     private val jooqApi: JooqPlainSqlApi,
 ) {
-    fun scan(classes: List<ClassReader>, includeCaller: (ClassReader) -> Boolean = { true }): List<JooqPlainSqlViolation> {
-        val applicationParents = classes.associate { it.className to (listOfNotNull(it.superName) + it.interfaces) }
-        return classes.filter(includeCaller).flatMap { scan(it, applicationParents) }
+    fun scan(
+        classes: List<ClassReader>,
+        includeCaller: (ClassReader) -> Boolean = { true },
+    ): List<JooqPlainSqlViolation> {
+        val applicationParents = classes.associate {
+            it.className to (listOfNotNull(it.superName) + it.interfaces)
+        }
+        return classes.filter(includeCaller)
+            .flatMap {
+                scan(it, applicationParents)
+            }
     }
 
-    private fun scan(reader: ClassReader, parents: Map<String, List<String>>): List<JooqPlainSqlViolation> = buildList {
+    private fun scan(
+        reader: ClassReader,
+        parents: Map<String, List<String>>,
+    ): List<JooqPlainSqlViolation> = buildList {
         reader.accept(
             object : ClassVisitor(ASM9) {
                 private var sourceFile: String? = null
                 private var inlineLines = emptyMap<Int, Int>()
 
-                override fun visitSource(source: String?, debug: String?) {
+                override fun visitSource(
+                    source: String?,
+                    debug: String?,
+                ) {
                     sourceFile = source
                     inlineLines = kotlinInlineCallSites(debug)
                 }
@@ -43,14 +57,25 @@ internal class JooqPlainSqlScanner(
                         private val batchReads = mutableMapOf<MethodInsnNode, JooqPlainSqlViolation>()
                         private val customAccept = name == "accept" && descriptor == "(Lorg/jooq/Context;)V" &&
                             caller.owner.startsWith("$POSTGRES_STATEMENTS$") &&
-                            customQueryParts.any { jooqApi.inherits(caller.owner, it, parents) }
+                            customQueryParts.any {
+                                jooqApi.inherits(caller.owner, it, parents)
+                            }
 
-                        override fun visitLineNumber(number: Int, start: Label) {
+                        override fun visitLineNumber(
+                            number: Int,
+                            start: Label,
+                        ) {
                             super.visitLineNumber(number, start)
                             line = inlineLines[number] ?: number
                         }
 
-                        override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
+                        override fun visitMethodInsn(
+                            opcode: Int,
+                            owner: String,
+                            name: String,
+                            descriptor: String,
+                            isInterface: Boolean,
+                        ) {
                             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
                             val target = JooqMethod(owner, name, descriptor)
                             when {
@@ -67,21 +92,32 @@ internal class JooqPlainSqlScanner(
 
                         override fun visitEnd() {
                             super.visitEnd()
-                            if (batchReads.isNotEmpty()) addAll(batchSqlMutations(caller.owner, method, batchReads))
+                            if (batchReads.isNotEmpty()) {
+                                addAll(batchSqlMutations(caller.owner, method, batchReads))
+                            }
                         }
 
-                        override fun visitInvokeDynamicInsn(name: String, descriptor: String, bootstrap: Handle, vararg arguments: Any) {
+                        override fun visitInvokeDynamicInsn(
+                            name: String,
+                            descriptor: String,
+                            bootstrap: Handle,
+                            vararg arguments: Any,
+                        ) {
                             super.visitInvokeDynamicInsn(name, descriptor, bootstrap, *arguments)
                             checkConstant(bootstrap)
                             arguments.forEach(::checkConstant)
                         }
 
-                        override fun visitLdcInsn(value: Any) {
+                        override fun visitLdcInsn(
+                            value: Any,
+                        ) {
                             super.visitLdcInsn(value)
                             checkConstant(value)
                         }
 
-                        private fun checkConstant(value: Any) {
+                        private fun checkConstant(
+                            value: Any,
+                        ) {
                             when (value) {
                                 is Handle -> {
                                     checkCall(JooqMethod(value.owner, value.name, value.desc))
@@ -89,16 +125,24 @@ internal class JooqPlainSqlScanner(
 
                                 is ConstantDynamic -> {
                                     checkConstant(value.bootstrapMethod)
-                                    repeat(value.bootstrapMethodArgumentCount) { checkConstant(value.getBootstrapMethodArgument(it)) }
+                                    repeat(value.bootstrapMethodArgumentCount) {
+                                        checkConstant(value.getBootstrapMethodArgument(it))
+                                    }
                                 }
                             }
                         }
 
-                        private fun checkCall(target: JooqMethod) {
-                            if (isBatchRead(target) || jooqApi.forbids(target, parents) || isRawJdbc(target)) add(violation(target))
+                        private fun checkCall(
+                            target: JooqMethod,
+                        ) {
+                            if (isBatchRead(target) || jooqApi.forbids(target, parents) || isRawJdbc(target)) {
+                                add(violation(target))
+                            }
                         }
 
-                        private fun isRawJdbc(target: JooqMethod) = caller.owner != POSTGRES_STATEMENTS && (
+                        private fun isRawJdbc(
+                            target: JooqMethod,
+                        ) = caller.owner != POSTGRES_STATEMENTS && (
                             target.owner.startsWith("org/springframework/jdbc/core/") ||
                                 (
                                     target.name in jdbcSqlMethods && target.descriptor.startsWith("(Ljava/lang/String;") &&
@@ -106,16 +150,24 @@ internal class JooqPlainSqlScanner(
                                 )
                         )
 
-                        private fun isJdbcType(owner: String): Boolean =
+                        private fun isJdbcType(
+                            owner: String,
+                        ): Boolean =
                             jdbcPackages.any(owner::startsWith) || parents[owner].orEmpty().any(::isJdbcType)
 
-                        private fun violation(target: JooqMethod) = JooqPlainSqlViolation(caller, sourceFile, line, target)
+                        private fun violation(
+                            target: JooqMethod,
+                        ) = JooqPlainSqlViolation(caller, sourceFile, line, target)
 
-                        private fun isBatchRead(target: JooqMethod) = target.name == "batchSQL" &&
+                        private fun isBatchRead(
+                            target: JooqMethod,
+                        ) = target.name == "batchSQL" &&
                             target.descriptor == "()[Ljava/lang/String;" &&
                             jooqApi.inherits(target.owner, "org/jooq/ExecuteContext", parents)
 
-                        private fun isSqlSetter(target: JooqMethod) =
+                        private fun isSqlSetter(
+                            target: JooqMethod,
+                        ) =
                             target.name == "sql" && target.descriptor == "(Ljava/lang/String;)V" &&
                                 jooqApi.inherits(target.owner, "org/jooq/ExecuteContext", parents)
                     }
@@ -139,7 +191,10 @@ internal class JooqPlainSqlScanner(
             "nativeSQL",
             "createStatement",
         )
-        val customQueryParts = setOf("CustomField", "CustomCondition", "CustomQueryPart").map { "org/jooq/impl/$it" }
+        val customQueryParts = setOf("CustomField", "CustomCondition", "CustomQueryPart")
+            .map {
+                "org/jooq/impl/$it"
+            }
         val customRenderSignatures = setOf("(C)Lorg/jooq/Context;", "(Ljava/lang/String;)Lorg/jooq/Context;")
         val sqlTaggingHook = JooqMethod(
             "com/andrewtinyakov/messenger/infrastructure/database/DatabaseQueryListener",

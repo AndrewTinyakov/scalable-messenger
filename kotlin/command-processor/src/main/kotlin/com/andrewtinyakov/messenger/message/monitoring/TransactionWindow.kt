@@ -28,7 +28,9 @@ internal class TransactionWindow(
 
     fun completed() {
         val current = state
-        if (current == TransactionWindowState.Observed) return
+        if (current == TransactionWindowState.Observed) {
+            return
+        }
         state = TransactionWindowState.Observed
         val locked = when (current) {
             is TransactionWindowState.Executing -> current.locked
@@ -39,8 +41,12 @@ internal class TransactionWindow(
         val finished = System.nanoTime()
         repeat(requests) {
             transaction.record(Duration.ofNanos(finished - started))
-            locked?.let { hold.record(Duration.ofNanos(finished - it)) }
-            callbackFinished?.let { completion.record(Duration.ofNanos(finished - it)) }
+            locked?.let {
+                hold.record(Duration.ofNanos(finished - it))
+            }
+            callbackFinished?.let {
+                completion.record(Duration.ofNanos(finished - it))
+            }
         }
     }
 }

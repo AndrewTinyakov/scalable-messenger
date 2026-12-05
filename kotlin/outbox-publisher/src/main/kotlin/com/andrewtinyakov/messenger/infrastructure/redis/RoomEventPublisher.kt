@@ -34,16 +34,22 @@ class RoomEventPublisher(
         chatRepository.findMemberIds(ChatId(chatId)).map(UserId::value)
     }
 
-    override fun hydrate(messages: List<OutboxMessage>): List<OutboxMessage> = publicationHydration.prepare(messages)
+    override fun hydrate(
+        messages: List<OutboxMessage>,
+    ): List<OutboxMessage> = publicationHydration.prepare(messages)
 
-    override fun publish(message: OutboxMessage) {
+    override fun publish(
+        message: OutboxMessage,
+    ) {
         SendStageRecorder.record(SendStage.REDIS_PUBLISH_STARTED, eventId = message.id.value)
         try {
             val streamId = publication.publish(message)
                 .subscribeOn(scheduler)
                 .timeout(outboxPublisherProperties.publishTimeout)
                 .block()
-            check(streamId != null) { "Redis returned no stream ID" }
+            check(streamId != null) {
+                "Redis returned no stream ID"
+            }
             SendStageRecorder.record(SendStage.REDIS_PUBLISH_CONFIRMED, eventId = message.id.value)
         } catch (error: Exception) {
             SendStageRecorder.record(SendStage.REDIS_PUBLISH_FAILED, eventId = message.id.value)

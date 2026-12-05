@@ -50,7 +50,11 @@ class OutboxMetricsTests {
             assertScraped("messenger_outbox_publication_seconds_count{outcome=\"$outcome\"} 0")
         }
         for (phase in listOf("claim", "hydrate", "publish", "complete")) {
-            val outcomes = if (phase == "publish") listOf("success", "failure", "deadline", "cancelled") else listOf("success", "failure")
+            val outcomes = if (phase == "publish") {
+                listOf("success", "failure", "deadline", "cancelled")
+            } else {
+                listOf("success", "failure")
+            }
             for (outcome in outcomes) {
                 assertScraped("messenger_outbox_stage_seconds_count{outcome=\"$outcome\",phase=\"$phase\"} 0")
             }
@@ -61,7 +65,11 @@ class OutboxMetricsTests {
                 assertScraped("messenger_outbox_publication_age_invalid_total{reason=\"$reason\",room_kind=\"$room\"} 0.0")
             }
         }
-        assertTrue(registry.meters.all { !it.id.description.isNullOrBlank() })
+        assertTrue(
+            registry.meters.all {
+                !it.id.description.isNullOrBlank()
+            },
+        )
     }
 
     @Test
@@ -125,9 +133,14 @@ class OutboxMetricsTests {
         assertEquals(1.0, histogram.first().bucket(TimeUnit.MILLISECONDS))
         assertEquals(120000.0, histogram.last().bucket(TimeUnit.MILLISECONDS))
         assertEquals(
-            histogram.map { it.bucket() },
+            histogram.map {
+                it.bucket()
+            },
             registry.get("messenger.outbox.stage").tags("phase", "claim", "outcome", "success")
-                .timer().takeSnapshot().histogramCounts().map { it.bucket() },
+                .timer().takeSnapshot().histogramCounts()
+                .map {
+                    it.bucket()
+                },
         )
     }
 
@@ -151,13 +164,20 @@ class OutboxMetricsTests {
             assertEquals(
                 listOf(1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10000.0),
                 registry.get("messenger.outbox.publication.age").tag("room_kind", kind)
-                    .timer().takeSnapshot().histogramCounts().map { it.bucket(TimeUnit.MILLISECONDS) },
+                    .timer().takeSnapshot().histogramCounts()
+                    .map {
+                        it.bucket(TimeUnit.MILLISECONDS)
+                    },
             )
         }
     }
 
-    private fun assertScraped(vararg samples: String) {
+    private fun assertScraped(
+        vararg samples: String,
+    ) {
         val lines = registry.scrape().lineSequence().toSet()
-        samples.forEach { sample -> assertTrue(sample in lines, "missing $sample") }
+        samples.forEach { sample ->
+            assertTrue(sample in lines, "missing $sample")
+        }
     }
 }

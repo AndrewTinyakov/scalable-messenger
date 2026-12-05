@@ -100,7 +100,9 @@ class AuthController(
         sessionCookie.clear(response)
     }
 
-    private fun SessionCredentials.issueCookie(response: HttpServletResponse): AuthResponse {
+    private fun SessionCredentials.issueCookie(
+        response: HttpServletResponse,
+    ): AuthResponse {
         sessionCookie.issue(response = response, token = token)
         return toAuthResponse()
     }

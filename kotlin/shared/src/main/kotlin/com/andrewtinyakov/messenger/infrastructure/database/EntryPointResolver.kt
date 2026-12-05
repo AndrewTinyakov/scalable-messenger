@@ -28,11 +28,19 @@ class EntryPointResolver(
         }
     }
 
-    private fun rpc(context: Observation.ContextView): EntryPoint? {
+    private fun rpc(
+        context: Observation.ContextView,
+    ): EntryPoint? {
         val service = context.getLowCardinalityKeyValue("rpc.service")?.value ?: return null
         val method = context.getLowCardinalityKeyValue("rpc.method")?.value ?: return null
         return EntryPoint("rpc", "$service/$method")
     }
 
-    private fun thread(): EntryPoint = EntryPoint("thread", Thread.currentThread().name.replace(threadNumbers, "").ifEmpty { "unnamed" })
+    private fun thread(): EntryPoint = EntryPoint(
+        "thread",
+        Thread.currentThread().name.replace(threadNumbers, "")
+            .ifEmpty {
+                "unnamed"
+            },
+    )
 }

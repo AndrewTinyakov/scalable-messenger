@@ -49,4 +49,6 @@ data class ChatPreferencesResponse(
     val markedUnread: Boolean,
 )
 
-fun ChatPreferences.toResponse(chatId: String) = ChatPreferencesResponse(chatId, pinnedRank, mutedUntil, mutedForever, markedUnread)
+fun ChatPreferences.toResponse(
+    chatId: String,
+) = ChatPreferencesResponse(chatId, pinnedRank, mutedUntil, mutedForever, markedUnread)

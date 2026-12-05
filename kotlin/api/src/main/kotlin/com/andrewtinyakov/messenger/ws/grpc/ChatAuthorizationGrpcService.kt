@@ -67,21 +67,41 @@ class ChatAuthorizationGrpcService(
             throw Status.INVALID_ARGUMENT.withDescription("Provide at most ${LatestChannel.MAX_PER_REQUEST} distinct latest channels")
                 .asRuntimeException()
         }
-        val groups = channels.mapNotNull { channel -> LatestChannel.group(channel)?.let { channel to it } }
+        val groups = channels.mapNotNull { channel ->
+            LatestChannel.group(channel)
+                ?.let {
+                    channel to it
+                }
+        }
         val readable = channelAuthorizationRepository.readableGroups(
             requireSessionId(request.sessionId),
-            groups.map { it.second },
+            groups.map {
+                it.second
+            },
             OffsetDateTime.now(clock),
         ) ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
-        AuthorizeChannelsResponse.newBuilder().addAllAuthorizedChannels(groups.filter { it.second in readable }.map { it.first }).build()
+        AuthorizeChannelsResponse.newBuilder().addAllAuthorizedChannels(
+            groups.filter {
+                it.second in readable
+            }
+                .map {
+                    it.first
+                },
+        ).build()
     }
 
-    override fun validateSession(request: ValidateSessionRequest, responseObserver: StreamObserver<ValidateSessionResponse>) =
+    override fun validateSession(
+        request: ValidateSessionRequest,
+        responseObserver: StreamObserver<ValidateSessionResponse>,
+    ) =
         respond(responseObserver) {
             requireSession(request.sessionId).toResponse()
         }
 
-    override fun validateSessions(request: ValidateSessionsRequest, responseObserver: StreamObserver<ValidateSessionsResponse>) =
+    override fun validateSessions(
+        request: ValidateSessionsRequest,
+        responseObserver: StreamObserver<ValidateSessionsResponse>,
+    ) =
         respond(responseObserver) {
             val ids = request.sessionIdsList
             if (ids.size !in 1..MAX_SESSIONS_PER_REQUEST || ids.size != ids.toSet().size || !ids.all(::isValidSessionId)) {
@@ -89,13 +109,22 @@ class ChatAuthorizationGrpcService(
                     .asRuntimeException()
             }
             val sessions = sessionRepository.findSessions(sessionIds = ids.map(::SessionId), now = OffsetDateTime.now(clock))
-            ValidateSessionsResponse.newBuilder().addAllSessions(sessions.map { it.toResponse() }).build()
+            ValidateSessionsResponse.newBuilder().addAllSessions(
+                sessions.map {
+                    it.toResponse()
+                },
+            ).build()
         }
 
-    override fun authorizeGroup(request: AuthorizeGroupRequest, responseObserver: StreamObserver<AuthorizeGroupResponse>) =
+    override fun authorizeGroup(
+        request: AuthorizeGroupRequest,
+        responseObserver: StreamObserver<AuthorizeGroupResponse>,
+    ) =
         respond(responseObserver) {
             val sessionId = requireSessionId(request.sessionId)
-            val parsedChatId = runCatching { requireChatId(request.chatId) }
+            val parsedChatId = runCatching {
+                requireChatId(request.chatId)
+            }
             val authorization = requireGroupAuthorization(sessionId = sessionId, chatIds = listOfNotNull(parsedChatId.getOrNull()))
             val chatId = parsedChatId.getOrThrow()
             if (chatId !in authorization.authorizedChatIds) {
@@ -104,7 +133,10 @@ class ChatAuthorizationGrpcService(
             AuthorizeGroupResponse.newBuilder().setRoom(RoomAddress.group(chatId)).build()
         }
 
-    override fun authorizeGroups(request: AuthorizeGroupsRequest, responseObserver: StreamObserver<AuthorizeGroupsResponse>) =
+    override fun authorizeGroups(
+        request: AuthorizeGroupsRequest,
+        responseObserver: StreamObserver<AuthorizeGroupsResponse>,
+    ) =
         respond(responseObserver) {
             val ids = request.chatIdsList
             if (ids.size !in 1..GroupAuthorization.MAX_CHATS_PER_REQUEST || ids.size != ids.toSet().size) {
@@ -114,10 +146,18 @@ class ChatAuthorizationGrpcService(
             val chatIds = ids.map(::requireChatId)
             val authorization = requireGroupAuthorization(sessionId = requireSessionId(request.sessionId), chatIds = chatIds)
             val allowed = authorization.authorizedChatIds
-            AuthorizeGroupsResponse.newBuilder().addAllAuthorizedChatIds(chatIds.filter(allowed::contains).map { it.value }).build()
+            AuthorizeGroupsResponse.newBuilder().addAllAuthorizedChatIds(
+                chatIds.filter(allowed::contains)
+                    .map {
+                        it.value
+                    },
+            ).build()
         }
 
-    override fun presenceVisibility(request: PresenceVisibilityRequest, responseObserver: StreamObserver<PresenceVisibilityResponse>) =
+    override fun presenceVisibility(
+        request: PresenceVisibilityRequest,
+        responseObserver: StreamObserver<PresenceVisibilityResponse>,
+    ) =
         respond(responseObserver) {
             val ids = request.userIdsList
             if (ids.size !in 1..PresenceVisibility.MAX_SUBJECTS || ids.size != ids.toSet().size) {
@@ -129,10 +169,17 @@ class ChatAuthorizationGrpcService(
                 ids.map(::requireUserId),
                 OffsetDateTime.now(clock),
             ) ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
-            PresenceVisibilityResponse.newBuilder().addAllSubjects(subjects.map { it.toResponse() }).build()
+            PresenceVisibilityResponse.newBuilder().addAllSubjects(
+                subjects.map {
+                    it.toResponse()
+                },
+            ).build()
         }
 
-    override fun onlineCountMembers(request: OnlineCountMembersRequest, responseObserver: StreamObserver<OnlineCountMembersResponse>) =
+    override fun onlineCountMembers(
+        request: OnlineCountMembersRequest,
+        responseObserver: StreamObserver<OnlineCountMembersResponse>,
+    ) =
         respond(responseObserver) {
             if (request.limit !in 1..OnlineCountMembers.MAX_MEMBERS) {
                 throw Status.INVALID_ARGUMENT.withDescription("Limit must be 1 to ${OnlineCountMembers.MAX_MEMBERS}").asRuntimeException()
@@ -149,7 +196,10 @@ class ChatAuthorizationGrpcService(
                 .build()
         }
 
-    override fun recordLastSeen(request: RecordLastSeenRequest, responseObserver: StreamObserver<RecordLastSeenResponse>) =
+    override fun recordLastSeen(
+        request: RecordLastSeenRequest,
+        responseObserver: StreamObserver<RecordLastSeenResponse>,
+    ) =
         respond(responseObserver) {
             if (request.entriesCount > LastSeen.MAX_ENTRIES) {
                 throw Status.INVALID_ARGUMENT.withDescription("Provide at most ${LastSeen.MAX_ENTRIES} entries").asRuntimeException()
@@ -185,22 +235,31 @@ class ChatAuthorizationGrpcService(
         .setExpiresAtUnixSeconds(expiresAt.epochSecond)
         .build()
 
-    private fun requireSession(value: String): AuthenticatedSession =
+    private fun requireSession(
+        value: String,
+    ): AuthenticatedSession =
         sessionRepository.findSession(sessionId = requireSessionId(value), now = OffsetDateTime.now(clock))
             ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
 
-    private fun requireGroupAuthorization(sessionId: SessionId, chatIds: List<ChatId>): GroupAuthorization =
+    private fun requireGroupAuthorization(
+        sessionId: SessionId,
+        chatIds: List<ChatId>,
+    ): GroupAuthorization =
         groupAuthorizationRepository.findAuthorization(sessionId = sessionId, now = OffsetDateTime.now(clock), chatIds = chatIds)
             ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
 
-    private fun requireSessionId(value: String): SessionId {
+    private fun requireSessionId(
+        value: String,
+    ): SessionId {
         if (!isValidSessionId(value)) {
             throw Status.UNAUTHENTICATED.withDescription("Invalid session ID").asRuntimeException()
         }
         return SessionId(value)
     }
 
-    private fun requireUserId(value: String): UserId {
+    private fun requireUserId(
+        value: String,
+    ): UserId {
         try {
             return UserId.parse(value)
         } catch (_: ApiException) {
@@ -208,7 +267,9 @@ class ChatAuthorizationGrpcService(
         }
     }
 
-    private fun requireChatId(value: String): ChatId {
+    private fun requireChatId(
+        value: String,
+    ): ChatId {
         try {
             return ChatId.parse(value)
         } catch (_: ApiException) {
@@ -216,7 +277,10 @@ class ChatAuthorizationGrpcService(
         }
     }
 
-    private fun <T> respond(observer: StreamObserver<T>, action: () -> T) {
+    private fun <T> respond(
+        observer: StreamObserver<T>,
+        action: () -> T,
+    ) {
         val response = try {
             action()
         } catch (error: StatusRuntimeException) {

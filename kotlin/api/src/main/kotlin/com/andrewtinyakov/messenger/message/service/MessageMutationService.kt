@@ -70,9 +70,16 @@ class MessageMutationService(
         return response
     }
 
-    fun delete(chatId: ChatId, userId: UserId, messageId: MessageId, expectedVersion: Long): MessageResponse {
+    fun delete(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+        expectedVersion: Long,
+    ): MessageResponse {
         val previous = messageRepository.findMessage(chatId, userId, messageId) ?: notFound()
-        if (previous.messageVersion != expectedVersion) versionChanged()
+        if (previous.messageVersion != expectedVersion) {
+            versionChanged()
+        }
         deletionService.deleteMessages(
             chatId = chatId,
             userId = userId,
@@ -97,18 +104,28 @@ class MessageMutationService(
         expectedVersion: Long,
     ) {
         val message = messageRepository.findMessage(chatId, userId, messageId) ?: notFound()
-        if (message.senderId != userId) forbidden("Only the author can change a message")
-        if (message.forwardedFromUserId != null) forbidden("Forwarded messages cannot be edited")
-        if (message.deletedAt != null || expectedVersion != message.messageVersion) versionChanged()
+        if (message.senderId != userId) {
+            forbidden("Only the author can change a message")
+        }
+        if (message.forwardedFromUserId != null) {
+            forbidden("Forwarded messages cannot be edited")
+        }
+        if (message.deletedAt != null || expectedVersion != message.messageVersion) {
+            versionChanged()
+        }
     }
 
-    private fun requireValidBody(body: String) {
+    private fun requireValidBody(
+        body: String,
+    ) {
         if (body.isBlank() || body.codePointCount(0, body.length) !in 1..Message.MAX_BODY_LENGTH || !Message.isStorable(body)) {
             invalidInput("body", "body must contain 1 to ${Message.MAX_BODY_LENGTH} characters, cannot be blank and cannot contain NUL")
         }
     }
 
-    private fun editFailure(failure: Exception): MessageEditFailure = when ((failure as? ApiException)?.status) {
+    private fun editFailure(
+        failure: Exception,
+    ): MessageEditFailure = when ((failure as? ApiException)?.status) {
         HttpStatus.FORBIDDEN -> MessageEditFailure.FORBIDDEN
         HttpStatus.CONFLICT -> MessageEditFailure.CONFLICT
         else -> MessageEditFailure.ERROR

@@ -25,14 +25,19 @@ class OutboxPublicationWorker(
     @EventListener(ApplicationReadyEvent::class)
     @Synchronized
     fun start() {
-        if (state != OutboxWorkerState.Stopped) return
-        val thread = Thread.ofPlatform().name("outbox-publisher").unstarted {
-            try {
-                run()
-            } finally {
-                synchronized(this) { state = OutboxWorkerState.Stopped }
-            }
+        if (state != OutboxWorkerState.Stopped) {
+            return
         }
+        val thread = Thread.ofPlatform().name("outbox-publisher")
+            .unstarted {
+                try {
+                    run()
+                } finally {
+                    synchronized(this) {
+                        state = OutboxWorkerState.Stopped
+                    }
+                }
+            }
         state = OutboxWorkerState.Running(thread)
         try {
             thread.start()
@@ -47,7 +52,11 @@ class OutboxPublicationWorker(
         val thread = synchronized(this) {
             when (val current = state) {
                 OutboxWorkerState.Stopped -> return
-                is OutboxWorkerState.Running -> current.thread.also { state = OutboxWorkerState.Stopping(it) }
+
+                is OutboxWorkerState.Running -> current.thread.also {
+                    state = OutboxWorkerState.Stopping(it)
+                }
+
                 is OutboxWorkerState.Stopping -> current.thread
             }
         }
@@ -77,12 +86,16 @@ class OutboxPublicationWorker(
                     wakeup.clear()
                     published = outboxPublicationService.publishBatch()
                 } while (running && published > 0)
-                if (running) wakeup.await(properties.pollInterval)
+                if (running) {
+                    wakeup.await(properties.pollInterval)
+                }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return
             } catch (error: Exception) {
-                if (!running) return
+                if (!running) {
+                    return
+                }
                 logger.error("Outbox claim failed", error)
                 try {
                     Thread.sleep(properties.pollInterval)

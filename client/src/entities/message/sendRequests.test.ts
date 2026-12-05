@@ -5,11 +5,15 @@ import {
   chatId,
   draftChatId,
   id,
+  memoryStorage,
   messageId,
+  opened,
   pending,
+  QUEUE_KEY,
   recipientId,
   resolvedChatId,
   setup,
+  storedSends,
 } from './sendRequests.fixtures'
 
 afterEach(() => vi.useRealTimers())
@@ -148,7 +152,7 @@ describe('send requests', () => {
       expect(fixture.requests.start(chatId, 'waiting')).toEqual({ ok: true })
     expect(fixture.requests.start(chatId, 'keep in composer')).toEqual({ ok: false })
     expect(fixture.sent).toEqual([])
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    const reloaded = opened(new SendRequests('relay.user.device', fixture.adapters))
     fixture.adapters.now = Date.now
     fixture.adapters.send = (send) => {
       fixture.sent.push(send)
@@ -168,7 +172,7 @@ describe('send requests', () => {
     const fixture = setup()
     fixture.requests.start(chatId, 'A reply', messageId)
     const original = fixture.sent[0]
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    const reloaded = opened(new SendRequests('relay.user.device', fixture.adapters))
     await reloaded.reconcile(true)
     expect(fixture.sent[1]).toMatchObject({
       requestId: original.requestId,
@@ -179,7 +183,8 @@ describe('send requests', () => {
     await reloaded.reconcile(true)
     expect(fixture.sent).toHaveLength(2)
     expect(reloaded.list()).toEqual([])
-    expect(fixture.values.get('relay.user.device.pending')).toBe('[]')
+    expect(storedSends(fixture.values)).toEqual([])
+    expect(JSON.parse(fixture.values.get(QUEUE_KEY)!).retired).toContain(original.requestId)
   })
 
   it('keeps forward sources and exact bodies through storage, and refuses forwards that also reply', async () => {
@@ -192,7 +197,7 @@ describe('send requests', () => {
       forwardFromMessageId: messageId,
       forwardedFromUserId: messageId,
     })
-    const reloaded = new SendRequests('relay.user.device', fixture.adapters)
+    const reloaded = opened(new SendRequests('relay.user.device', fixture.adapters))
     expect(reloaded.list()[0]).toMatchObject({ forwardFromMessageId: messageId })
     expect(fixture.requests.start(chatId, 'x', messageId, source).ok).toBe(false)
     expect(fixture.requests.start(`draft:${messageId}`, 'x', undefined, source).ok).toBe(false)
@@ -209,7 +214,7 @@ describe('send requests', () => {
     const test = setup()
     const valid = pending(id(1000), 'retryable')
     test.values.set(
-      'relay.user.device.pending',
+      QUEUE_KEY,
       JSON.stringify([
         null,
         'invalid',
@@ -226,7 +231,7 @@ describe('send requests', () => {
         valid,
       ]),
     )
-    const requests = new SendRequests('relay.user.device', test.adapters)
+    const requests = opened(new SendRequests('relay.user.device', test.adapters))
     test.statuses.mockImplementation(async (requestIds) => {
       if (requestIds.includes('bad-id')) throw new Error('Invalid request IDs')
       return requestIds.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' } }))
@@ -240,15 +245,11 @@ describe('send requests', () => {
   it('persists a request before sending and keeps saved after a late queued frame', () => {
     const fixture = setup()
     const send = vi.fn((item: PendingSend) => {
-      expect(JSON.parse(fixture.values.get('relay.user.device.pending') || '[]')).toEqual([item])
+      expect(storedSends(fixture.values)).toEqual([item])
     })
     const requests = new SendRequests('relay.user.device', {
-      storage: {
-        getItem: (key) => fixture.values.get(key) ?? null,
-        setItem: (key, value) => {
-          fixture.values.set(key, value)
-        },
-      },
+      storage: memoryStorage(fixture.values),
+      queueId: 'tab',
       statuses: fixture.statuses,
       status: fixture.status,
       send,
@@ -257,6 +258,7 @@ describe('send requests', () => {
       now: () => Date.parse('2026-09-28T10:00:00Z'),
       onChange: () => {},
     })
+    requests.open()
     expect(requests.start(chatId, ' Hello ')).toEqual({ ok: true })
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ requestId: id(1), body: 'Hello' }))
     expect(requests.saved(id(1), chatId, messageId)).toEqual({ chatId: chatId })
@@ -264,7 +266,7 @@ describe('send requests', () => {
     expect(requests.list()).toEqual([
       expect.objectContaining({ requestId: id(1), messageId, status: 'saved' }),
     ])
-    expect(JSON.parse(fixture.values.get('relay.user.device.pending') || '[]')).toEqual([])
+    expect(storedSends(fixture.values)).toEqual([])
   })
 
   it('checks status before a manual unknown retry and reuses the request ID', async () => {
@@ -291,7 +293,7 @@ describe('send requests', () => {
     expect(outcomes).toHaveLength(101)
     expect(fixture.requests.list()).toHaveLength(101)
     expect(fixture.requests.list().every((send) => send.status === 'saved')).toBe(true)
-    expect(JSON.parse(fixture.values.get('relay.user.device.pending') || '[]')).toEqual([])
+    expect(storedSends(fixture.values)).toEqual([])
   })
 
   it('ignores duplicate status and frame results', async () => {
@@ -336,9 +338,7 @@ describe('send requests', () => {
       status: 'rejected',
       reason: 'NOT_A_MEMBER',
     })
-    expect(JSON.parse(fixture.values.get('relay.user.device.pending') || '[]')[0].status).toBe(
-      'rejected',
-    )
+    expect(storedSends(fixture.values)[0].status).toBe('rejected')
   })
 
   it('retries a queued request with the same ID after reconnect', async () => {
@@ -365,6 +365,25 @@ describe('send requests', () => {
     await Promise.resolve()
     expect(fixture.sent).toEqual([expect.objectContaining({ requestId: id(1) })])
     expect(fixture.statuses).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores an old status result after the queue is reopened', async () => {
+    const fixture = setup([pending(id(1))])
+    let resolveStatus!: (value: { requestId: string; result: SendResult }[]) => void
+    fixture.statuses.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve
+        }),
+    )
+    const inFlight = fixture.requests.reconcile()
+    fixture.requests.close()
+    fixture.requests.open()
+    const changes = fixture.changes.length
+    resolveStatus([{ requestId: id(1), result: { status: 'REJECTED' } }])
+    await inFlight
+    expect(fixture.changes).toHaveLength(changes)
+    expect(fixture.requests.list()[0].status).toBe('sending')
   })
 
   it('keeps reconnect retry intent through status backoff', async () => {

@@ -39,7 +39,10 @@ class SendMessageListenerIntegrationTests
         fun `an envelope item with an embedded NUL is rejected while its neighbours commit and redelivery repeats every outcome`() {
             val sender = user("listener-nul-sender")
             val chat = directChat(sender, user("listener-nul-recipient"))
-            val items = listOf("before", "broken\u0000body", "after").map { SendCommandItemV1(requestId = newId(), body = it) }
+            val items = listOf("before", "broken\u0000body", "after")
+                .map {
+                    SendCommandItemV1(requestId = newId(), body = it)
+                }
             val command = SendMessageBatchCommandV1.create(chatId = chat, senderId = sender, sentAt = sentAt, items = items)
             val channel = Mockito.mock(Channel::class.java)
 
@@ -55,7 +58,9 @@ class SendMessageListenerIntegrationTests
                     Triple(SendResultStatus.REJECTED, SendRejectionReason.PROCESSING_FAILED, null),
                     Triple(SendResultStatus.SAVED, null, 2L),
                 ),
-                items.map { outcome(it.requestId) },
+                items.map {
+                    outcome(it.requestId)
+                },
             )
             assertEquals(listOf("PROCESSING_FAILED"), rejectionEvents(items[1].requestId))
 
@@ -74,14 +79,22 @@ class SendMessageListenerIntegrationTests
         fun `single commands polled together keep a NUL command from rolling back its valid peers`() {
             val sender = user("listener-nul-single-sender")
             val chat = directChat(sender, user("listener-nul-single-recipient"))
-            val commands = listOf("first", "\u0000", "third").map { body ->
-                SendMessageCommandV1.create(chatId = chat, requestId = newId(), senderId = sender, body = body, sentAt = sentAt)
-            }
+            val commands = listOf("first", "\u0000", "third")
+                .map { body ->
+                    SendMessageCommandV1.create(chatId = chat, requestId = newId(), senderId = sender, body = body, sentAt = sentAt)
+                }
             val channel = Mockito.mock(Channel::class.java)
 
-            listener.onSendCommand(commands.mapIndexed { index, command -> single(command, index + 1L) }, channel)
+            listener.onSendCommand(
+                commands.mapIndexed { index, command ->
+                    single(command, index + 1L)
+                },
+                channel,
+            )
 
-            (1L..3L).forEach { Mockito.verify(channel).basicAck(it, false) }
+            (1L..3L).forEach {
+                Mockito.verify(channel).basicAck(it, false)
+            }
             Mockito.verifyNoMoreInteractions(channel)
             assertEquals(listOf(1L to "first", 2L to "third"), savedMessages(chat))
             assertEquals(Triple(SendResultStatus.REJECTED, SendRejectionReason.PROCESSING_FAILED, null), outcome(commands[1].requestId))
@@ -91,7 +104,9 @@ class SendMessageListenerIntegrationTests
         fun `a direct draft envelope whose only items contain NUL creates no chat`() {
             val sender = user("listener-nul-draft-sender")
             val recipient = user("listener-nul-draft-recipient")
-            val items = List(2) { SendCommandItemV1(requestId = newId(), body = "draft\u0000$it") }
+            val items = List(2) {
+                SendCommandItemV1(requestId = newId(), body = "draft\u0000$it")
+            }
             val channel = Mockito.mock(Channel::class.java)
 
             listener.onSendCommand(
@@ -112,36 +127,66 @@ class SendMessageListenerIntegrationTests
             }
         }
 
-        private fun envelope(command: SendMessageBatchCommandV1, tag: Long) = Message(
+        private fun envelope(
+            command: SendMessageBatchCommandV1,
+            tag: Long,
+        ) = Message(
             mapper.writeValueAsBytes(command),
-            MessageProperties().apply {
-                deliveryTag = tag
-                type = SendBatch.ENVELOPE_TYPE
-            },
+            MessageProperties()
+                .apply {
+                    deliveryTag = tag
+                    type = SendBatch.ENVELOPE_TYPE
+                },
         )
 
-        private fun single(command: SendMessageCommandV1, tag: Long) =
-            Message(mapper.writeValueAsBytes(command), MessageProperties().apply { deliveryTag = tag })
+        private fun single(
+            command: SendMessageCommandV1,
+            tag: Long,
+        ) =
+            Message(
+                mapper.writeValueAsBytes(command),
+                MessageProperties()
+                    .apply {
+                        deliveryTag = tag
+                    },
+            )
 
-        private fun savedMessages(chat: String) = db.select(MESSAGES.SEQUENCE, MESSAGES.BODY).from(MESSAGES)
-            .where(MESSAGES.CHAT_ID.eq(chat)).orderBy(MESSAGES.SEQUENCE).fetch { it.value1() to it.value2() }
+        private fun savedMessages(
+            chat: String,
+        ) = db.select(MESSAGES.SEQUENCE, MESSAGES.BODY).from(MESSAGES)
+            .where(MESSAGES.CHAT_ID.eq(chat)).orderBy(MESSAGES.SEQUENCE)
+            .fetch {
+                it.value1() to it.value2()
+            }
 
-        private fun nextSequence(chat: String) = db.select(CHATS.NEXT_SEQUENCE).from(CHATS).where(CHATS.ID.eq(chat)).fetchSingle().value1()
+        private fun nextSequence(
+            chat: String,
+        ) = db.select(CHATS.NEXT_SEQUENCE).from(CHATS).where(CHATS.ID.eq(chat)).fetchSingle().value1()
 
-        private fun outcome(requestId: String) = db.select(SEND_REQUESTS.STATUS, SEND_REQUESTS.REASON, SEND_REQUESTS.SEQUENCE)
+        private fun outcome(
+            requestId: String,
+        ) = db.select(SEND_REQUESTS.STATUS, SEND_REQUESTS.REASON, SEND_REQUESTS.SEQUENCE)
             .from(SEND_REQUESTS).where(SEND_REQUESTS.REQUEST_ID.eq(requestId)).fetchSingle()
-            .let { Triple(it.value1(), it.value2(), it.value3()) }
+            .let {
+                Triple(it.value1(), it.value2(), it.value3())
+            }
 
-        private fun rejectionEvents(requestId: String) = db.select(outboxReason).from(MESSENGER_OUTBOX_EVENTS)
+        private fun rejectionEvents(
+            requestId: String,
+        ) = db.select(outboxReason).from(MESSENGER_OUTBOX_EVENTS)
             .where(outboxRequestId.eq(requestId)).fetch(outboxReason)
 
-        private fun directChat(sender: String, recipient: String): String = newId().also { chat ->
-            db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.DIRECT_PAIR_KEY)
-                .values(chat, ChatKind.DIRECT, listOf(sender, recipient).sorted().joinToString(":"))
-                .execute()
-            db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
-                .values(chat, sender)
-                .values(chat, recipient)
-                .execute()
-        }
+        private fun directChat(
+            sender: String,
+            recipient: String,
+        ): String = newId()
+            .also { chat ->
+                db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.DIRECT_PAIR_KEY)
+                    .values(chat, ChatKind.DIRECT, listOf(sender, recipient).sorted().joinToString(":"))
+                    .execute()
+                db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
+                    .values(chat, sender)
+                    .values(chat, recipient)
+                    .execute()
+            }
     }

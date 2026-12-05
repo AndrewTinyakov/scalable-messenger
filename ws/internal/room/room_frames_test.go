@@ -124,3 +124,48 @@ func waitFrame(t *testing.T, frames <-chan *protocol.EventFrame) *protocol.Event
 		return nil
 	}
 }
+
+type overlapReplayStore struct {
+	frameRoomStore
+	duringReplay func() redisroom.Live
+}
+
+func (store *overlapReplayStore) Replay(context.Context, string, string, string, int64) ([]redisroom.Live, error) {
+	return []redisroom.Live{store.duringReplay()}, nil
+}
+
+type deferredReplaySink struct {
+	frameSink
+	replayed int
+}
+
+func (sink *deferredReplaySink) EnqueueJoinReplay(*protocol.EventFrame) (accepted, deduplicate bool) {
+	sink.replayed++
+	return true, false
+}
+
+func TestDeferredJoinReplayKeepsTheMatchingBufferedLiveFrame(t *testing.T) {
+	feed := &restartFeed{results: make(chan feedResult)}
+	store := &overlapReplayStore{frameRoomStore: frameRoomStore{feed: feed}}
+	rooms := newRooms(store, slog.New(slog.NewTextHandler(io.Discard, nil)), 8, 8, 4096, time.Second, monitoring.New(prometheus.NewRegistry()))
+	t.Cleanup(rooms.Close)
+	live := positionLive("2-0", "1-0")
+	live.Event.Type = protocol.EventMemberRemoved
+	store.duringReplay = func() redisroom.Live {
+		rooms.handleLive(t.Context(), live.Event.Room, live)
+		return live
+	}
+	sink := &deferredReplaySink{frameSink: frameSink{frames: make(chan *protocol.EventFrame, 3)}}
+	if err := rooms.Join(t.Context(), sink, live.Event.Room, live.Event.ChatID, live.Epoch, "1-0"); err != nil {
+		t.Fatal(err)
+	}
+	if sink.replayed != 1 || len(sink.frames) != 2 {
+		t.Fatalf("replayed=%d queued=%d, want deferred replay, live copy and subscribed", sink.replayed, len(sink.frames))
+	}
+	if event := (<-sink.frames).Event(); event.Type != protocol.EventMemberRemoved || event.EventID != live.Event.EventID {
+		t.Fatalf("first queued event = %+v, want buffered live removal", event)
+	}
+	if event := (<-sink.frames).Event(); event.Type != protocol.EventSubscribed {
+		t.Fatalf("second queued event = %+v, want subscribed", event)
+	}
+}

@@ -13,29 +13,48 @@ class DatabaseTransactionFailureTests {
     @Test
     fun `begin commit and rollback failures are distinct and leave no stale state`() {
         for (failure in listOf("begin", "commit", "rollback")) {
-            SimpleMeterRegistry().let { registry ->
-                val manager = FailingTransactionManager(failure).apply {
-                    addListener(DatabaseTransactionListener(DatabaseMetrics(registry), EntryPointResolver(ObservationRegistry.NOOP)))
-                }
-                val tx = TransactionTemplate(manager)
-                assertThrows(TransactionSystemException::class.java) {
-                    tx.execute {
-                        if (failure == "rollback") it.setRollbackOnly()
+            SimpleMeterRegistry()
+                .let { registry ->
+                    val manager = FailingTransactionManager(failure)
+                        .apply {
+                            addListener(
+                                DatabaseTransactionListener(
+                                    DatabaseMetrics(registry),
+                                    EntryPointResolver(ObservationRegistry.NOOP),
+                                ),
+                            )
+                        }
+                    val tx = TransactionTemplate(manager)
+                    assertThrows(TransactionSystemException::class.java) {
+                        tx.execute {
+                            if (failure == "rollback") {
+                                it.setRollbackOnly()
+                            }
+                        }
                     }
+                    val outcome = if (failure == "begin") {
+                        "begin_failed"
+                    } else {
+                        "failed"
+                    }
+                    assertEquals(
+                        1,
+                        registry.get("messenger.database.transaction").tags("outcome", outcome).timer().count(),
+                    )
+                    manager.failure = null
+                    tx.execute { }
+                    assertEquals(
+                        1,
+                        registry.get("messenger.database.transaction").tags("outcome", "committed").timer().count(),
+                    )
+                    assertEquals(
+                        2,
+                        registry.find("messenger.database.transaction").timers()
+                            .sumOf {
+                                it.count()
+                            },
+                    )
                 }
-                val outcome = if (failure == "begin") "begin_failed" else "failed"
-                assertEquals(
-                    1,
-                    registry.get("messenger.database.transaction").tags("outcome", outcome).timer().count(),
-                )
-                manager.failure = null
-                tx.execute { }
-                assertEquals(
-                    1,
-                    registry.get("messenger.database.transaction").tags("outcome", "committed").timer().count(),
-                )
-                assertEquals(2, registry.find("messenger.database.transaction").timers().sumOf { it.count() })
-            }
         }
     }
 }

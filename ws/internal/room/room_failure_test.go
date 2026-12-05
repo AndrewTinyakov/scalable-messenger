@@ -112,7 +112,7 @@ func TestStaleRoomLogAllowsOneLinePerReasonPerInterval(t *testing.T) {
 
 func reconcileTo(epoch, last string) func(*Rooms) {
 	return func(rooms *Rooms) {
-		rooms.reconcileRoomPosition(context.Background(), rooms.rooms["group:chat"], "epoch", "1-0", epoch, last)
+		rooms.reconcileRoomPosition(context.Background(), rooms.rooms["group:chat"], rooms.rooms["group:chat"].ready, "epoch", "1-0", epoch, last)
 	}
 }
 

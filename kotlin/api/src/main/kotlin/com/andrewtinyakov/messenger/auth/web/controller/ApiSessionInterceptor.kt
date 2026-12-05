@@ -17,8 +17,14 @@ class ApiSessionInterceptor(
     private val sessionRenewalService: SessionRenewalService,
     private val sessionCookie: SessionCookie,
 ) : HandlerInterceptor {
-    override fun preHandle(request: HttpServletRequest, response: HttpServletResponse, handler: Any): Boolean {
-        if (handler is ResourceHttpRequestHandler) return true
+    override fun preHandle(
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+        handler: Any,
+    ): Boolean {
+        if (handler is ResourceHttpRequestHandler) {
+            return true
+        }
         val token = sessionCookie.read(request)
         val session = authenticationService.authenticatedSession(token)
         authenticationService.requireExpectedIdentity(expectedIdentity = request.expectedSessionIdentity(), session = session)

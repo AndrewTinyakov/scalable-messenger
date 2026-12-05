@@ -48,14 +48,23 @@ class CommandMetrics(
         }
     }
 
-    fun commandDequeued(queuedFor: Duration) = queueDelay.record(queuedFor.coerceAtLeast(Duration.ZERO))
+    fun commandDequeued(
+        queuedFor: Duration,
+    ) = queueDelay.record(queuedFor.coerceAtLeast(Duration.ZERO))
 
     fun commandProcessingStarted(): Long = System.nanoTime()
 
-    internal fun commandConsumed(kind: CommandKind, outcome: CommandConsumptionOutcome) =
+    internal fun commandConsumed(
+        kind: CommandKind,
+        outcome: CommandConsumptionOutcome,
+    ) =
         consumed.getValue(kind).getValue(outcome).increment()
 
-    internal fun commandProcessingCompleted(kind: CommandKind, outcome: CommandProcessingOutcome, started: Long) =
+    internal fun commandProcessingCompleted(
+        kind: CommandKind,
+        outcome: CommandProcessingOutcome,
+        started: Long,
+    ) =
         processing.getValue(kind).getValue(outcome).record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
 
     internal fun commandAcknowledgementCompleted(

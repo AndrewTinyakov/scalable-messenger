@@ -31,19 +31,20 @@ class OutboxPublicationWorkerTests {
         val claims = AtomicInteger()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        `when`(publication.publishBatch()).thenAnswer {
-            if (claims.incrementAndGet() == 1) {
-                entered.countDown()
-                while (release.count > 0) {
-                    try {
-                        release.await()
-                    } catch (_: InterruptedException) {
-                        continue
+        `when`(publication.publishBatch())
+            .thenAnswer {
+                if (claims.incrementAndGet() == 1) {
+                    entered.countDown()
+                    while (release.count > 0) {
+                        try {
+                            release.await()
+                        } catch (_: InterruptedException) {
+                            continue
+                        }
                     }
                 }
+                0
             }
-            0
-        }
         val publisher = OutboxPublicationWorker(
             { throw SQLException("listen unavailable") },
             publication,
@@ -69,15 +70,20 @@ class OutboxPublicationWorkerTests {
         val connected = CountDownLatch(1)
         val duplicate = CountDownLatch(1)
         val release = CountDownLatch(1)
-        `when`(listen.postgres.getNotifications(100)).thenAnswer {
-            check(release.await(5, TimeUnit.SECONDS))
-            emptyArray<PGNotification>()
-        }
+        `when`(listen.postgres.getNotifications(100))
+            .thenAnswer {
+                check(release.await(5, TimeUnit.SECONDS))
+                emptyArray<PGNotification>()
+            }
         `when`(listen.connection.isValid(anyInt())).thenReturn(true)
         val publication = mock(OutboxPublicationService::class.java)
         val publisher = OutboxPublicationWorker(
             {
-                if (connections.incrementAndGet() == 1) connected.countDown() else duplicate.countDown()
+                if (connections.incrementAndGet() == 1) {
+                    connected.countDown()
+                } else {
+                    duplicate.countDown()
+                }
                 listen.connection
             },
             publication,
@@ -109,11 +115,12 @@ class OutboxPublicationWorkerTests {
         val claims = CountDownLatch(5)
         val claimTimes = ConcurrentLinkedQueue<Long>()
         val opens = AtomicInteger()
-        `when`(publication.publishBatch()).thenAnswer {
-            claimTimes += System.nanoTime()
-            claims.countDown()
-            0
-        }
+        `when`(publication.publishBatch())
+            .thenAnswer {
+                claimTimes += System.nanoTime()
+                claims.countDown()
+                0
+            }
         val publisher = OutboxPublicationWorker(
             {
                 opens.incrementAndGet()
@@ -126,9 +133,12 @@ class OutboxPublicationWorkerTests {
         try {
             assertTrue(claims.await(2, TimeUnit.SECONDS))
             assertTrue(opens.get() >= 2)
-            claimTimes.zipWithNext { earlier, later -> Duration.ofNanos(later - earlier) }.take(4).forEach { gap ->
-                assertTrue(gap >= Duration.ofMillis(90), "claims repeated after $gap")
-            }
+            claimTimes.zipWithNext { earlier, later ->
+                Duration.ofNanos(later - earlier)
+            }.take(4)
+                .forEach { gap ->
+                    assertTrue(gap >= Duration.ofMillis(90), "claims repeated after $gap")
+                }
         } finally {
             publisher.stop()
         }
@@ -141,13 +151,16 @@ class OutboxPublicationWorkerTests {
         val opens = AtomicInteger()
         val reopened = CountDownLatch(1)
         val release = CountDownLatch(1)
-        `when`(publication.publishBatch()).thenAnswer {
-            claims.countDown()
-            0
-        }
+        `when`(publication.publishBatch())
+            .thenAnswer {
+                claims.countDown()
+                0
+            }
         val publisher = OutboxPublicationWorker(
             {
-                if (opens.incrementAndGet() > 1) reopened.countDown()
+                if (opens.incrementAndGet() > 1) {
+                    reopened.countDown()
+                }
                 while (release.count > 0) {
                     try {
                         release.await()
@@ -212,7 +225,11 @@ class OutboxPublicationWorkerTests {
             publisher.stop()
         }
         verify(late.connection).close()
-        assertTrue(mockingDetails(late.statement).invocations.none { it.method.name == "execute" })
+        assertTrue(
+            mockingDetails(late.statement).invocations.none {
+                it.method.name == "execute"
+            },
+        )
     }
 
     @Test
@@ -227,18 +244,26 @@ class OutboxPublicationWorkerTests {
             aborted.countDown()
             null
         }.`when`(stalled.connection).abort(any())
-        `when`(stalled.postgres.getNotifications(100)).thenAnswer {
-            check(aborted.await(10, TimeUnit.SECONDS))
-            throw SQLException("connection aborted")
-        }
-        `when`(healthy.postgres.getNotifications(100)).thenAnswer {
-            relistened.countDown()
-            check(release.await(5, TimeUnit.SECONDS))
-            emptyArray<PGNotification>()
-        }
+        `when`(stalled.postgres.getNotifications(100))
+            .thenAnswer {
+                check(aborted.await(10, TimeUnit.SECONDS))
+                throw SQLException("connection aborted")
+            }
+        `when`(healthy.postgres.getNotifications(100))
+            .thenAnswer {
+                relistened.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                emptyArray<PGNotification>()
+            }
         `when`(healthy.connection.isValid(anyInt())).thenReturn(true)
         val publisher = OutboxPublicationWorker(
-            { if (opens.incrementAndGet() == 1) stalled.connection else healthy.connection },
+            {
+                if (opens.incrementAndGet() == 1) {
+                    stalled.connection
+                } else {
+                    healthy.connection
+                }
+            },
             mock(OutboxPublicationService::class.java),
             OutboxPublisherProperties(pollInterval = Duration.ofMillis(100), listenTimeout = Duration.ofSeconds(1)),
         )
@@ -262,11 +287,12 @@ class OutboxPublicationWorkerTests {
             aborted.countDown()
             null
         }.`when`(listen.connection).abort(any())
-        `when`(listen.postgres.getNotifications(100)).thenAnswer {
-            reading.countDown()
-            check(aborted.await(10, TimeUnit.SECONDS))
-            throw SQLException("connection aborted")
-        }
+        `when`(listen.postgres.getNotifications(100))
+            .thenAnswer {
+                reading.countDown()
+                check(aborted.await(10, TimeUnit.SECONDS))
+                throw SQLException("connection aborted")
+            }
         val publisher = OutboxPublicationWorker(
             { listen.connection },
             mock(OutboxPublicationService::class.java),
@@ -292,15 +318,17 @@ class OutboxPublicationWorkerTests {
         val publication = mock(OutboxPublicationService::class.java)
         val failures = CountDownLatch(3)
         val opens = AtomicInteger()
-        `when`(listen.postgres.getNotifications(100)).thenAnswer {
-            Thread.sleep(100)
-            emptyArray<PGNotification>()
-        }
+        `when`(listen.postgres.getNotifications(100))
+            .thenAnswer {
+                Thread.sleep(100)
+                emptyArray<PGNotification>()
+            }
         `when`(listen.connection.isValid(anyInt())).thenReturn(true)
-        `when`(publication.publishBatch()).thenAnswer {
-            failures.countDown()
-            throw SQLException("PgBouncer unavailable")
-        }
+        `when`(publication.publishBatch())
+            .thenAnswer {
+                failures.countDown()
+                throw SQLException("PgBouncer unavailable")
+            }
         val publisher = OutboxPublicationWorker(
             {
                 opens.incrementAndGet()
@@ -332,39 +360,41 @@ class OutboxPublicationWorkerTests {
         val delivered = CountDownLatch(1)
         val nextClaim = CountDownLatch(1)
         val release = CountDownLatch(1)
-        `when`(listen.postgres.getNotifications(5000)).thenAnswer {
-            when (reads.incrementAndGet()) {
-                1 -> {
-                    listening.countDown()
-                    check(notify.await(5, TimeUnit.SECONDS))
-                    arrayOf(mock(PGNotification::class.java))
-                }
+        `when`(listen.postgres.getNotifications(5000))
+            .thenAnswer {
+                when (reads.incrementAndGet()) {
+                    1 -> {
+                        listening.countDown()
+                        check(notify.await(5, TimeUnit.SECONDS))
+                        arrayOf(mock(PGNotification::class.java))
+                    }
 
-                else -> {
-                    delivered.countDown()
-                    check(release.await(5, TimeUnit.SECONDS))
-                    emptyArray<PGNotification>()
+                    else -> {
+                        delivered.countDown()
+                        check(release.await(5, TimeUnit.SECONDS))
+                        emptyArray<PGNotification>()
+                    }
                 }
             }
-        }
         `when`(listen.connection.isValid(anyInt())).thenReturn(true)
-        `when`(publication.publishBatch()).thenAnswer {
-            when (claims.incrementAndGet()) {
-                1 -> {
-                    check(listening.await(5, TimeUnit.SECONDS))
-                }
+        `when`(publication.publishBatch())
+            .thenAnswer {
+                when (claims.incrementAndGet()) {
+                    1 -> {
+                        check(listening.await(5, TimeUnit.SECONDS))
+                    }
 
-                2 -> {
-                    notify.countDown()
-                    check(delivered.await(5, TimeUnit.SECONDS))
-                }
+                    2 -> {
+                        notify.countDown()
+                        check(delivered.await(5, TimeUnit.SECONDS))
+                    }
 
-                else -> {
-                    nextClaim.countDown()
+                    else -> {
+                        nextClaim.countDown()
+                    }
                 }
+                0
             }
-            0
-        }
         val publisher = OutboxPublicationWorker(
             { listen.connection },
             publication,
@@ -377,7 +407,9 @@ class OutboxPublicationWorkerTests {
             release.countDown()
             publisher.stop()
         }
-        val execution = mockingDetails(listen.statement).invocations.single { it.method.name == "execute" }
+        val execution = mockingDetails(listen.statement).invocations.single {
+            it.method.name == "execute"
+        }
         assertEquals(PostgresStatements.render(PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL))), execution.arguments.single())
     }
 
@@ -390,14 +422,21 @@ class OutboxPublicationWorkerTests {
         val release = CountDownLatch(1)
         `when`(unresponsive.postgres.getNotifications(100)).thenReturn(emptyArray())
         `when`(unresponsive.connection.isValid(anyInt())).thenReturn(false)
-        `when`(healthy.postgres.getNotifications(100)).thenAnswer {
-            relistened.countDown()
-            check(release.await(5, TimeUnit.SECONDS))
-            emptyArray<PGNotification>()
-        }
+        `when`(healthy.postgres.getNotifications(100))
+            .thenAnswer {
+                relistened.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                emptyArray<PGNotification>()
+            }
         `when`(healthy.connection.isValid(anyInt())).thenReturn(true)
         val publisher = OutboxPublicationWorker(
-            { if (opens.incrementAndGet() == 1) unresponsive.connection else healthy.connection },
+            {
+                if (opens.incrementAndGet() == 1) {
+                    unresponsive.connection
+                } else {
+                    healthy.connection
+                }
+            },
             mock(OutboxPublicationService::class.java),
             OutboxPublisherProperties(pollInterval = Duration.ofMillis(100), listenTimeout = Duration.ofSeconds(1)),
         )
@@ -407,7 +446,12 @@ class OutboxPublicationWorkerTests {
             verify(unresponsive.connection).close()
             assertEquals(
                 listOf(PostgresStatements.render(PostgresStatements.listen(DSL.name(OUTBOX_WAKEUP_CHANNEL)))),
-                mockingDetails(healthy.statement).invocations.filter { it.method.name == "execute" }.map { it.arguments.single() },
+                mockingDetails(healthy.statement).invocations.filter {
+                    it.method.name == "execute"
+                }
+                    .map {
+                        it.arguments.single()
+                    },
             )
         } finally {
             release.countDown()

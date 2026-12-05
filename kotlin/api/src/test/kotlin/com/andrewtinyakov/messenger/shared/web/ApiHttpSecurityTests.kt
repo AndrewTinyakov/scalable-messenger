@@ -46,16 +46,19 @@ class ApiHttpSecurityTests
         private val db: DSLContext,
     ) {
         companion object {
-            private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine").apply {
-                withDatabaseName("messenger")
-                withUsername("messenger")
-                withPassword("messenger")
-                start()
-            }
+            private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine")
+                .apply {
+                    withDatabaseName("messenger")
+                    withUsername("messenger")
+                    withPassword("messenger")
+                    start()
+                }
 
             @JvmStatic
             @DynamicPropertySource
-            fun properties(registry: DynamicPropertyRegistry) {
+            fun properties(
+                registry: DynamicPropertyRegistry,
+            ) {
                 registry.add("spring.datasource.url", postgres::getJdbcUrl)
                 registry.add("spring.datasource.username", postgres::getUsername)
                 registry.add("spring.datasource.password", postgres::getPassword)
@@ -167,7 +170,11 @@ class ApiHttpSecurityTests
 
             assertEquals(200, response.statusCode())
             val parameters = mapper.readTree(response.body()).path("paths").path("/v1/chats").path("get").path("parameters")
-            assertFalse(parameters.any { it.path("name").stringValue() == "authenticatedSession" })
+            assertFalse(
+                parameters.any {
+                    it.path("name").stringValue() == "authenticatedSession"
+                },
+            )
         }
 
         @Test
@@ -374,16 +381,25 @@ class ApiHttpSecurityTests
             )
         }
 
-        private fun logout(cookie: String?, headers: List<Pair<String, String>>): HttpResponse<String> {
+        private fun logout(
+            cookie: String?,
+            headers: List<Pair<String, String>>,
+        ): HttpResponse<String> {
             val request = builder("/api/v1/auth/logout")
                 .header("Origin", "http://localhost:5173")
                 .header("X-Messenger-CSRF", "1")
-            cookie?.let { request.header("Cookie", it) }
-            headers.forEach { (name, value) -> request.header(name, value) }
+            cookie?.let {
+                request.header("Cookie", it)
+            }
+            headers.forEach { (name, value) ->
+                request.header(name, value)
+            }
             return http.send(request.POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString())
         }
 
-        private fun builder(path: String): HttpRequest.Builder =
+        private fun builder(
+            path: String,
+        ): HttpRequest.Builder =
             HttpRequest.newBuilder(URI.create("http://localhost:$port$path")).timeout(Duration.ofSeconds(10))
 
         private fun mutate(
@@ -394,9 +410,15 @@ class ApiHttpSecurityTests
             csrf: String? = "1",
         ): HttpResponse<String> {
             val request = builder(path).header("Content-Type", "application/json")
-            cookie?.let { request.header("Cookie", it) }
-            origin?.let { request.header("Origin", it) }
-            csrf?.let { request.header("X-Messenger-CSRF", it) }
+            cookie?.let {
+                request.header("Cookie", it)
+            }
+            origin?.let {
+                request.header("Origin", it)
+            }
+            csrf?.let {
+                request.header("X-Messenger-CSRF", it)
+            }
             return http.send(request.POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString())
         }
 
@@ -405,13 +427,23 @@ class ApiHttpSecurityTests
             return "__Host-messenger_session=${authenticationService.register(username, "long-demo-password").token.value}"
         }
 
-        private fun request(path: String, authorization: String? = null): HttpResponse<String> {
+        private fun request(
+            path: String,
+            authorization: String? = null,
+        ): HttpResponse<String> {
             val request = HttpRequest.newBuilder(URI.create("http://localhost:$port$path"))
                 .timeout(Duration.ofSeconds(10))
             if (authorization !=
                 null
             ) {
-                request.header(if (authorization.startsWith("__Host-messenger_session=")) "Cookie" else "Authorization", authorization)
+                request.header(
+                    if (authorization.startsWith("__Host-messenger_session=")) {
+                        "Cookie"
+                    } else {
+                        "Authorization"
+                    },
+                    authorization,
+                )
             }
             return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
         }

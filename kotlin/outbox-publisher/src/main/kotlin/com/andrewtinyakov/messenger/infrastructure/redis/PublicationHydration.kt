@@ -24,9 +24,13 @@ class PublicationHydration(
     private val mapper: ObjectMapper,
     private val metrics: PublicationHydrationMetrics,
 ) {
-    fun prepare(rows: List<OutboxMessage>): List<OutboxMessage> {
+    fun prepare(
+        rows: List<OutboxMessage>,
+    ): List<OutboxMessage> {
         val references = readSavedMessageReferences(rows)
-        if (references.isEmpty()) return rows
+        if (references.isEmpty()) {
+            return rows
+        }
         val current = findCurrentMessages(references.values)
         val usernames = findGroupSenderUsernames(rows, references, current)
         return rows.map { row ->
@@ -35,9 +39,15 @@ class PublicationHydration(
         }
     }
 
-    private fun readSavedMessageReferences(rows: List<OutboxMessage>): Map<EventId, PublicationReference> = rows.mapNotNull { row ->
-        val fields = runCatching { mapper.readValue(row.payload, Map::class.java) }.getOrNull() ?: return@mapNotNull null
-        if (fields["type"] != RoomEventType.MESSAGE_SAVED.value) return@mapNotNull null
+    private fun readSavedMessageReferences(
+        rows: List<OutboxMessage>,
+    ): Map<EventId, PublicationReference> = rows.mapNotNull { row ->
+        val fields = runCatching {
+            mapper.readValue(row.payload, Map::class.java)
+        }.getOrNull() ?: return@mapNotNull null
+        if (fields["type"] != RoomEventType.MESSAGE_SAVED.value) {
+            return@mapNotNull null
+        }
         row.id to PublicationReference(
             chatId = fields.string("chatId"),
             messageId = MessageId(fields.string("messageId")),
@@ -46,21 +56,38 @@ class PublicationHydration(
         )
     }.toMap()
 
-    private fun findCurrentMessages(references: Collection<PublicationReference>): Map<MessageId, Message> =
-        references.map { it.messageId }.distinct().chunked(Message.MAX_LOOKUP_IDS).flatMap { ids ->
-            metrics.batchRequested(ids.size)
-            messageRepository.findMessagesForPublication(ids)
-        }.associateBy { it.id }
+    private fun findCurrentMessages(
+        references: Collection<PublicationReference>,
+    ): Map<MessageId, Message> =
+        references.map {
+            it.messageId
+        }.distinct().chunked(Message.MAX_LOOKUP_IDS)
+            .flatMap { ids ->
+                metrics.batchRequested(ids.size)
+                messageRepository.findMessagesForPublication(ids)
+            }
+            .associateBy {
+                it.id
+            }
 
     private fun findGroupSenderUsernames(
         rows: List<OutboxMessage>,
         references: Map<EventId, PublicationReference>,
         current: Map<MessageId, Message>,
     ): Map<UserId, String> {
-        val senders = rows.filter { RoomAddress.isGroup(it.room) }
-            .mapNotNull { row -> references[row.id]?.let { current[it.messageId]?.senderId } }
+        val senders = rows.filter {
+            RoomAddress.isGroup(it.room)
+        }
+            .mapNotNull { row ->
+                references[row.id]?.let {
+                    current[it.messageId]?.senderId
+                }
+            }
             .toSet()
-        return userRepository.findSummaries(senders).associate { it.id to it.username }
+        return userRepository.findSummaries(senders)
+            .associate {
+                it.id to it.username
+            }
     }
 
     private fun hydrate(
@@ -70,7 +97,9 @@ class PublicationHydration(
         usernames: Map<UserId, String>,
     ): OutboxMessage {
         val hint = recoveryHint(row, reference)
-        val message = current?.takeIf { it.matches(reference) }
+        val message = current?.takeIf {
+            it.matches(reference)
+        }
         if (message == null) {
             metrics.absent()
             return row.copy(payload = hint, replayPayload = hint, latestPayload = latestActivity(row, reference, null, null))
@@ -83,9 +112,18 @@ class PublicationHydration(
         )
     }
 
-    private fun latestActivity(row: OutboxMessage, reference: PublicationReference, message: Message?, senderUsername: String?): String? {
-        if (!RoomAddress.isGroup(row.room)) return null
-        val visible = message?.takeIf { senderUsername != null }
+    private fun latestActivity(
+        row: OutboxMessage,
+        reference: PublicationReference,
+        message: Message?,
+        senderUsername: String?,
+    ): String? {
+        if (!RoomAddress.isGroup(row.room)) {
+            return null
+        }
+        val visible = message?.takeIf {
+            senderUsername != null
+        }
         return mapper.writeValueAsString(
             LatestPublicationV1(
                 data = LatestChatActivityV1(
@@ -93,7 +131,9 @@ class PublicationHydration(
                     sequence = reference.sequence,
                     messageId = visible?.id?.value,
                     senderId = visible?.senderId?.value,
-                    senderUsername = visible?.let { senderUsername },
+                    senderUsername = visible?.let {
+                        senderUsername
+                    },
                     createdAt = visible?.createdAt,
                     preview = visible?.preview,
                 ),
@@ -101,10 +141,15 @@ class PublicationHydration(
         )
     }
 
-    private fun Message.matches(reference: PublicationReference): Boolean =
+    private fun Message.matches(
+        reference: PublicationReference,
+    ): Boolean =
         chatId.value == reference.chatId && sequence.toString() == reference.sequence && deletedAt == null
 
-    private fun recoveryHint(row: OutboxMessage, reference: PublicationReference): String = mapper.writeValueAsString(
+    private fun recoveryHint(
+        row: OutboxMessage,
+        reference: PublicationReference,
+    ): String = mapper.writeValueAsString(
         HistoryChangedEventV1.create(
             eventId = row.id.value,
             room = row.room,
@@ -113,7 +158,11 @@ class PublicationHydration(
         ),
     )
 
-    private fun liveMessage(row: OutboxMessage, reference: PublicationReference, message: Message): String = mapper.writeValueAsString(
+    private fun liveMessage(
+        row: OutboxMessage,
+        reference: PublicationReference,
+        message: Message,
+    ): String = mapper.writeValueAsString(
         MessageSavedEventV1.create(
             eventId = row.id.value,
             room = row.room,
@@ -130,5 +179,9 @@ class PublicationHydration(
         ),
     )
 
-    private fun Map<*, *>.string(name: String): String = requireNotNull(this[name] as? String) { "Invalid outbox $name" }
+    private fun Map<*, *>.string(
+        name: String,
+    ): String = requireNotNull(this[name] as? String) {
+        "Invalid outbox $name"
+    }
 }

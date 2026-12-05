@@ -254,20 +254,23 @@ fun VisibilitySnapshot.toHistoryResponse(
     hasMore: Boolean,
     coverageAfterSequence: Long,
     coverageThroughSequence: Long,
-): MessageHistoryResponse = toVisibilityResponse().let { visibility ->
-    MessageHistoryResponse(
-        messages = messages.map { it.toResponse() },
-        nextSequence = nextSequence.toString(),
-        hasMore = hasMore,
-        snapshotSequence = visibility.snapshotSequence,
-        mutationSeq = visibility.mutationSeq,
-        visibilitySeq = visibility.visibilitySeq,
-        clearedThroughSequence = visibility.clearedThroughSequence,
-        globalClearedThroughSequence = visibility.globalClearedThroughSequence,
-        coverageAfterSequence = coverageAfterSequence.toString(),
-        coverageThroughSequence = coverageThroughSequence.toString(),
-    )
-}
+): MessageHistoryResponse = toVisibilityResponse()
+    .let { visibility ->
+        MessageHistoryResponse(
+            messages = messages.map {
+                it.toResponse()
+            },
+            nextSequence = nextSequence.toString(),
+            hasMore = hasMore,
+            snapshotSequence = visibility.snapshotSequence,
+            mutationSeq = visibility.mutationSeq,
+            visibilitySeq = visibility.visibilitySeq,
+            clearedThroughSequence = visibility.clearedThroughSequence,
+            globalClearedThroughSequence = visibility.globalClearedThroughSequence,
+            coverageAfterSequence = coverageAfterSequence.toString(),
+            coverageThroughSequence = coverageThroughSequence.toString(),
+        )
+    }
 
 fun VisibilitySnapshot.toAroundResponse(
     anchorMessageId: MessageId?,
@@ -276,47 +279,56 @@ fun VisibilitySnapshot.toAroundResponse(
     hasNewer: Boolean,
     coverageAfterSequence: Long,
     coverageThroughSequence: Long,
-): MessageAroundResponse = toVisibilityResponse().let { visibility ->
-    MessageAroundResponse(
-        anchorMessageId = anchorMessageId?.value,
-        messages = messages.map { it.toResponse() },
-        hasOlder = hasOlder,
-        hasNewer = hasNewer,
-        snapshotSequence = visibility.snapshotSequence,
-        mutationSeq = visibility.mutationSeq,
-        visibilitySeq = visibility.visibilitySeq,
-        clearedThroughSequence = visibility.clearedThroughSequence,
-        globalClearedThroughSequence = visibility.globalClearedThroughSequence,
-        coverageAfterSequence = coverageAfterSequence.toString(),
-        coverageThroughSequence = coverageThroughSequence.toString(),
-    )
-}
+): MessageAroundResponse = toVisibilityResponse()
+    .let { visibility ->
+        MessageAroundResponse(
+            anchorMessageId = anchorMessageId?.value,
+            messages = messages.map {
+                it.toResponse()
+            },
+            hasOlder = hasOlder,
+            hasNewer = hasNewer,
+            snapshotSequence = visibility.snapshotSequence,
+            mutationSeq = visibility.mutationSeq,
+            visibilitySeq = visibility.visibilitySeq,
+            clearedThroughSequence = visibility.clearedThroughSequence,
+            globalClearedThroughSequence = visibility.globalClearedThroughSequence,
+            coverageAfterSequence = coverageAfterSequence.toString(),
+            coverageThroughSequence = coverageThroughSequence.toString(),
+        )
+    }
 
-fun VisibilitySnapshot.toResolveResponse(messages: List<Message>): MessageResolveResponse = toVisibilityResponse().let { visibility ->
-    MessageResolveResponse(
-        messages = messages.map { it.toResponse() },
-        snapshotSequence = visibility.snapshotSequence,
-        mutationSeq = visibility.mutationSeq,
-        visibilitySeq = visibility.visibilitySeq,
-        clearedThroughSequence = visibility.clearedThroughSequence,
-        globalClearedThroughSequence = visibility.globalClearedThroughSequence,
-    )
-}
+fun VisibilitySnapshot.toResolveResponse(
+    messages: List<Message>,
+): MessageResolveResponse = toVisibilityResponse()
+    .let { visibility ->
+        MessageResolveResponse(
+            messages = messages.map {
+                it.toResponse()
+            },
+            snapshotSequence = visibility.snapshotSequence,
+            mutationSeq = visibility.mutationSeq,
+            visibilitySeq = visibility.visibilitySeq,
+            clearedThroughSequence = visibility.clearedThroughSequence,
+            globalClearedThroughSequence = visibility.globalClearedThroughSequence,
+        )
+    }
 
 fun VisibilitySnapshot.toChangesResponse(
     changes: List<MessageChangeResponse>,
     nextSeq: Long,
     resetRequired: Boolean,
-): MessageChangesResponse = toVisibilityResponse().let { visibility ->
-    MessageChangesResponse(
-        changes = changes,
-        lastSeq = visibility.snapshotSequence,
-        nextSeq = nextSeq.toString(),
-        resetRequired = resetRequired,
-        snapshotSequence = visibility.snapshotSequence,
-        mutationSeq = visibility.mutationSeq,
-        visibilitySeq = visibility.visibilitySeq,
-        clearedThroughSequence = visibility.clearedThroughSequence,
-        globalClearedThroughSequence = visibility.globalClearedThroughSequence,
-    )
-}
+): MessageChangesResponse = toVisibilityResponse()
+    .let { visibility ->
+        MessageChangesResponse(
+            changes = changes,
+            lastSeq = visibility.snapshotSequence,
+            nextSeq = nextSeq.toString(),
+            resetRequired = resetRequired,
+            snapshotSequence = visibility.snapshotSequence,
+            mutationSeq = visibility.mutationSeq,
+            visibilitySeq = visibility.visibilitySeq,
+            clearedThroughSequence = visibility.clearedThroughSequence,
+            globalClearedThroughSequence = visibility.globalClearedThroughSequence,
+        )
+    }

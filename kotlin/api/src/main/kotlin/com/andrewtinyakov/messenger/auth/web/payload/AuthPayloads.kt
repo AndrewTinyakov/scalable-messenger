@@ -73,7 +73,9 @@ fun SessionCredentials.toAuthResponse(): AuthResponse = AuthResponse(
     deviceId = session.deviceId.value,
 )
 
-fun SessionSummary.toResponse(currentSessionId: SessionId): ActiveSessionResponse = ActiveSessionResponse(
+fun SessionSummary.toResponse(
+    currentSessionId: SessionId,
+): ActiveSessionResponse = ActiveSessionResponse(
     id = sessionId.value,
     deviceLabel = deviceLabel.value,
     createdAt = createdAt.atOffset(ZoneOffset.UTC),

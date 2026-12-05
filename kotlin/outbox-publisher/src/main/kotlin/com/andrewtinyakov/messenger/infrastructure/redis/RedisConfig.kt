@@ -10,12 +10,17 @@ import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 @EnableConfigurationProperties(RedisRoomProperties::class, RedisPresenceProperties::class)
 class RedisConfig {
     @Bean
-    fun reactiveStringRedisTemplate(connections: LettuceConnectionFactory): ReactiveStringRedisTemplate {
+    fun reactiveStringRedisTemplate(
+        connections: LettuceConnectionFactory,
+    ): ReactiveStringRedisTemplate {
         connections.initConnection()
         return ReactiveStringRedisTemplate(connections)
     }
 
     @Bean
-    fun presenceRedis(properties: RedisPresenceProperties, rooms: ReactiveStringRedisTemplate): PresenceRedis =
+    fun presenceRedis(
+        properties: RedisPresenceProperties,
+        rooms: ReactiveStringRedisTemplate,
+    ): PresenceRedis =
         PresenceRedis.of(properties, rooms)
 }

@@ -39,7 +39,12 @@ class AuthenticationService(
 ) {
     private val rejectedPasswordHash = requireNotNull(passwordEncoder.encode(UUID.randomUUID().toString()))
 
-    fun register(username: String, password: String, deviceId: String? = null, userAgent: String? = null): SessionCredentials {
+    fun register(
+        username: String,
+        password: String,
+        deviceId: String? = null,
+        userAgent: String? = null,
+    ): SessionCredentials {
         val device = validateInput(password = password, deviceId = deviceId)
         val normalized = normalize(username)
         if (!User.isValidUsername(normalized)) {
@@ -70,47 +75,73 @@ class AuthenticationService(
         val device = validateInput(password = password, deviceId = deviceId)
         val normalized = normalize(username)
         val attempt = loginThrottleService.reserveAttempt(username = normalized, clientIp = clientIp)
-        if (attempt is LoginAttempt.Blocked) tooManyAttempts(attempt.retryAfter)
+        if (attempt is LoginAttempt.Blocked) {
+            tooManyAttempts(attempt.retryAfter)
+        }
         val user = userRepository.findUserByUsername(username = normalized)
         val matches = passwordEncoder.matches(password, user?.passwordHash ?: rejectedPasswordHash)
         if (user == null || !matches) {
             unauthorized(ApiErrorCode.INVALID_CREDENTIALS, "Invalid username or password")
         }
-        val upgradedHash = if (passwordEncoder.upgradeEncoding(user.passwordHash)) passwordEncoder.encode(password) else null
+        val upgradedHash = if (passwordEncoder.upgradeEncoding(user.passwordHash)) {
+            passwordEncoder.encode(password)
+        } else {
+            null
+        }
         val credentials = tx.execute {
             if (userRepository.lockPasswordHash(userId = user.id) != user.passwordHash) {
                 unauthorized(ApiErrorCode.INVALID_CREDENTIALS, "Invalid username or password")
             }
-            upgradedHash?.let { userRepository.replacePasswordHash(userId = user.id, expectedHash = user.passwordHash, newHash = it) }
+            upgradedHash?.let {
+                userRepository.replacePasswordHash(userId = user.id, expectedHash = user.passwordHash, newHash = it)
+            }
             sessionIssuanceService.issue(user = user, requestedDeviceId = device, deviceLabel = DeviceLabel.fromUserAgent(userAgent))
         }
         loginThrottleService.clear(username = normalized, clientIp = clientIp)
         return credentials
     }
 
-    fun authenticatedSession(token: SessionToken?): AuthenticatedSession =
+    fun authenticatedSession(
+        token: SessionToken?,
+    ): AuthenticatedSession =
         sessionIfActive(token) ?: unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")
 
-    fun sessionIfActive(token: SessionToken?): AuthenticatedSession? =
-        token?.let { sessionRepository.findSession(sessionId = it.sessionId(), now = OffsetDateTime.now(clock)) }
+    fun sessionIfActive(
+        token: SessionToken?,
+    ): AuthenticatedSession? =
+        token?.let {
+            sessionRepository.findSession(sessionId = it.sessionId(), now = OffsetDateTime.now(clock))
+        }
 
-    fun logout(token: SessionToken?, expectedIdentity: ExpectedSessionIdentity = ExpectedSessionIdentity()) {
-        if (token == null) return
+    fun logout(
+        token: SessionToken?,
+        expectedIdentity: ExpectedSessionIdentity = ExpectedSessionIdentity(),
+    ) {
+        if (token == null) {
+            return
+        }
         val sessionId = token.sessionId()
         tx.executeWithoutResult {
             val session = sessionRepository.deleteSession(sessionId = sessionId) ?: return@executeWithoutResult
-            if (session.expiresAt > clock.instant()) requireExpectedIdentity(expectedIdentity = expectedIdentity, session = session)
+            if (session.expiresAt > clock.instant()) {
+                requireExpectedIdentity(expectedIdentity = expectedIdentity, session = session)
+            }
             sessionOutbox.enqueueRevoked(userId = session.userId, sessionIds = listOf(sessionId))
         }
     }
 
-    fun requireExpectedIdentity(expectedIdentity: ExpectedSessionIdentity, session: AuthenticatedSession) {
+    fun requireExpectedIdentity(
+        expectedIdentity: ExpectedSessionIdentity,
+        session: AuthenticatedSession,
+    ) {
         if (!expectedIdentity.matches(session)) {
             unauthorized(ApiErrorCode.UNAUTHORIZED, "Session identity changed")
         }
     }
 
-    private fun normalize(username: String): String {
+    private fun normalize(
+        username: String,
+    ): String {
         val normalized = username.trim().lowercase()
         if (normalized.length !in User.MIN_USERNAME_LENGTH..User.MAX_USERNAME_LENGTH) {
             invalidInput(
@@ -121,8 +152,13 @@ class AuthenticationService(
         return normalized
     }
 
-    private fun validateInput(password: String, deviceId: String?): DeviceId? {
-        if (!User.isValidPassword(password)) invalidPassword()
+    private fun validateInput(
+        password: String,
+        deviceId: String?,
+    ): DeviceId? {
+        if (!User.isValidPassword(password)) {
+            invalidPassword()
+        }
         if (deviceId != null && (deviceId.isBlank() || deviceId.length !in 1..DeviceId.MAX_LENGTH)) {
             invalidInput("deviceId", "deviceId must be 1 to ${DeviceId.MAX_LENGTH} characters")
         }

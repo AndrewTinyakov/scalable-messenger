@@ -19,10 +19,18 @@ data class Message(
     val forwardedFromUserId: UserId? = null,
 ) {
     init {
-        require(sequence > 0) { "Message sequence must be positive" }
-        require(messageVersion > 0) { "Message version must be positive" }
+        require(sequence > 0) {
+            "Message sequence must be positive"
+        }
+        require(messageVersion > 0) {
+            "Message version must be positive"
+        }
         require(
-            if (deletedAt != null) body.isEmpty() else body.isNotBlank() && body.codePointCount(0, body.length) in 1..MAX_BODY_LENGTH,
+            if (deletedAt != null) {
+                body.isEmpty()
+            } else {
+                body.isNotBlank() && body.codePointCount(0, body.length) in 1..MAX_BODY_LENGTH
+            },
         ) {
             "Message body must contain 1 to $MAX_BODY_LENGTH characters and cannot be blank"
         }
@@ -34,7 +42,9 @@ data class Message(
         const val MAX_LOOKUP_IDS = 100
         private const val UNSTORABLE_CHARACTER = '\u0000'
 
-        fun isStorable(body: String): Boolean = UNSTORABLE_CHARACTER !in body
+        fun isStorable(
+            body: String,
+        ): Boolean = UNSTORABLE_CHARACTER !in body
     }
 }
 

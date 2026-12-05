@@ -46,40 +46,50 @@ class OutboxListenConfigurationTests {
         }
     }
 
-    private fun assertStalledLogin(urlCredentials: String, expectedUser: String) {
-        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
-            val connections = OutboxListenConfiguration().outboxListenConnections(
-                OutboxPublisherProperties(listenTimeout = Duration.ofSeconds(1)),
-                DataSourceProperties().apply {
-                    url = "jdbc:postgresql://127.0.0.1:${server.localPort}/messenger" +
-                        "?${urlCredentials}service=listener&sslmode=disable&loginTimeout=0&socketTimeout=0"
-                    username = "messenger"
-                    password = "messenger"
-                },
-            )
-            val startup = CompletableFuture<String>()
-            val release = CountDownLatch(1)
-            thread(isDaemon = true) {
-                runCatching {
-                    server.accept().use { socket ->
-                        socket.soTimeout = 5000
-                        val input = DataInputStream(socket.getInputStream())
-                        val packet = ByteArray(input.readInt() - Int.SIZE_BYTES)
-                        input.readFully(packet)
-                        startup.complete(String(packet, Charsets.ISO_8859_1))
-                        release.await()
-                    }
-                }.onFailure(startup::completeExceptionally)
+    private fun assertStalledLogin(
+        urlCredentials: String,
+        expectedUser: String,
+    ) {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+            .use { server ->
+                val connections = OutboxListenConfiguration().outboxListenConnections(
+                    OutboxPublisherProperties(listenTimeout = Duration.ofSeconds(1)),
+                    DataSourceProperties()
+                        .apply {
+                            url = "jdbc:postgresql://127.0.0.1:${server.localPort}/messenger" +
+                                "?${urlCredentials}service=listener&sslmode=disable&loginTimeout=0&socketTimeout=0"
+                            username = "messenger"
+                            password = "messenger"
+                        },
+                )
+                val startup = CompletableFuture<String>()
+                val release = CountDownLatch(1)
+                thread(isDaemon = true) {
+                    runCatching {
+                        server.accept()
+                            .use { socket ->
+                                socket.soTimeout = 5000
+                                val input = DataInputStream(socket.getInputStream())
+                                val packet = ByteArray(input.readInt() - Int.SIZE_BYTES)
+                                input.readFully(packet)
+                                startup.complete(String(packet, Charsets.ISO_8859_1))
+                                release.await()
+                            }
+                    }.onFailure(startup::completeExceptionally)
+                }
+                try {
+                    val outcome = CompletableFuture.supplyAsync {
+                        runCatching {
+                            connections.open().close()
+                        }
+                    }.get(5, TimeUnit.SECONDS)
+                    assertInstanceOf(SQLException::class.java, outcome.exceptionOrNull())
+                    val packet = startup.get(1, TimeUnit.SECONDS)
+                    val user = packet.substringAfter("user\u0000", missingDelimiterValue = "").substringBefore('\u0000')
+                    assertEquals(expectedUser, user)
+                } finally {
+                    release.countDown()
+                }
             }
-            try {
-                val outcome = CompletableFuture.supplyAsync { runCatching { connections.open().close() } }.get(5, TimeUnit.SECONDS)
-                assertInstanceOf(SQLException::class.java, outcome.exceptionOrNull())
-                val packet = startup.get(1, TimeUnit.SECONDS)
-                val user = packet.substringAfter("user\u0000", missingDelimiterValue = "").substringBefore('\u0000')
-                assertEquals(expectedUser, user)
-            } finally {
-                release.countDown()
-            }
-        }
     }
 }

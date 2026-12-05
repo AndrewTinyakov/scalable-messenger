@@ -12,20 +12,32 @@ import java.util.Properties
 @Configuration(proxyBeanMethods = false)
 class OutboxListenConfiguration {
     @Bean
-    fun outboxListenConnections(properties: OutboxPublisherProperties, dataSource: DataSourceProperties): OutboxListenConnections {
-        val credentials = Properties().apply {
-            PGProperty.USER.set(this, dataSource.determineUsername())
-            PGProperty.PASSWORD.set(this, dataSource.determinePassword())
-        }
+    fun outboxListenConnections(
+        properties: OutboxPublisherProperties,
+        dataSource: DataSourceProperties,
+    ): OutboxListenConnections {
+        val credentials = Properties()
+            .apply {
+                PGProperty.USER.set(this, dataSource.determineUsername())
+                PGProperty.PASSWORD.set(this, dataSource.determinePassword())
+            }
         val url = properties.listenUrl ?: dataSource.determineUrl()
-        val connectionProperties = requireNotNull(Driver.parseURL(url, credentials)) { "Invalid PostgreSQL URL for the outbox listener" }
-        val timeoutSeconds = properties.listenTimeout.toSeconds().toInt()
-        val listenDataSource = PGSimpleDataSource().apply {
-            PGProperty.values().forEach { property -> setProperty(property, property.getOrDefault(connectionProperties)) }
-            connectTimeout = timeoutSeconds
-            loginTimeout = timeoutSeconds
-            socketTimeout = timeoutSeconds
+        val connectionProperties = requireNotNull(Driver.parseURL(url, credentials)) {
+            "Invalid PostgreSQL URL for the outbox listener"
         }
-        return OutboxListenConnections { listenDataSource.connection }
+        val timeoutSeconds = properties.listenTimeout.toSeconds().toInt()
+        val listenDataSource = PGSimpleDataSource()
+            .apply {
+                PGProperty.values()
+                    .forEach { property ->
+                        setProperty(property, property.getOrDefault(connectionProperties))
+                    }
+                connectTimeout = timeoutSeconds
+                loginTimeout = timeoutSeconds
+                socketTimeout = timeoutSeconds
+            }
+        return OutboxListenConnections {
+            listenDataSource.connection
+        }
     }
 }

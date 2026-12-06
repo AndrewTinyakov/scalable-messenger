@@ -184,17 +184,15 @@ class OutboxMetrics(
     }
 
     fun rowStatesSampleFailed() {
-        try {
+        recordSafely {
             stateSampleFailures.increment()
-        } catch (_: RuntimeException) {
         }
     }
 
     fun backlogSampleFailed() {
         sampleHealthy.set(0)
-        try {
+        recordSafely {
             sampleFailures.increment()
-        } catch (_: RuntimeException) {
         }
     }
 
@@ -206,9 +204,8 @@ class OutboxMetrics(
         trigger: OutboxClaimTrigger,
         result: OutboxClaimResult,
     ) {
-        try {
+        recordSafely {
             claims.getValue(trigger to result).increment()
-        } catch (_: RuntimeException) {
         }
     }
 
@@ -216,7 +213,7 @@ class OutboxMetrics(
         row: ClaimedOutboxMessage,
         statementsStartedAt: OffsetDateTime,
     ) {
-        try {
+        recordSafely {
             val room = if (RoomAddress.isGroup(row.message.room)) {
                 OutboxRoomKind.GROUP
             } else {
@@ -242,7 +239,6 @@ class OutboxMetrics(
             } else {
                 claimWaits.getValue(room to basis).record(wait)
             }
-        } catch (_: RuntimeException) {
         }
     }
 
@@ -279,7 +275,7 @@ class OutboxMetrics(
         row: OutboxMessage,
         now: OffsetDateTime,
     ) {
-        try {
+        recordSafely {
             val room = if (RoomAddress.isGroup(row.room)) {
                 OutboxRoomKind.GROUP
             } else {
@@ -299,8 +295,18 @@ class OutboxMetrics(
             } else {
                 publicationAges.getValue(room).record(age)
             }
-        } catch (_: RuntimeException) {
         }
+    }
+
+    private inline fun recordSafely(
+        action: () -> Unit,
+    ) {
+        runCatching(action)
+            .onFailure { error ->
+                if (error !is RuntimeException) {
+                    throw error
+                }
+            }
     }
 
     private fun AtomicLong.ageSeconds(): Double {

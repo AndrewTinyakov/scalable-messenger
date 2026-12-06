@@ -129,13 +129,17 @@ class MessageFeatureTests
             val results = listOf("left", "right")
                 .map { body ->
                     concurrently {
-                        try {
+                        runCatching {
                             mutations.edit(ChatId(chat), UserId(owner), MessageId(target.id), body, 1L)
                             "saved"
-                        } catch (error: ApiException) {
-                            assertEquals(HttpStatus.CONFLICT, error.status)
-                            "conflict"
                         }
+                            .getOrElse { error ->
+                                if (error !is ApiException) {
+                                    throw error
+                                }
+                                assertEquals(HttpStatus.CONFLICT, error.status)
+                                "conflict"
+                            }
                     }
                 }
                 .map {

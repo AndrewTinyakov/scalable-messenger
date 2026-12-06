@@ -55,22 +55,30 @@ class LoginThrottleService(
         username: String,
         clientIp: String?,
     ) {
-        try {
+        runCatching {
             repository.deleteThrottle(key = throttleKey(username = username, clientIp = clientIp))
-        } catch (error: RuntimeException) {
-            logger.warn("Login throttle cleanup failed after a successful authentication", error)
         }
+            .onFailure { error ->
+                if (error !is RuntimeException) {
+                    throw error
+                }
+                logger.warn("Login throttle cleanup failed after a successful authentication", error)
+            }
     }
 
     fun deleteStaleThrottles() {
-        try {
+        runCatching {
             val batchSize = properties.sessionCleanupBatchSize
             while (deleteStaleBatch(batchSize = batchSize) == batchSize) {
                 Thread.yield()
             }
-        } catch (error: RuntimeException) {
-            logger.warn("Stale login throttle cleanup will retry", error)
         }
+            .onFailure { error ->
+                if (error !is RuntimeException) {
+                    throw error
+                }
+                logger.warn("Stale login throttle cleanup will retry", error)
+            }
     }
 
     private fun deleteStaleBatch(

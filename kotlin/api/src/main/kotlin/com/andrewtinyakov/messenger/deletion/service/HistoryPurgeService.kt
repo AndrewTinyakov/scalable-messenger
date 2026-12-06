@@ -24,18 +24,24 @@ class HistoryPurgeService(
 
     fun purgeDeletedHistory() {
         try {
-            for (attempt in 0 until properties.maxBatchesPerRun) {
-                if (runBatch() == null) {
-                    break
+            runCatching {
+                for (attempt in 0 until properties.maxBatchesPerRun) {
+                    if (runBatch() == null) {
+                        break
+                    }
+                }
+                repeat(properties.personalCleanupBatchesPerRun) {
+                    tx.execute {
+                        historyPurgeRepository.cleanupPersonal(properties.personalCleanupBatchSize)
+                    }
                 }
             }
-            repeat(properties.personalCleanupBatchesPerRun) {
-                tx.execute {
-                    historyPurgeRepository.cleanupPersonal(properties.personalCleanupBatchSize)
+                .onFailure { error ->
+                    if (error !is RuntimeException) {
+                        throw error
+                    }
+                    logger.warn("History cleanup will retry", error)
                 }
-            }
-        } catch (error: RuntimeException) {
-            logger.warn("History cleanup will retry", error)
         } finally {
             val backlog = historyPurgeRepository.backlog()
             metrics.purgeBacklog(backlog.sampledJobs, backlog.oldest)

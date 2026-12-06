@@ -55,14 +55,18 @@ class AuthenticationService(
             username = normalized,
             passwordHash = requireNotNull(passwordEncoder.encode(password)),
         )
-        try {
-            return tx.execute {
+        return runCatching {
+            tx.execute {
                 userRepository.insertUser(user = user)
                 sessionIssuanceService.issue(user = user, requestedDeviceId = device, deviceLabel = DeviceLabel.fromUserAgent(userAgent))
             }
-        } catch (_: DuplicateKeyException) {
-            conflict(ApiErrorCode.USERNAME_TAKEN, "Username already exists")
         }
+            .getOrElse { error ->
+                if (error !is DuplicateKeyException) {
+                    throw error
+                }
+                conflict(ApiErrorCode.USERNAME_TAKEN, "Username already exists")
+            }
     }
 
     fun login(

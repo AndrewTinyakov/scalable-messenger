@@ -22,14 +22,18 @@ class ReplicaLagMonitor(
         private set
 
     fun check() {
-        healthy = try {
+        healthy = runCatching {
             val replayed = lsn(replica, "pg_last_wal_replay_lsn")
             val written = lsn(primary, "pg_current_wal_insert_lsn")
             replayed != null && written != null && written - replayed <= properties.maxLag.toBytes()
-        } catch (failure: DataAccessException) {
-            logger.warn("Replica lag check failed", failure)
-            false
         }
+            .getOrElse { failure ->
+                if (failure !is DataAccessException) {
+                    throw failure
+                }
+                logger.warn("Replica lag check failed", failure)
+                false
+            }
     }
 
     private fun lsn(

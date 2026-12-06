@@ -24,5 +24,8 @@ class MessengerRuleSetProvider : RuleSetProviderV3(ruleSet) {
             RuleProvider {
                 FluentLambdaCallRule()
             },
+            RuleProvider {
+                NoCatchRule()
+            },
         )
 }

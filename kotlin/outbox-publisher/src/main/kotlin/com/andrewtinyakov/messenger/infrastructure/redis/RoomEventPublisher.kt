@@ -42,7 +42,7 @@ class RoomEventPublisher(
         message: OutboxMessage,
     ) {
         SendStageRecorder.record(SendStage.REDIS_PUBLISH_STARTED, eventId = message.id.value)
-        try {
+        runCatching {
             val streamId = publication.publish(message)
                 .subscribeOn(scheduler)
                 .timeout(outboxPublisherProperties.publishTimeout)
@@ -51,10 +51,12 @@ class RoomEventPublisher(
                 "Redis returned no stream ID"
             }
             SendStageRecorder.record(SendStage.REDIS_PUBLISH_CONFIRMED, eventId = message.id.value)
-        } catch (error: Exception) {
-            SendStageRecorder.record(SendStage.REDIS_PUBLISH_FAILED, eventId = message.id.value)
-            throw error
         }
+            .onFailure { error ->
+                if (error is Exception) {
+                    SendStageRecorder.record(SendStage.REDIS_PUBLISH_FAILED, eventId = message.id.value)
+                }
+            }.getOrThrow()
     }
 
     @PreDestroy

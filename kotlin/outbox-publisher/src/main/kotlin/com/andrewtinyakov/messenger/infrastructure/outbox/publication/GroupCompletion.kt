@@ -24,11 +24,15 @@ internal class GroupCompletion(
                 }
             }
         }
-        try {
+        runCatching {
             request.done.get()
-        } catch (error: ExecutionException) {
-            throw error.cause ?: error
         }
+            .getOrElse { error ->
+                if (error !is ExecutionException) {
+                    throw error
+                }
+                throw error.cause ?: error
+            }
     }
 
     private fun completeWaiting() {
@@ -38,7 +42,7 @@ internal class GroupCompletion(
         if (requests.isEmpty()) {
             return
         }
-        try {
+        runCatching {
             commit(
                 requests.flatMap {
                     it.ids
@@ -47,19 +51,21 @@ internal class GroupCompletion(
             requests.forEach {
                 it.done.complete(Unit)
             }
-        } catch (error: Throwable) {
-            if (requests.size == 1) {
-                requests.single().done.completeExceptionally(error)
-                return
-            }
-            for (request in requests) {
-                try {
-                    commit(request.ids)
-                    request.done.complete(Unit)
-                } catch (single: Throwable) {
-                    request.done.completeExceptionally(single)
+        }
+            .onFailure { error ->
+                if (requests.size == 1) {
+                    requests.single().done.completeExceptionally(error)
+                    return
+                }
+                for (request in requests) {
+                    runCatching {
+                        commit(request.ids)
+                        request.done.complete(Unit)
+                    }
+                        .onFailure { single ->
+                            request.done.completeExceptionally(single)
+                        }
                 }
             }
-        }
     }
 }

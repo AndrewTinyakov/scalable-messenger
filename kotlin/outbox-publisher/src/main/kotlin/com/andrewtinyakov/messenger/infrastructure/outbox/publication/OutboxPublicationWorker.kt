@@ -41,12 +41,12 @@ class OutboxPublicationWorker(
                 }
             }
         state = OutboxWorkerState.Running(thread)
-        try {
+        runCatching {
             thread.start()
-        } catch (error: Throwable) {
-            state = OutboxWorkerState.Stopped
-            throw error
         }
+            .onFailure {
+                state = OutboxWorkerState.Stopped
+            }.getOrThrow()
     }
 
     @PreDestroy
@@ -84,7 +84,7 @@ class OutboxPublicationWorker(
         var trigger = OutboxClaimTrigger.STARTED
         var idleWait = Duration.ZERO
         while (running) {
-            try {
+            runCatching {
                 var published: Int
                 do {
                     wakeup.clear()
@@ -101,24 +101,33 @@ class OutboxPublicationWorker(
                     }
                     idleWait = Duration.ofNanos(System.nanoTime() - started)
                 }
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return
-            } catch (error: Exception) {
-                if (!running) {
-                    return
-                }
-                logger.error("Outbox claim failed", error)
-                try {
-                    val started = System.nanoTime()
-                    Thread.sleep(properties.pollInterval)
-                    idleWait = Duration.ofNanos(System.nanoTime() - started)
-                    trigger = OutboxClaimTrigger.RETRY
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return
-                }
             }
+                .onFailure { error ->
+                    if (error is InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return
+                    }
+                    if (error !is Exception) {
+                        throw error
+                    }
+                    if (!running) {
+                        return
+                    }
+                    logger.error("Outbox claim failed", error)
+                    runCatching {
+                        val started = System.nanoTime()
+                        Thread.sleep(properties.pollInterval)
+                        idleWait = Duration.ofNanos(System.nanoTime() - started)
+                        trigger = OutboxClaimTrigger.RETRY
+                    }
+                        .onFailure { retryError ->
+                            if (retryError !is InterruptedException) {
+                                throw retryError
+                            }
+                            Thread.currentThread().interrupt()
+                            return
+                        }
+                }
         }
     }
 }

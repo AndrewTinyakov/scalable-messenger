@@ -51,7 +51,7 @@ class ReadTransactions(
         check(!TransactionSynchronizationManager.isActualTransactionActive()) {
             "A replica read must start outside a transaction"
         }
-        return try {
+        return runCatching {
             route.on {
                 read(snapshot, block)
             }
@@ -66,16 +66,19 @@ class ReadTransactions(
                         },
                     )
                 }
-        } catch (failure: DataAccessResourceFailureException) {
-            metrics.replicaRead(ReplicaReadOutcome.FAILED)
-            null
-        } catch (failure: CannotCreateTransactionException) {
-            metrics.replicaRead(ReplicaReadOutcome.FAILED)
-            null
-        } catch (failure: TransientDataAccessException) {
-            metrics.replicaRead(ReplicaReadOutcome.FAILED)
-            null
         }
+            .getOrElse { failure ->
+                when (failure) {
+                    is DataAccessResourceFailureException, is CannotCreateTransactionException, is TransientDataAccessException -> {
+                        metrics.replicaRead(ReplicaReadOutcome.FAILED)
+                        null
+                    }
+
+                    else -> {
+                        throw failure
+                    }
+                }
+            }
     }
 
     private fun <T> read(

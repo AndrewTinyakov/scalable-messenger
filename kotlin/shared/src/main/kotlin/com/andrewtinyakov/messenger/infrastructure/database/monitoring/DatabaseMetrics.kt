@@ -54,11 +54,15 @@ class DatabaseMetrics(
     private inline fun safely(
         action: () -> Unit,
     ) {
-        try {
+        runCatching {
             action()
-        } catch (_: RuntimeException) {
-            failures.incrementAndGet()
         }
+            .onFailure { error ->
+                if (error !is RuntimeException) {
+                    throw error
+                }
+                failures.incrementAndGet()
+            }
     }
 
     companion object {

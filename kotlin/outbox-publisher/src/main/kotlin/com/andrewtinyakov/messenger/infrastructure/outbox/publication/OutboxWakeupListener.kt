@@ -44,11 +44,15 @@ internal class OutboxWakeupListener(
         thread.interrupt()
         var interrupted = false
         while (thread.isAlive) {
-            try {
+            runCatching {
                 thread.join()
-            } catch (_: InterruptedException) {
-                interrupted = true
             }
+                .onFailure { error ->
+                    if (error !is InterruptedException) {
+                        throw error
+                    }
+                    interrupted = true
+                }
         }
         watchdog.shutdownNow()
         if (interrupted) {
@@ -58,7 +62,7 @@ internal class OutboxWakeupListener(
 
     private fun run() {
         while (!stopping) {
-            try {
+            runCatching {
                 connections.open()
                     .use { opened ->
                         val attached = OutboxListenerState.Connected(opened)
@@ -70,19 +74,28 @@ internal class OutboxWakeupListener(
                             }
                         }
                     }
-            } catch (_: InterruptedException) {
-                return
-            } catch (error: Exception) {
-                if (stopping) {
-                    return
-                }
-                logger.warn("Outbox listen connection failed; claims continue on the poll interval", error)
-                try {
-                    Thread.sleep(properties.pollInterval)
-                } catch (_: InterruptedException) {
-                    return
-                }
             }
+                .onFailure { error ->
+                    if (error is InterruptedException) {
+                        return
+                    }
+                    if (error !is Exception) {
+                        throw error
+                    }
+                    if (stopping) {
+                        return
+                    }
+                    logger.warn("Outbox listen connection failed; claims continue on the poll interval", error)
+                    runCatching {
+                        Thread.sleep(properties.pollInterval)
+                    }
+                        .onFailure { retryError ->
+                            if (retryError !is InterruptedException) {
+                                throw retryError
+                            }
+                            return
+                        }
+                }
         }
     }
 
@@ -132,10 +145,14 @@ internal class OutboxWakeupListener(
     private fun abort(
         connection: Connection,
     ) {
-        try {
+        runCatching {
             connection.abort(Runnable::run)
-        } catch (error: SQLException) {
-            logger.debug("Outbox listen connection abort failed", error)
         }
+            .onFailure { error ->
+                if (error !is SQLException) {
+                    throw error
+                }
+                logger.debug("Outbox listen connection abort failed", error)
+            }
     }
 }

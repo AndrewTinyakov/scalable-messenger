@@ -144,30 +144,38 @@ class SendMessageListener(
         channel: Channel,
     ) =
         settle(envelope.message, envelope.started, channel) {
-            try {
+            runCatching {
                 sendBatchService.process(envelope.commands)
-            } catch (error: Exception) {
-                logger.warn("Send envelope failed; resolving {} items in order", envelope.commands.size, error)
-                envelope.commands.forEach {
-                    sendBatchService.process(listOf(it))
-                }
             }
+                .onFailure { error ->
+                    if (error !is Exception) {
+                        throw error
+                    }
+                    logger.warn("Send envelope failed; resolving {} items in order", envelope.commands.size, error)
+                    envelope.commands.forEach {
+                        sendBatchService.process(listOf(it))
+                    }
+                }
         }
 
     private fun processChunk(
         chunk: List<PendingSend>,
         channel: Channel,
     ) {
-        try {
+        runCatching {
             sendBatchService.process(
                 chunk.map {
                     it.command
                 },
             )
-        } catch (error: Exception) {
-            processIndividually(chunk, error, channel)
-            return
         }
+            .onFailure { error ->
+                if (error !is Exception) {
+                    throw error
+                }
+                processIndividually(chunk, error, channel)
+                return
+            }
         acknowledge(chunk, channel)
     }
 

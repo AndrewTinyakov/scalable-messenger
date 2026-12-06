@@ -62,24 +62,36 @@ class GrpcServerLifecycle(
         }
         stopping.shutdown()
         try {
-            if (!stopping.awaitTermination(properties.shutdownTimeout.toNanos(), TimeUnit.NANOSECONDS)) {
-                stopping.shutdownNow()
-                check(stopping.awaitTermination(properties.shutdownTimeout.toNanos(), TimeUnit.NANOSECONDS)) {
-                    "Authorization server did not terminate"
+            runCatching {
+                if (!stopping.awaitTermination(properties.shutdownTimeout.toNanos(), TimeUnit.NANOSECONDS)) {
+                    stopping.shutdownNow()
+                    check(stopping.awaitTermination(properties.shutdownTimeout.toNanos(), TimeUnit.NANOSECONDS)) {
+                        "Authorization server did not terminate"
+                    }
                 }
             }
-        } catch (error: InterruptedException) {
-            stopping.shutdownNow()
-            try {
-                check(stopping.awaitTermination(properties.shutdownTimeout.toNanos(), TimeUnit.NANOSECONDS)) {
-                    "Authorization server did not terminate"
+                .onFailure { error ->
+                    if (error !is InterruptedException) {
+                        throw error
+                    }
+                    stopping.shutdownNow()
+                    try {
+                        runCatching {
+                            check(stopping.awaitTermination(properties.shutdownTimeout.toNanos(), TimeUnit.NANOSECONDS)) {
+                                "Authorization server did not terminate"
+                            }
+                        }
+                            .onFailure { terminationError ->
+                                if (terminationError !is Exception) {
+                                    throw terminationError
+                                }
+                                error.addSuppressed(terminationError)
+                            }
+                    } finally {
+                        Thread.currentThread().interrupt()
+                    }
+                    throw error
                 }
-            } catch (terminationError: Exception) {
-                error.addSuppressed(terminationError)
-            } finally {
-                Thread.currentThread().interrupt()
-            }
-            throw error
         } finally {
             if (stopping.isTerminated) {
                 state = GrpcServerState.Stopped

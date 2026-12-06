@@ -117,13 +117,15 @@ class DeletionMetrics(
         batch: () -> Int?,
     ): Int? {
         val started = System.nanoTime()
-        val removed = try {
+        val removed = runCatching {
             batch()
-        } catch (failure: RuntimeException) {
-            purgeRetries.increment()
-            purgeFinished(PurgeOutcome.FAILED, started)
-            throw failure
         }
+            .onFailure { failure ->
+                if (failure is RuntimeException) {
+                    purgeRetries.increment()
+                    purgeFinished(PurgeOutcome.FAILED, started)
+                }
+            }.getOrThrow()
         if (removed != null) {
             purgedRows.increment(removed.toDouble())
         }

@@ -16,14 +16,18 @@ class SessionCleanupService(
     private val logger = LoggerFactory.getLogger(javaClass)
 
     fun deleteExpiredSessions() {
-        try {
+        runCatching {
             val now = OffsetDateTime.now(clock)
             val batchSize = properties.sessionCleanupBatchSize
             while (sessionRepository.deleteExpired(now, batchSize) == batchSize) {
                 Thread.yield()
             }
-        } catch (error: RuntimeException) {
-            logger.warn("Expired session cleanup will retry", error)
         }
+            .onFailure { error ->
+                if (error !is RuntimeException) {
+                    throw error
+                }
+                logger.warn("Expired session cleanup will retry", error)
+            }
     }
 }

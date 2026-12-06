@@ -2,24 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { expectedScrapeTargets } from './topology.mjs';
 
 const prometheus = process.env.PROMETHEUS_URL ?? 'http://localhost:9090';
 const grafana = process.env.GRAFANA_URL ?? 'http://localhost:3000';
 const password = process.env.GRAFANA_ADMIN_PASSWORD ?? 'admin';
-const expected = {
-  api: 2,
-  'command-processor': 2,
-  'outbox-publisher': 2,
-  ws: Number(process.env.MESSENGER_WS_REPLICAS ?? 2),
-  rabbitmq: 3,
-  'rabbitmq-queues': 3,
-  redis: 6,
-  postgres: 1,
-  ingress: 2,
-  containers: 1,
-  prometheus: 1,
-  alertmanager: 1,
-};
+const { expected } = expectedScrapeTargets();
 
 assert.ok(Number.isSafeInteger(expected.ws) && expected.ws > 0, 'MESSENGER_WS_REPLICAS must be a positive integer');
 

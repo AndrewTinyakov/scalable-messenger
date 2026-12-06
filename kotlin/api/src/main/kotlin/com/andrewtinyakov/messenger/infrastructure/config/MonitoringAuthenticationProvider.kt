@@ -19,7 +19,10 @@ class MonitoringAuthenticationProvider(
     }
 
     init {
-        require(username.isNotBlank() && password.isNotBlank()) {
+        require(username.isNotBlank()) {
+            "Monitoring credentials must not be blank"
+        }
+        require(password.isNotBlank()) {
             "Monitoring credentials must not be blank"
         }
         require(roles.isNotEmpty()) {

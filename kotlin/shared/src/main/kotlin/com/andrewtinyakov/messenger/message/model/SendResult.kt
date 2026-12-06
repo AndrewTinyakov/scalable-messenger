@@ -21,13 +21,28 @@ data class SendResult(
         }
         when (status) {
             SendResultStatus.SAVED -> {
-                require(messageId != null && sequence != null && sequence > 0 && reason == null) {
+                require(messageId != null) {
+                    "Saved result must have a message and positive sequence without a rejection reason"
+                }
+                require(sequence != null) {
+                    "Saved result must have a message and positive sequence without a rejection reason"
+                }
+                require(sequence > 0) {
+                    "Saved result must have a message and positive sequence without a rejection reason"
+                }
+                require(reason == null) {
                     "Saved result must have a message and positive sequence without a rejection reason"
                 }
             }
 
             SendResultStatus.REJECTED -> {
-                require(messageId == null && sequence == null && reason != null) {
+                require(messageId == null) {
+                    "Rejected result must have a rejection reason without a message or sequence"
+                }
+                require(sequence == null) {
+                    "Rejected result must have a rejection reason without a message or sequence"
+                }
+                require(reason != null) {
                     "Rejected result must have a rejection reason without a message or sequence"
                 }
             }

@@ -79,7 +79,7 @@ jobs:
       - name: Run Go unit tests
         run: |
           go -C ws test -race -count=1 -timeout=120s ./...
-          go -C tests/load/ws test -short -timeout=60s ./...
+          go -C tests/load/ws test -race -short -timeout=120s ./...
 
   client:
     runs-on: ubuntu-latest
@@ -125,6 +125,9 @@ jobs:
         run: |
           npm run check:source-comments
           node --test scripts/check-source-comments.test.mjs
+          npm run check:docs
+          node --test scripts/check-docs.test.mjs
+          node --test tests/monitoring/*.test.mjs
           go -C ws run ./cmd/check-comments ..
           go -C ws test ./cmd/check-comments
       - name: Check contracts and generated message models
@@ -135,10 +138,10 @@ jobs:
           npm run generate:asyncapi:go
           git add --intent-to-add kotlin/shared/src/generated/asyncapi/kotlin ws/internal/generated/messaging client/src/shared/api/generated/socket-vocabulary.ts tests/support/generated/socket-vocabulary.mjs
           git diff --exit-code -- kotlin/shared/src/generated/asyncapi/kotlin ws/internal/generated/messaging client/src/shared/api/generated/socket-vocabulary.ts tests/support/generated/socket-vocabulary.mjs
-      - name: Check realistic load driver
+      - name: Check load drivers
         run: |
           shopt -s failglob
-          node --test tests/realistic-load/*.test.mjs
+          node --test tests/realistic-load/*.test.mjs tests/presence-load/*.test.mjs tests/features-load/*.test.mjs tests/scoped-deletion-load/*.test.mjs tests/envelope-burst/*.test.mjs
 
   deployment:
     runs-on: ubuntu-latest
@@ -163,6 +166,7 @@ jobs:
           MESSENGER_CLIENT_ORIGIN=https://example.com MESSENGER_TRUSTED_PROXY_CIDRS=192.0.2.0/24 docker compose -f compose.yaml -f compose.production.yaml run --rm --no-deps -T ws-proxy nginx -t
           docker compose run --rm --no-deps -T monitoring-access nginx -t
           docker compose run --rm --no-deps -T --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yaml
+          docker compose run --rm --no-deps -T --entrypoint promtool prometheus test rules /etc/prometheus/alerts.test.yaml
       - name: Remove deployment validation resources
         if: always()
         run: docker compose down --volumes

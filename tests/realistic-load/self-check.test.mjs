@@ -10,6 +10,18 @@ import { Http, Measurements } from './transport.mjs';
 
 const profile = name => JSON.parse(readFileSync(new URL('./profiles/' + name + '.json', import.meta.url)));
 
+test('--help exits successfully and lists the command options', () => {
+  const help = execFileSync(process.execPath, ['main.mjs', '--help'], { cwd: import.meta.dirname, encoding: 'utf8' });
+  assert.deepEqual(Array.from(help.matchAll(/^  --([\w-]+)(?: <value>)?  /gm), match => match[1]).sort(), [
+    'help', 'profile', 'seed', 'output', 'plan', 'manifest', 'report',
+    'compose-project', 'api', 'ws', 'origin', 'remote', 'auth-rate', 'ticket-rate',
+    'workers', 'shard', 'start-at', 'prometheus', 'sample-every', 'sidebar-repair',
+  ].sort());
+  assert.match(help, /^Usage: .*<plan\|setup\|run\|merge>/);
+  assert.match(help, /^  --manifest .*Required for setup .* and run /m);
+  assert.match(help, /^  --sample-every .*\(default: \d+\)/m);
+});
+
 test('CLI writes identical plan bytes for identical inputs', () => {
   const input = './profiles/smoke.json';
   const args = ['main.mjs', 'plan', '--profile', input, '--seed', '1118'];

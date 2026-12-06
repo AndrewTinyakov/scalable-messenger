@@ -43,13 +43,6 @@ func (h *Hub) WatchOnlineCount(ctx context.Context, w Watcher, chatID string) er
 	return h.resolveCount(ctx, wt, chatID, unsentCount, generation, false)
 }
 
-func (h *Hub) refreshCount(wt *watch, chatID string) {
-	h.mu.Lock()
-	refresh := h.startCountRefreshLocked(wt, chatID)
-	h.mu.Unlock()
-	refresh()
-}
-
 func (h *Hub) startCountRefreshLocked(wt *watch, chatID string) func() {
 	if chatID == "" || wt.countChat != chatID {
 		return func() {}

@@ -48,7 +48,7 @@ dependencies {
 
 kotlin {
     compilerOptions {
-        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property", "-Xwarning-level=DEPRECATION:error")
     }
 }
 
@@ -137,7 +137,7 @@ openApi {
     }
 }
 
-val sidebarBenchmark by sourceSets.creating {
+val sidebarBenchmark = sourceSets.create("sidebarBenchmark") {
     kotlin.srcDir("../../tests/sidebar-benchmark/kotlin")
     compileClasspath += sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().output

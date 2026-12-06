@@ -1,8 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { fixtureId, Fixtures } from './fixtures.mjs';
 import { snapshot } from './runtime.mjs';
 import { messageBatches, mixed } from './checks.mjs';
+
+test('--help exits successfully and lists the command options', () => {
+  const help = execFileSync(process.execPath, ['main.mjs', '--help'], { cwd: import.meta.dirname, encoding: 'utf8' });
+  assert.deepEqual(Array.from(help.matchAll(/^  --([\w-]+)(?: <value>)?  /gm), match => match[1]).sort(), [
+    'help', 'phase', 'state', 'report', 'api', 'ws', 'origin',
+    'postgres', 'project', 'sizes', 'repeats', 'timeout', 'skip-functional',
+  ].sort());
+  assert.match(help, /^  --phase .*setup, run.*\(default: run\)/m);
+  assert.match(help, /^  --state .*Required for setup .* and run /m);
+  assert.match(help, /^  --report .*Required for run/m);
+});
 
 test('fixture identities are valid, deterministic and scoped to their own chat', () => {
   const chat = '01JBT0P1111111111111111111';

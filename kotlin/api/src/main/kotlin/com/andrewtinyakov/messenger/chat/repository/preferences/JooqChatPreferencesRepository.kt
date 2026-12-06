@@ -51,7 +51,8 @@ class JooqChatPreferencesRepository(
         userId: UserId,
         order: List<ChatId>,
     ) {
-        require(order.size <= ChatPreferences.MAX_PINNED_CHATS && order.distinct() == order)
+        require(order.size <= ChatPreferences.MAX_PINNED_CHATS)
+        require(order.distinct() == order)
         db.update(CHAT_MEMBERS).set(CHAT_MEMBERS.PINNED_RANK, DSL.inline(null, CHAT_MEMBERS.PINNED_RANK))
             .where(CHAT_MEMBERS.USER_ID.eq(userId.value), CHAT_MEMBERS.PINNED_RANK.isNotNull)
             .and(CHAT_MEMBERS.CHAT_ID.notIn(order.map(ChatId::value)))

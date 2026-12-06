@@ -178,6 +178,36 @@ class KotlinArchitectureTests {
     }
 
     @Test
+    fun `each feature records through one metrics class per module`() {
+        val invalid = production.classes()
+            .filter {
+                it.name.endsWith("Metrics")
+            }
+            .groupBy { clazz ->
+                val module = clazz.containingFile.relativePath().split('/')[1]
+                val parts = clazz.containingFile.packageParts.orEmpty()
+                val feature = parts.take(
+                    if (parts.firstOrNull() in setOf("infrastructure", "shared")) {
+                        2
+                    } else {
+                        1
+                    },
+                ).joinToString(".")
+                "$module $feature"
+            }
+            .filterValues {
+                it.size > 1
+            }
+            .map { (owner, classes) ->
+                val names = classes.map {
+                    it.name
+                }.sorted()
+                "$owner: merge $names into one Metrics class with a method per domain event"
+            }
+        assertNone(invalid)
+    }
+
+    @Test
     fun `jOOQ repositories implement the interface named after the repository`() {
         val invalid = production.classes()
             .filter {

@@ -1,16 +1,30 @@
 import { randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 import { api } from '../support/api-client.mjs';
 import { ulid } from '../support/fixtures.mjs';
 import { connect } from '../support/socket-client.mjs';
 
-const options = Object.fromEntries(process.argv.slice(2).map((argument) => {
-  const [key, value] = argument.replace(/^--/, '').split('=');
-  return [key, value];
-}));
-const conversations = Number(options.conversations ?? 24);
-const messages = Number(options.messages ?? 16);
-const envelopeSize = Number(options.envelope ?? 8);
-const rounds = Number(options.rounds ?? 3);
+const options = {
+  help: { type: 'boolean', description: 'Print usage.' },
+  conversations: { type: 'string', default: '24', description: 'Number of independent one-to-one conversations.' },
+  messages: { type: 'string', default: '16', description: 'Messages offered per conversation in each mode.' },
+  envelope: { type: 'string', default: '8', description: 'Maximum messages per send envelope. Must fit the server limit.' },
+  rounds: { type: 'string', default: '3', description: 'Number of paired single-send and envelope trials.' },
+};
+const { values } = parseArgs({ options });
+if (values.help) {
+  const lines = Object.entries(options).map(([name, { type, description, default: fallback }]) => {
+    const argument = type === 'string' ? ' <value>' : '';
+    return `  --${name}${argument}  ${description}${fallback === undefined ? '' : ` (default: ${fallback})`}`;
+  });
+  writeFileSync(process.stdout.fd, `Usage: node tests/envelope-burst/burst.mjs [options]\n\nOptions:\n${lines.join('\n')}\n`);
+  process.exit(0);
+}
+const conversations = Number(values.conversations);
+const messages = Number(values.messages);
+const envelopeSize = Number(values.envelope);
+const rounds = Number(values.rounds);
 
 async function account(prefix) {
   const suffix = randomBytes(5).toString('hex');

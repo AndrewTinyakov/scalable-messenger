@@ -12,12 +12,26 @@ import { setup } from './setup.mjs';
 import { check, Fault, Http, Measurements } from './transport.mjs';
 
 const optionsSpec = {
-  remote: { type: 'boolean' },
-  'sidebar-repair': { type: 'string' },
-  ...Object.fromEntries(
-  ['profile', 'seed', 'output', 'plan', 'manifest', 'compose-project', 'report', 'api', 'ws', 'origin', 'auth-rate', 'ticket-rate',
-    'workers', 'shard', 'start-at', 'prometheus', 'sample-every']
-    .map(name => [name, { type: 'string' }])),
+  help: { type: 'boolean', description: 'Print usage for all commands.' },
+  profile: { type: 'string', description: 'Profile JSON. Required for plan.' },
+  seed: { type: 'string', description: 'Deterministic plan seed. Required for plan.' },
+  output: { type: 'string', description: 'Write plan JSON to this path (default: stdout).' },
+  plan: { type: 'string', description: 'Plan JSON. Required for setup and run.' },
+  manifest: { type: 'string', description: 'Private session manifest outside the repository. Required for setup (write) and run (read).' },
+  report: { type: 'string', description: 'Output report JSON. Required for run and merge.' },
+  'compose-project': { type: 'string', fallback: 'messenger', description: 'Compose project whose PostgreSQL receives the setup fixture.' },
+  api: { type: 'string', fallback: 'http://localhost:8081/api', description: 'API base URL for setup and run.' },
+  ws: { type: 'string', fallback: 'ws://localhost:8082/ws', description: 'WebSocket URL for setup and run.' },
+  origin: { type: 'string', fallback: 'https://messenger.localhost', description: 'Client origin for setup and run.' },
+  remote: { type: 'boolean', fallback: false, description: 'Allow endpoints outside loopback, including Prometheus.' },
+  'auth-rate': { type: 'string', fallback: 1, description: 'Authentication requests per second for setup and run (1–200 per process). The coordinator splits an explicit rate. The default applies to each worker.' },
+  'ticket-rate': { type: 'string', fallback: 4, description: 'Ticket requests per second for setup and run (1–500 per process). The coordinator splits an explicit rate. The default applies to each worker.' },
+  workers: { type: 'string', fallback: 1, description: 'Local processes for run (1–64). Cannot exceed 1 with --shard.' },
+  shard: { type: 'string', fallback: '0/1', description: 'Zero-based index/count for a manual run shard, with at most 64 shards.' },
+  'start-at': { type: 'string', description: 'Manual shard start time as Unix milliseconds (default: start immediately).' },
+  prometheus: { type: 'string', description: 'Collect stage metrics on merge or on run without --shard.' },
+  'sample-every': { type: 'string', fallback: defaultSampleEvery, description: 'Sample roughly one in this many request IDs during run (1–65536).' },
+  'sidebar-repair': { type: 'string', fallback: 'batched', description: 'Sidebar workload for run: batched or historical.' },
 };
 
 async function json(path, limit) {
@@ -62,7 +76,8 @@ async function coordinate(values, workers) {
   if (values['sidebar-repair'] !== undefined) pass.push('--sidebar-repair', values['sidebar-repair']);
   const codes = await Promise.all(parts.map((report, index) => new Promise(resolve => {
     const child = spawn(process.execPath, [script, 'run', ...pass, '--report', report, '--shard', `${index}/${workers}`,
-      '--start-at', String(startAt), '--auth-rate', share(values['auth-rate'], 1, index), '--ticket-rate', share(values['ticket-rate'], 4, index)],
+      '--start-at', String(startAt), '--auth-rate', share(values['auth-rate'], optionsSpec['auth-rate'].fallback, index),
+      '--ticket-rate', share(values['ticket-rate'], optionsSpec['ticket-rate'].fallback, index)],
     { stdio: ['ignore', 'ignore', 'inherit'] });
     child.on('exit', code => resolve(code));
   })));
@@ -74,7 +89,16 @@ async function coordinate(values, workers) {
 
 async function main() {
   const { positionals: [command, ...rest], values } = parseArgs({ options: optionsSpec, allowPositionals: true });
-  const sidebarRepair = values['sidebar-repair'] ?? 'batched';
+  if (values.help) {
+    console.log('Usage: node tests/realistic-load/main.mjs <plan|setup|run|merge> [options] [shard-report.json ...]');
+    console.log('Merge requires one or more shard report paths.\n\nOptions:');
+    for (const [name, { type, description, fallback }] of Object.entries(optionsSpec)) {
+      const argument = type === 'string' ? ' <value>' : '';
+      console.log(`  --${name}${argument}  ${description}${fallback === undefined ? '' : ` (default: ${fallback})`}`);
+    }
+    return;
+  }
+  const sidebarRepair = values['sidebar-repair'] ?? optionsSpec['sidebar-repair'].fallback;
   check(values['sidebar-repair'] === undefined || command === 'run' && ['batched', 'historical'].includes(sidebarRepair), 'sidebarRepair');
   check(['plan', 'setup', 'run', 'merge'].includes(command) && (command === 'merge' || rest.length === 0), 'command');
   const prometheus = values.prometheus && endpoint(values.prometheus, ['http:', 'https:'], values.remote);
@@ -101,7 +125,7 @@ async function main() {
   const plan = buildPlan(input.profile, input.seed);
   check(JSON.stringify(input) === JSON.stringify(plan), 'planMismatch');
   const fingerprint = createHash('sha256').update(JSON.stringify(plan)).digest('hex');
-  const workers = Number(values.workers ?? 1);
+  const workers = Number(values.workers ?? optionsSpec.workers.fallback);
   check(Number.isInteger(workers) && workers >= 1 && workers <= 64 && !(workers > 1 && values.shard), 'workers');
   if (command === 'run' && workers > 1) {
     check(values.report, 'reportRequired');
@@ -113,20 +137,20 @@ async function main() {
     if (!report.passed) process.exitCode = 1;
     return;
   }
-  const [shardIndex, shardCount] = (values.shard ?? '0/1').split('/').map(Number);
+  const [shardIndex, shardCount] = (values.shard ?? optionsSpec.shard.fallback).split('/').map(Number);
   check(Number.isInteger(shardIndex) && Number.isInteger(shardCount) && shardCount >= 1 && shardCount <= 64 &&
     shardIndex >= 0 && shardIndex < shardCount, 'shard');
   const startAt = values['start-at'] === undefined ? undefined : Number(values['start-at']);
   check(startAt === undefined || Number.isSafeInteger(startAt), 'startAt');
   const options = {
-    api: endpoint(values.api ?? 'http://localhost:8081/api', ['http:', 'https:'], values.remote),
-    ws: endpoint(values.ws ?? 'ws://localhost:8082/ws', ['ws:', 'wss:'], values.remote),
-    origin: endpoint(values.origin ?? 'https://messenger.localhost', ['http:', 'https:'], values.remote),
+    api: endpoint(values.api ?? optionsSpec.api.fallback, ['http:', 'https:'], values.remote),
+    ws: endpoint(values.ws ?? optionsSpec.ws.fallback, ['ws:', 'wss:'], values.remote),
+    origin: endpoint(values.origin ?? optionsSpec.origin.fallback, ['http:', 'https:'], values.remote),
     manifest: privateOutputPath(values.manifest),
-    composeProject: values['compose-project'] ?? 'messenger',
-    authRate: Number(values['auth-rate'] ?? 1),
-    ticketRate: Number(values['ticket-rate'] ?? 4),
-    sampleEvery: Number(values['sample-every'] ?? defaultSampleEvery),
+    composeProject: values['compose-project'] ?? optionsSpec['compose-project'].fallback,
+    authRate: Number(values['auth-rate'] ?? optionsSpec['auth-rate'].fallback),
+    ticketRate: Number(values['ticket-rate'] ?? optionsSpec['ticket-rate'].fallback),
+    sampleEvery: Number(values['sample-every'] ?? optionsSpec['sample-every'].fallback),
     capacity: Math.ceil(plan.population.length / shardCount / 1000),
     sidebarRepair,
   };

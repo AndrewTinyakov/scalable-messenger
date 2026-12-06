@@ -37,8 +37,9 @@ internal class RoomPublicationScript(
     fun publish(
         message: OutboxMessage,
     ): Mono<String> {
+        require(message.room.length <= MAX_ROOM_LENGTH)
         require(
-            message.room.length <= MAX_ROOM_LENGTH && message.room.none {
+            message.room.none {
                 it.isWhitespace() || it == '{' || it == '}'
             },
         )
@@ -102,14 +103,14 @@ internal class RoomPublicationScript(
             return it
         }
         val event = mapper.readTree(message.payload)
-        val publication = when (event.path("type").asText()) {
+        val publication = when (event.path("type").asString()) {
             RoomEventType.MESSAGE_SAVED.value -> LatestPublicationV1(
-                data = LatestChatActivityV1(chatId = event.path("chatId").asText(), sequence = event.path("sequence").asText()),
+                data = LatestChatActivityV1(chatId = event.path("chatId").asString(), sequence = event.path("sequence").asString()),
             )
 
             RoomEventType.MEMBER_REMOVED.value -> LatestPublicationV1(
                 control = LatestControl.REVOKE,
-                userIds = listOf(event.path("memberId").asText()),
+                userIds = listOf(event.path("memberId").asString()),
             )
 
             RoomEventType.CHAT_DELETED.value -> LatestPublicationV1(control = LatestControl.CLOSE)
@@ -145,15 +146,15 @@ internal class RoomPublicationScript(
         message: OutboxMessage,
     ): Mono<List<String>> {
         val event = mapper.readTree(message.payload)
-        val type = event.path("type").asText()
+        val type = event.path("type").asString()
         return when {
             type == RoomEventType.MEMBER_REMOVED.value && !RoomAddress.isGroup(message.room) -> {
-                Mono.just(listOf(event.path("memberId").asText()))
+                Mono.just(listOf(event.path("memberId").asString()))
             }
 
             type == RoomEventType.CHAT_DELETED.value && RoomAddress.isGroup(message.room) -> {
                 Mono.fromCallable {
-                    groupMembers(event.path("chatId").asText())
+                    groupMembers(event.path("chatId").asString())
                 }.subscribeOn(Schedulers.boundedElastic())
             }
 

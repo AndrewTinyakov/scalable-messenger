@@ -46,7 +46,8 @@ class DeletionService(
         messageIds: List<MessageId>,
         expectedVersions: Map<MessageId, Long> = emptyMap(),
     ): DeletionResponse {
-        require(messageIds.size in 1..DeletionMessage.MAX_PER_REQUEST && messageIds.distinct().size == messageIds.size)
+        require(messageIds.size in 1..DeletionMessage.MAX_PER_REQUEST)
+        require(messageIds.distinct().size == messageIds.size)
         return accept(chatId, userId, requestId, scope, DeletionTarget.MESSAGES, messageIds) { chat ->
             val targets = deletionRepository.targets(chatId, userId, messageIds, scope)
             requireExpectedVersions(targets, expectedVersions)

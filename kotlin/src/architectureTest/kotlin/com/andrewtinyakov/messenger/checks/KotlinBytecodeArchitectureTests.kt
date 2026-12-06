@@ -13,7 +13,8 @@ class KotlinBytecodeArchitectureTests {
     fun `application classes follow resolved annotation and dependency rules`() {
         val production = classes("messenger.productionClasses")
         val tests = classes("messenger.testClasses")
-        check(production.isNotEmpty() && tests.isNotEmpty())
+        check(production.isNotEmpty())
+        check(tests.isNotEmpty())
         assertAll(
             { assertNone(serviceViolations(production)) },
             { assertNone(schedulingViolations(production)) },

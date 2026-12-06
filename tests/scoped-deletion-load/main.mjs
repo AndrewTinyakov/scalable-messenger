@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { cpus, totalmem, platform, arch } from 'node:os';
 import { parseArgs } from 'node:util';
 import { readPrivate, writePrivate, privateOutputPath } from '../features-load/http.mjs';
@@ -6,21 +7,43 @@ import { Runtime } from './runtime.mjs';
 import { Fixtures } from './fixtures.mjs';
 import { functional, messageBatches, mixed } from './checks.mjs';
 
-const { values } = parseArgs({ options: {
-  phase: { type: 'string', default: 'run' }, state: { type: 'string' }, report: { type: 'string' },
-  api: { type: 'string', default: 'http://127.0.0.1:18081/api' }, ws: { type: 'string', default: 'ws://127.0.0.1:18082/ws' }, origin: { type: 'string', default: 'http://127.0.0.1:18080' },
-  postgres: { type: 'string', default: 'messenger-browser-postgres-1' }, project: { type: 'string', default: 'messenger-browser' },
-  sizes: { type: 'string', default: '10000,100000,1000000' }, repeats: { type: 'string', default: '20' }, timeout: { type: 'string', default: '600' },
-  'skip-functional': { type: 'boolean', default: false },
-} });
-assert.ok(['setup', 'run'].includes(values.phase), 'phase must be setup or run');
+const phases = ['setup', 'run'];
+const fixtureSizes = [10000, 100000, 1000000];
+const optionsSpec = {
+  help: { type: 'boolean', description: 'Print usage for both phases.' },
+  phase: { type: 'string', default: 'run', description: `Phase: ${phases.join(', ')}.` },
+  state: { type: 'string', description: 'Private fixture state outside the repository. Required for setup (write) and run (read and update).' },
+  report: { type: 'string', description: 'Private report outside the repository. Required for run.' },
+  api: { type: 'string', default: 'http://127.0.0.1:18081/api', description: 'API base URL.' },
+  ws: { type: 'string', default: 'ws://127.0.0.1:18082/ws', description: 'WebSocket URL.' },
+  origin: { type: 'string', default: 'http://127.0.0.1:18080', description: 'Client origin.' },
+  postgres: { type: 'string', default: 'messenger-browser-postgres-1', description: 'PostgreSQL container for run.' },
+  project: { type: 'string', default: 'messenger-browser', description: 'Compose project that owns the PostgreSQL container.' },
+  sizes: { type: 'string', default: fixtureSizes.join(','), description: `Distinct history fixture sizes for run, comma-separated: ${fixtureSizes.join(', ')}.` },
+  repeats: { type: 'string', default: '20', range: [1, 100], description: 'Warm samples per history query during run.' },
+  timeout: { type: 'string', default: '600', range: [10, 900], description: 'Timeout in seconds for purge and cleanup waits during run.' },
+  'skip-functional': { type: 'boolean', default: false, description: 'Skip the functional checks on a history-only rerun.' },
+};
+const { values } = parseArgs({ options: optionsSpec });
+if (values.help) {
+  const lines = Object.entries(optionsSpec).map(([name, { type, description, range, default: fallback }]) => {
+    const argument = type === 'string' ? ' <value>' : '';
+    const bounds = range ? ` (integer ${range.join('–')})` : '';
+    return `  --${name}${argument}  ${description}${bounds}${fallback === undefined ? '' : ` (default: ${fallback})`}`;
+  });
+  writeFileSync(process.stdout.fd, `Usage: node tests/scoped-deletion-load/main.mjs [options]\n\nOptions:\n${lines.join('\n')}\n`);
+  process.exit(0);
+}
+assert.ok(phases.includes(values.phase), 'phase must be setup or run');
 assert.ok(values.state, '--state is required');
 privateOutputPath(values.state);
 const sizes = values.sizes.split(',').map(Number);
-assert.ok(sizes.length >= 1 && sizes.length <= 3 && new Set(sizes).size === sizes.length && sizes.every(size => [10000, 100000, 1000000].includes(size)));
+assert.ok(sizes.length >= 1 && new Set(sizes).size === sizes.length && sizes.every(size => fixtureSizes.includes(size)));
 const options = { ...values, repeats: Number(values.repeats), timeout: Number(values.timeout), tag: Date.now().toString(36) };
-assert.ok(Number.isInteger(options.repeats) && options.repeats >= 1 && options.repeats <= 100);
-assert.ok(Number.isInteger(options.timeout) && options.timeout >= 10 && options.timeout <= 900);
+for (const name of ['repeats', 'timeout']) {
+  const [minimum, maximum] = optionsSpec[name].range;
+  assert.ok(Number.isInteger(options[name]) && options[name] >= minimum && options[name] <= maximum);
+}
 if (values.phase === 'run') { assert.ok(values.report, '--report is required'); privateOutputPath(values.report); }
 
 let runtime;

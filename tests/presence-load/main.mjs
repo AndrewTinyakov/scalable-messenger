@@ -5,25 +5,45 @@ import { Bench, score } from './run.mjs';
 import { SCENARIOS } from './scenarios.mjs';
 import { detectCookieName, fetchTickets, readManifest, refreshTickets, seedDatabase, ticketClient, writeManifest } from './seed.mjs';
 
-const { positionals: [command], values } = parseArgs({
-  allowPositionals: true,
-  options: {
-    project: { type: 'string' }, api: { type: 'string' }, ws: { type: 'string' }, origin: { type: 'string' },
-    manifest: { type: 'string' }, report: { type: 'string' }, prometheus: { type: 'string' },
-    protocol: { type: 'string' }, scenario: { type: 'string' }, 'fault-container': { type: 'string' },
-    users: { type: 'string' }, degree: { type: 'string' }, seed: { type: 'string' },
-    'ticket-rate': { type: 'string', default: '150' }, 'connect-rate': { type: 'string', default: '100' },
-  },
-});
-
-const required = (...names) => {
-  for (const name of names) if (!values[name]) throw new Error(`--${name} is required`);
+const protocols = ['legacy', 'current'];
+const options = {
+  help: { type: 'boolean', description: 'Print usage for both commands.' },
+  project: { type: 'string', requiredFor: ['seed'], description: 'Compose project whose PostgreSQL receives the fixture.' },
+  api: { type: 'string', requiredFor: ['seed'], description: 'API base URL, saved in the manifest.' },
+  origin: { type: 'string', requiredFor: ['seed'], description: 'Client origin, saved in the manifest.' },
+  manifest: { type: 'string', requiredFor: ['seed', 'run'], description: 'Private session manifest (seed writes it, run reads it).' },
+  ws: { type: 'string', requiredFor: ['run'], description: 'WebSocket URL.' },
+  protocol: { type: 'string', requiredFor: ['run'], description: `Presence protocol: ${protocols.join(', ')}.` },
+  scenario: { type: 'string', requiredFor: ['run'], description: `Workload (minimum seeded users): ${Object.entries(SCENARIOS).map(([name, { users }]) => `${name} (${users})`).join(', ')}.` },
+  report: { type: 'string', requiredFor: ['run'], description: 'Output report JSON.' },
+  prometheus: { type: 'string', description: 'Prometheus URL for per-window server metrics during run.' },
+  'fault-container': { type: 'string', description: 'Docker container to stop. Required for gateway-kill and redis-kill.' },
+  users: { type: 'string', default: String(DEFAULTS.users), description: 'Population size for seed.' },
+  degree: { type: 'string', default: String(DEFAULTS.degree), description: 'Approximate direct chats per user for seed.' },
+  seed: { type: 'string', default: String(DEFAULTS.seed), description: 'Deterministic population seed.' },
+  'ticket-rate': { type: 'string', default: '150', description: 'Ticket requests per second for seed and run.' },
+  'connect-rate': { type: 'string', default: '100', description: 'Scheduled WebSocket connections per second during run.' },
 };
-const number = (name, fallback) => values[name] === undefined ? fallback : Number(values[name]);
+const entries = Object.entries(options);
+const { positionals: [command], values } = parseArgs({ options, allowPositionals: true });
+const usage = 'Usage: node tests/presence-load/main.mjs <seed|run> [options]';
 
-if (command === 'seed') {
-  required('project', 'api', 'origin', 'manifest');
-  const params = { seed: number('seed', DEFAULTS.seed), users: number('users', DEFAULTS.users), degree: number('degree', DEFAULTS.degree) };
+if (!values.help) {
+  for (const [name, { requiredFor }] of entries) {
+    if (requiredFor?.includes(command) && !values[name]) throw new Error(`--${name} is required`);
+  }
+}
+const number = name => Number(values[name]);
+
+if (values.help) {
+  console.log(usage + '\n\nOptions:');
+  for (const [name, { type, description, requiredFor, default: fallback }] of entries) {
+    const argument = type === 'string' ? ' <value>' : '';
+    const requirement = requiredFor ? ` Required for ${requiredFor.join(' and ')}.` : '';
+    console.log(`  --${name}${argument}  ${description}${requirement}${fallback === undefined ? '' : ` (default: ${fallback})`}`);
+  }
+} else if (command === 'seed') {
+  const params = { seed: number('seed'), users: number('users'), degree: number('degree') };
   const plan = buildPlan(params);
   console.error(`Seeding ${plan.users.length} users, ${plan.directs.length} direct chats, ${plan.groups.length} groups into ${values.project}`);
   const tokens = await seedDatabase(plan, values.project);
@@ -33,8 +53,7 @@ if (command === 'seed') {
   await writeManifest(values.manifest, manifest);
   console.error(`Seeded; session cookie ${manifest.cookieName}; manifest ${values.manifest}`);
 } else if (command === 'run') {
-  required('manifest', 'ws', 'protocol', 'scenario', 'report');
-  if (!['legacy', 'current'].includes(values.protocol)) throw new Error('--protocol must be legacy or current');
+  if (!protocols.includes(values.protocol)) throw new Error(`--protocol must be ${protocols.join(' or ')}`);
   const scenario = SCENARIOS[values.scenario];
   if (!scenario) throw new Error(`--scenario must be one of ${Object.keys(SCENARIOS).join(', ')}`);
   const manifest = await readManifest(values.manifest);
@@ -69,6 +88,6 @@ if (command === 'seed') {
     http.controller.abort();
   }
 } else {
-  console.error('Usage: node tests/presence-load/main.mjs seed|run [options] (see README.md)');
+  console.error(usage);
   process.exitCode = 2;
 }

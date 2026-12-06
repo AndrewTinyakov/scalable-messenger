@@ -20,4 +20,4 @@ Open [Messenger](https://messenger.localhost). If the browser rejects the local 
 
 `--prefix ''` keeps `https://messenger.localhost` inside a Git worktree. To run a second stack from another worktree, give its `.env` a unique `COMPOSE_PROJECT_NAME`, a matching `MESSENGER_CLIENT_ORIGIN` such as `https://feature.messenger.localhost`, and unused host ports and Compose subnets, then run `scripts/dev-up.sh` there. Alias `api.feature.messenger` and `ws.feature.messenger` to its ports, set `VITE_API_BASE_URL` and `VITE_WS_URL` to those aliases, and use `--prefix feature`.
 
-See the [glossary](CONTEXT.md), [broker decision](docs/adr/0001-messenger-broker-split.md), [deployment guide](docs/deployment.md) and [test guide](tests/README.md).
+See the [glossary](CONTEXT.md), [architecture decisions](docs/adr), [deployment guide](docs/deployment.md) and [test guide](tests/README.md).

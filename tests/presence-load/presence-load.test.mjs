@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { Client } from './client.mjs';
-import { buildPlan, LEGACY_SIDEBAR_LIMIT, watchSet } from './plan.mjs';
+import { buildPlan, DIRECT_PEER_LIMIT, watchSet } from './plan.mjs';
 import { Bench, percentiles, score } from './run.mjs';
 
 const small = { seed: 7, users: 256, degree: 6, hotSubjects: 2, hotFollowers: 40, hotPool: 128, groupSize: 64 };
@@ -11,7 +11,7 @@ const isId = value => /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(value);
 test('--help exits successfully and lists the command options', () => {
   const help = execFileSync(process.execPath, ['main.mjs', '--help'], { cwd: import.meta.dirname, encoding: 'utf8' });
   assert.deepEqual(Array.from(help.matchAll(/^  --([\w-]+)(?: <value>)?  /gm), match => match[1]).sort(), [
-    'help', 'project', 'api', 'origin', 'manifest', 'ws', 'protocol',
+    'help', 'project', 'api', 'origin', 'manifest', 'ws',
     'scenario', 'report', 'prometheus', 'fault-container', 'users', 'degree', 'seed',
     'ticket-rate', 'connect-rate',
   ].sort());
@@ -20,9 +20,10 @@ test('--help exits successfully and lists the command options', () => {
   assert.match(help, /^  --ticket-rate .*\(default: 150\)/m);
 });
 
-test('the plan is deterministic and stays within both builds\' watch limits', () => {
-  const plan = buildPlan(small);
-  const again = buildPlan(small);
+test('the plan is deterministic and bounds direct peers in each watch', () => {
+  const params = { ...small, hotFollowers: 110 };
+  const plan = buildPlan(params);
+  const again = buildPlan(params);
   assert.deepEqual(plan.users, again.users);
   assert.deepEqual(plan.directs, again.directs);
   assert.deepEqual(plan.order, again.order);
@@ -33,27 +34,31 @@ test('the plan is deterministic and stays within both builds\' watch limits', ()
 
   for (const chat of plan.directs) {
     assert.ok(plan.users[chat.low].id < plan.users[chat.high].id);
-    assert.ok(plan.peers[chat.low].some(entry => entry.peer === chat.high && entry.chat === chat.id));
-    assert.ok(plan.peers[chat.high].some(entry => entry.peer === chat.low && entry.chat === chat.id));
+    assert.ok(plan.peers[chat.low].includes(chat.high));
+    assert.ok(plan.peers[chat.high].includes(chat.low));
   }
   for (const [user, peers] of plan.peers.entries()) {
-    if (!plan.hot.includes(user)) assert.ok(peers.length <= LEGACY_SIDEBAR_LIMIT);
+    if (!plan.hot.includes(user)) assert.ok(peers.length <= DIRECT_PEER_LIMIT);
     const watch = watchSet(plan, user);
-    assert.ok(watch.directChats.length <= LEGACY_SIDEBAR_LIMIT);
-    assert.ok(watch.subjects.length <= 232);
+    assert.deepEqual(watch, watchSet(again, user));
+    const groupMembers = (watch.group?.members ?? []).filter(member => member !== user);
+    assert.deepEqual(watch.subjects, [...new Set([...peers.slice(0, DIRECT_PEER_LIMIT), ...groupMembers])]);
+    assert.ok(watch.subjects.length <= 500);
     assert.ok(!watch.subjects.includes(user));
   }
   assert.deepEqual(plan.groups.flatMap(group => group.members).sort((a, b) => a - b), [...plan.users.keys()]);
   const opener = plan.order[0];
   assert.equal(watchSet(plan, opener).group, plan.groups[plan.groupOf[opener]]);
-  assert.equal(watchSet(plan, plan.order[1]).group, null);
+  const hotUserWithoutGroup = plan.order[1];
+  assert.ok(plan.peers[hotUserWithoutGroup].length > DIRECT_PEER_LIMIT);
+  assert.equal(watchSet(plan, hotUserWithoutGroup).group, null);
 });
 
 test('hot subjects are watched by their followers from the top plateau', () => {
   const plan = buildPlan(small);
   const pool = new Set(plan.order.slice(0, small.hotPool));
   for (const subject of plan.hot) {
-    const followers = plan.peers[subject].filter(entry => pool.has(entry.peer));
+    const followers = plan.peers[subject].filter(peer => pool.has(peer));
     assert.ok(followers.length >= small.hotFollowers);
   }
 });
@@ -71,66 +76,40 @@ function fakeHub(plan) {
   return hub;
 }
 
-function client(protocol, plan, user, hub) {
+function client(plan, user, hub) {
   const watch = watchSet(plan, user);
-  const created = new Client({ index: user, plan, watch, protocol, hub });
+  const created = new Client({ index: user, plan, watch, hub });
   created.open = true;
   created.openedAt = 0;
   return created;
 }
 
 const frame = value => Buffer.from(JSON.stringify(value));
-const poll = (type, statuses, observedAt = new Date()) => frame({ type, version: 1, observedAt: observedAt.toISOString(), validForMs: 15000, statuses });
 
-test('the legacy adapter reads sidebar and open-chat polls', () => {
+test('a presence watch records status only for expected subjects', () => {
   const plan = buildPlan(small);
   const hub = fakeHub(plan);
-  const user = plan.order[0];
-  const watcher = client('legacy', plan, user, hub);
-  const [first, ...rest] = watcher.watch.subjects;
-  const stranger = plan.users.findIndex((_, index) => index !== user && !watcher.expected.has(index));
-  watcher.receive(poll('sidebar_presence', [
-    { userId: plan.users[first].id, state: 'online' },
-    { userId: plan.users[stranger].id, state: 'offline' },
-  ]));
-  assert.deepEqual(hub.statuses, [[first, true, undefined]]);
-  assert.equal(hub.counts['presence.unexpectedSubject'], 1);
-  watcher.receive(poll('presence', [
-    { userId: plan.users[first].id, state: 'online' },
-    { userId: plan.users[rest[0]].id, state: 'unknown' },
-  ]));
-  assert.equal(hub.statuses.length, 1);
-  assert.equal(hub.readies, 0);
-  const all = state => watcher.watch.subjects.map(subject => ({ userId: plan.users[subject].id, state: subject === first ? 'offline' : state }));
-  watcher.receive(poll('sidebar_presence', all('online'), new Date(Date.now() - 20_000)));
-  assert.equal(hub.statuses.length, 1);
-  assert.equal(hub.counts['presence.staleFrame'], 1);
-  watcher.receive(poll('sidebar_presence', all('online')));
-  assert.deepEqual(hub.statuses[1], [first, false, true]);
-  assert.equal(hub.readies, 1);
-  watcher.validUntil.sidebar = Date.now() - 1;
-  assert.equal(watcher.ready, false);
-});
-
-test('the current adapter reads statuses and treats a denial as no state', () => {
-  const plan = buildPlan(small);
-  const hub = fakeHub(plan);
-  const watcher = client('current', plan, plan.order[1], hub);
+  const watcher = client(plan, plan.order[1], hub);
   const [first] = watcher.watch.subjects;
   const stranger = plan.users.findIndex((_, index) => index !== plan.order[1] && !watcher.expected.has(index));
+  const strangerId = plan.users[stranger].id;
   watcher.receive(frame({ type: 'presence', version: 1, statuses: [{ userId: plan.users[first].id, online: true }],
-    unavailable: [plan.users[stranger].id] }));
+    unavailable: [strangerId] }));
   assert.deepEqual(hub.statuses, [[first, true, undefined]]);
+  assert.ok(watcher.denied.has(strangerId));
   assert.equal(hub.counts['presence.denied'], 1);
   assert.equal(hub.counts['presence.unexpectedSubject'], undefined);
+  watcher.receive(frame({ type: 'presence', version: 1, statuses: [{ userId: strangerId, online: true }] }));
+  assert.equal(hub.counts['presence.unexpectedSubject'], 1);
+  assert.equal(watcher.known.has(stranger), false);
   watcher.receive(frame({ type: 'presence', version: 1, statuses: [], unavailable: [plan.users[first].id] }));
   assert.equal(watcher.known.has(first), false);
 });
 
-test('the current adapter is ready only once its group count arrives', () => {
+test('a presence watch with a group is ready only once its count arrives', () => {
   const plan = buildPlan(small);
   const hub = fakeHub(plan);
-  const watcher = client('current', plan, plan.order[0], hub);
+  const watcher = client(plan, plan.order[0], hub);
   watcher.receive(frame({ type: 'presence', version: 1,
     statuses: watcher.watch.subjects.map(subject => ({ userId: plan.users[subject].id, online: false })) }));
   assert.equal(watcher.ready, false);
@@ -143,7 +122,7 @@ test('the current adapter is ready only once its group count arrives', () => {
 
 function bench(t, deadlineMs) {
   const plan = buildPlan(small);
-  const created = new Bench({ plan, protocol: 'current', url: 'ws://unused', origin: 'https://unused', ticket: () => '', log: () => {}, deadlineMs });
+  const created = new Bench({ plan, url: 'ws://unused', origin: 'https://unused', ticket: () => '', log: () => {}, deadlineMs });
   t.after(() => created.close());
   return created;
 }
@@ -291,31 +270,4 @@ test('a delivery after the deadline counts as late, not delivered', async t => {
   assert.deepEqual({ ...window.changes.offline, alreadyShown: 0 },
     { armed: 3, delivered: 0, late: 1, missing: 2, superseded: 0, watcherClosed: 0, alreadyShown: 0 });
   created.window = null;
-});
-
-test('a legacy source forgets its states once its polls expire', () => {
-  const plan = buildPlan(small);
-  const hub = fakeHub(plan);
-  const watcher = client('legacy', plan, plan.order[0], hub);
-  const { group, groupMembers, directChats } = watcher.watch;
-  assert.ok(group && directChats.length);
-  const direct = plan.peers[plan.order[0]].map(entry => entry.peer).find(peer => !groupMembers.includes(peer));
-  const shared = groupMembers[0];
-  watcher.receive(poll('sidebar_presence', [direct, shared].map(subject => ({ userId: plan.users[subject].id, state: 'online' }))));
-  watcher.receive(poll('presence', [{ userId: plan.users[shared].id, state: 'offline' }]));
-  assert.equal(watcher.known.get(shared), false);
-  watcher.validUntil.sidebar = Date.now() - 1;
-  watcher.prune();
-  assert.equal(watcher.known.has(direct), false);
-  assert.equal(watcher.known.get(shared), false);
-});
-
-test('an empty group poll after a gap does not revive expired states', () => {
-  const plan = buildPlan(small);
-  const watcher = client('legacy', plan, plan.order[0], fakeHub(plan));
-  const shared = watcher.watch.groupMembers[0];
-  watcher.receive(poll('presence', [{ userId: plan.users[shared].id, state: 'online' }]));
-  watcher.validUntil.group = Date.now() - 1;
-  watcher.receive(poll('presence', []));
-  assert.equal(watcher.known.has(shared), false);
 });

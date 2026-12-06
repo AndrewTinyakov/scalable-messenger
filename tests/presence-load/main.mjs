@@ -5,7 +5,6 @@ import { Bench, score } from './run.mjs';
 import { SCENARIOS } from './scenarios.mjs';
 import { detectCookieName, fetchTickets, readManifest, refreshTickets, seedDatabase, ticketClient, writeManifest } from './seed.mjs';
 
-const protocols = ['legacy', 'current'];
 const options = {
   help: { type: 'boolean', description: 'Print usage for both commands.' },
   project: { type: 'string', requiredFor: ['seed'], description: 'Compose project whose PostgreSQL receives the fixture.' },
@@ -13,7 +12,6 @@ const options = {
   origin: { type: 'string', requiredFor: ['seed'], description: 'Client origin, saved in the manifest.' },
   manifest: { type: 'string', requiredFor: ['seed', 'run'], description: 'Private session manifest (seed writes it, run reads it).' },
   ws: { type: 'string', requiredFor: ['run'], description: 'WebSocket URL.' },
-  protocol: { type: 'string', requiredFor: ['run'], description: `Presence protocol: ${protocols.join(', ')}.` },
   scenario: { type: 'string', requiredFor: ['run'], description: `Workload (minimum seeded users): ${Object.entries(SCENARIOS).map(([name, { users }]) => `${name} (${users})`).join(', ')}.` },
   report: { type: 'string', requiredFor: ['run'], description: 'Output report JSON.' },
   prometheus: { type: 'string', description: 'Prometheus URL for per-window server metrics during run.' },
@@ -53,7 +51,6 @@ if (values.help) {
   await writeManifest(values.manifest, manifest);
   console.error(`Seeded; session cookie ${manifest.cookieName}; manifest ${values.manifest}`);
 } else if (command === 'run') {
-  if (!protocols.includes(values.protocol)) throw new Error(`--protocol must be ${protocols.join(' or ')}`);
   const scenario = SCENARIOS[values.scenario];
   if (!scenario) throw new Error(`--scenario must be one of ${Object.keys(SCENARIOS).join(', ')}`);
   const manifest = await readManifest(values.manifest);
@@ -63,7 +60,7 @@ if (values.help) {
   const tickets = await fetchTickets(http, manifest, plan, plan.order.slice(0, scenario.users));
   const stopRefresh = refreshTickets(http, manifest, plan, tickets, console.error);
   const bench = new Bench({
-    plan, protocol: values.protocol, url: values.ws, origin: manifest.origin, prometheus: values.prometheus,
+    plan, url: values.ws, origin: manifest.origin, prometheus: values.prometheus,
     ticket: user => tickets.get(user).token, connectRate: number('connect-rate'),
   });
   const startedAt = Date.now();
@@ -73,7 +70,7 @@ if (values.help) {
     score(windows);
     const { failures } = bench;
     const report = {
-      protocol: values.protocol, scenario: values.scenario, project: manifest.project, params: manifest.params,
+      scenario: values.scenario, project: manifest.project, params: manifest.params,
       startedAt, endedAt: Date.now(), connectRate: bench.connectRate, failures, windows,
     };
     await writeFile(values.report, JSON.stringify(report, null, 2) + '\n');

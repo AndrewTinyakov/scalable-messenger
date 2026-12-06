@@ -1,79 +1,12 @@
 import WebSocket from 'ws';
 
-const otherSource = { sidebar: 'group', group: 'sidebar' };
-
-const adapters = {
-  legacy: {
-    watch(client) {
-      const { directChats, group, groupMembers } = client.watch;
-      const sidebar = () => client.send({ type: 'watch_sidebar', version: 1, chatIds: [...directChats].sort() });
-      sidebar();
-      client.every(20_000, 3_000, sidebar);
-      if (group) {
-        const userIds = groupMembers.map(member => client.plan.users[member].id);
-        const open = () => client.send({ type: 'watch_presence', version: 1, chatId: group.id, userIds });
-        open();
-        client.every(12_000, 3_000, open);
-      }
-    },
-    statuses(frame, client) {
-      const source = { sidebar_presence: 'sidebar', presence: 'group' }[frame.type];
-      if (!source) return null;
-      const validUntil = Date.parse(frame.observedAt) + frame.validForMs;
-      if (!(validUntil > Date.now())) {
-        client.hub.count('presence.staleFrame');
-        return null;
-      }
-      adapters.legacy.prune(client);
-      client.validUntil[source] = validUntil;
-      return { source, entries: frame.statuses.map(status => [status.userId, { online: true, offline: false }[status.state]]) };
-    },
-    fresh(client) {
-      const now = Date.now();
-      return client.validUntil.sidebar > now && (!client.watch.group || client.validUntil.group > now);
-    },
-    prune(client) {
-      const now = Date.now();
-      for (const [source, states] of Object.entries(client.sources)) {
-        if (!states.size || client.validUntil[source] > now) continue;
-        const other = otherSource[source];
-        const vouching = client.validUntil[other] > now ? client.sources[other] : new Map();
-        for (const subject of states.keys()) {
-          if (vouching.has(subject)) client.known.set(subject, vouching.get(subject));
-          else client.known.delete(subject);
-        }
-        states.clear();
-      }
-    },
-  },
-  current: {
-    watch(client) {
-      const { subjects, group } = client.watch;
-      client.send({ type: 'watch_presence', version: 1, reset: true, add: subjects.map(subject => client.plan.users[subject].id) });
-      if (group) client.after(1000, () => client.send({ type: 'watch_online_count', version: 1, chatId: group.id }));
-    },
-    statuses(frame) {
-      if (frame.type !== 'presence') return null;
-      return {
-        source: null,
-        entries: [
-          ...frame.statuses.map(status => [status.userId, status.online]),
-          ...(frame.unavailable ?? []).map(id => [id, undefined]),
-        ],
-      };
-    },
-    fresh: () => true,
-    prune() {},
-  },
-};
-
 export class Client {
   socket = null;
   open = false;
   timers = new Set();
 
-  constructor({ index, plan, watch, protocol, url, origin, ticket, hub }) {
-    Object.assign(this, { index, plan, watch, url, origin, ticket, hub, adapter: adapters[protocol] });
+  constructor({ index, plan, watch, url, origin, ticket, hub }) {
+    Object.assign(this, { index, plan, watch, url, origin, ticket, hub });
     this.expected = new Set(watch.subjects);
     this.reset();
   }
@@ -81,21 +14,13 @@ export class Client {
   reset() {
     this.known = new Map();
     this.readyAt = null;
-    this.awaitingCount = this.adapter === adapters.current && Boolean(this.watch.group);
-    this.validUntil = {};
-    this.sources = { sidebar: new Map(), group: new Map() };
-    this.errors = [];
+    this.awaitingCount = Boolean(this.watch.group);
     this.denied = new Set();
     this.closing = false;
   }
 
   get ready() {
-    this.prune();
-    return this.open && this.known.size === this.expected.size && !this.awaitingCount && this.adapter.fresh(this);
-  }
-
-  prune() {
-    this.adapter.prune(this);
+    return this.open && this.known.size === this.expected.size && !this.awaitingCount;
   }
 
   connect() {
@@ -110,7 +35,9 @@ export class Client {
         this.open = true;
         this.openedAt = performance.now();
         this.hub.opened(this, this.openedAt - started);
-        this.adapter.watch(this);
+        const { subjects, group } = this.watch;
+        this.send({ type: 'watch_presence', version: 1, reset: true, add: subjects.map(subject => this.plan.users[subject].id) });
+        if (group) this.after(1000, () => this.send({ type: 'watch_online_count', version: 1, chatId: group.id }));
         resolve(true);
       });
       socket.on('message', data => this.receive(data));
@@ -155,12 +82,6 @@ export class Client {
     this.timers.add(timer);
   }
 
-  every(base, jitter, action) {
-    const timer = setInterval(action, base + Math.random() * jitter);
-    timer.unref();
-    this.timers.add(timer);
-  }
-
   clearTimers() {
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
@@ -177,27 +98,28 @@ export class Client {
     }
     this.hub.frame(this, frame, data.length);
     if (frame.type === 'online_count') this.awaitingCount = false;
-    if (frame.type === 'error') this.errors.push(frame.code);
-    const { source, entries } = this.adapter.statuses(frame, this) ?? { entries: [] };
-    const states = this.sources[source];
-    for (const [userId, online] of entries) {
-      const subject = this.hub.userIndex(userId);
-      if (subject === undefined || !this.expected.has(subject)) {
-        if (online === undefined) this.denied.add(userId);
-        this.hub.count(online === undefined ? 'presence.denied' : 'presence.unexpectedSubject');
-        continue;
+    if (frame.type === 'presence') {
+      const entries = [
+        ...frame.statuses.map(status => [status.userId, status.online]),
+        ...(frame.unavailable ?? []).map(id => [id, undefined]),
+      ];
+      for (const [userId, online] of entries) {
+        const subject = this.hub.userIndex(userId);
+        if (subject === undefined || !this.expected.has(subject)) {
+          if (online === undefined) this.denied.add(userId);
+          this.hub.count(online === undefined ? 'presence.denied' : 'presence.unexpectedSubject');
+          continue;
+        }
+        this.hub.count('presence.statuses');
+        if (online === undefined) {
+          this.known.delete(subject);
+          continue;
+        }
+        const prior = this.known.get(subject);
+        if (prior === online) continue;
+        this.known.set(subject, online);
+        this.hub.status(this, subject, online, prior, now);
       }
-      this.hub.count('presence.statuses');
-      if (online === undefined) {
-        states?.delete(subject);
-        this.known.delete(subject);
-        continue;
-      }
-      states?.set(subject, online);
-      const prior = this.known.get(subject);
-      if (prior === online) continue;
-      this.known.set(subject, online);
-      this.hub.status(this, subject, online, prior, now);
     }
     if (this.readyAt === null && this.ready) {
       this.readyAt = now;

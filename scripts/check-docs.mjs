@@ -6,12 +6,11 @@ import { fileURLToPath } from 'node:url'
 const placements = [
   /^(README|AGENTS|CLAUDE|CONTEXT)\.md$/,
   /^docs\/adr\/\d{4}-[a-z0-9-]+\.md$/,
-  /^docs\/benchmarks\/\d{4}-\d{2}-\d{2}(-[a-z0-9-]+)?\.md$/,
   /^docs\/(deployment|monitoring|scalability)\.md$/,
   /^([a-z0-9-]+\/)+README\.md$/,
 ]
 const placementMessage =
-  'markdown lives in README.md, AGENTS.md, CONTEXT.md, docs/adr, docs/benchmarks, the operator guides or a directory README; record decisions as an ADR and keep research notes and reports out of the repository'
+  'markdown lives in README.md, AGENTS.md, CONTEXT.md, docs/adr, the operator guides or a directory README; record decisions as an ADR and keep research notes, benchmark results and reports out of the repository'
 const machinePath = /(^|[\s(`'"<])(file:\/\/|\/Users\/|\/home\/|\/tmp\/|\/private\/var\/)/
 const adrStatus = /^Status: (proposed|accepted|superseded)\b/m
 const fencedBlock = /^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?^ {0,3}\1\2*[ \t]*$/gm

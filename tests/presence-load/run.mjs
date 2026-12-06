@@ -52,8 +52,8 @@ export class Bench {
   window = null;
   failures = [];
 
-  constructor({ plan, protocol, url, origin, ticket, prometheus, deadlineMs = 15_000, connectRate = 100, log = console.error }) {
-    Object.assign(this, { plan, protocol, url, origin, ticket, prometheus, deadlineMs, connectRate, log });
+  constructor({ plan, url, origin, ticket, prometheus, deadlineMs = 15_000, connectRate = 100, log = console.error }) {
+    Object.assign(this, { plan, url, origin, ticket, prometheus, deadlineMs, connectRate, log });
     this.ids = new Map(plan.users.map((user, index) => [user.id, index]));
     this.watchers = plan.users.map(() => []);
     this.watches = plan.users.map((_, user) => watchSet(plan, user));
@@ -116,7 +116,7 @@ export class Bench {
     let client = this.clients.get(user);
     if (!client) {
       client = new Client({
-        index: user, plan: this.plan, watch: this.watches[user], protocol: this.protocol, url: this.url, origin: this.origin,
+        index: user, plan: this.plan, watch: this.watches[user], url: this.url, origin: this.origin,
         ticket: () => this.ticket(user), hub: this,
       });
       this.clients.set(user, client);
@@ -187,7 +187,6 @@ export class Bench {
     for (const watcher of this.watchers[actor]) {
       const client = this.clients.get(watcher);
       if (!client?.open) continue;
-      client.prune();
       if (client.known.get(actor) === online) outcomes.alreadyShown++;
       else waiting.add(watcher);
     }
@@ -278,7 +277,6 @@ export class Bench {
     const loop = { eventLoopP99Ms: this.loop.percentile(99) / 1e6, eventLoopMaxMs: this.loop.max / 1e6 };
     const rssMiB = process.memoryUsage().rss / 2 ** 20;
     const open = this.open;
-    for (const client of open) client.prune();
     const expected = open.reduce((sum, client) => sum + client.expected.size, 0);
     const known = open.reduce((sum, client) => sum + client.known.size, 0);
     const sockets = { intended: this.intended.length, open: open.length, ready: open.filter(client => client.ready).length };

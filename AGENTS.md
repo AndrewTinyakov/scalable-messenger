@@ -4,7 +4,7 @@ Run `npm run check:rules` and the tests for the code you touched before committi
 
 ## Delivery guarantees
 
-Read [CONTEXT.md](CONTEXT.md) for terms and [the broker decision](docs/adr/0001-messenger-broker-split.md) before changing delivery or recovery.
+Read [CONTEXT.md](CONTEXT.md) for terms and the [send](docs/adr/0001-durable-send-pipeline.md) and [recovery](docs/adr/0002-live-rooms-and-sequence-recovery.md) decisions before changing delivery or recovery.
 
 - One transaction holds the message, the request result, the chat sequence and the outbox events, with SQL-enforced request deduplication and membership checks. Acknowledge a consumed command after that commit.
 - Shared chat events take the next chat sequence; private in-chat events take the member sequence, both in the event's transaction.
@@ -22,7 +22,7 @@ Read [CONTEXT.md](CONTEXT.md) for terms and [the broker decision](docs/adr/0001-
 - A repository performs the one persistence operation its name describes and returns what it fetched; the service coordinates steps. Reuse rows already fetched and batch writes where measurements support it.
 - Durable events go through the feature's outbox class in the transaction that changes the data. `Publisher` names code that sends to a transport. Record a write's success metric after its transaction commits.
 - Tunable values and their defaults live in `application.yaml`, bound through a `@ConfigurationProperties` class. A shared bound is a named constant in the module that owns its meaning.
-- Choose read consistency through `ReadTransactions` ([ADR 0005](docs/adr/0005-chat-sequences-and-replica-reads.md)).
+- Choose read consistency through `ReadTransactions` ([ADR 0005](docs/adr/0005-replica-reads.md)).
 - Error codes exist for outcomes the client acts on. Field validation uses `VALIDATION_FAILED` with per-field details. Closed vocabularies are Kotlin enums backed by PostgreSQL enums.
 - Code used by one module stays in that module. Split a crowded layer package into sub-feature packages named for a responsibility.
 - Use `CONTEXT.md` vocabulary and one name per role. Name injected dependencies by role and pass named arguments where argument roles are unclear.

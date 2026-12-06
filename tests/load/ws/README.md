@@ -22,8 +22,4 @@ The mixed examples hold mean offered sends constant while changing fanout. For a
 
 ## Reading results
 
-- The configured rate is a mean. Check scheduled sends over the realized duration, drops and lag together. Send-to-notification latency starts at actual dispatch and excludes the time queued behind a busy generator or socket writer.
-- Verify that observed send and recipient counts agree with the workload. Trace observations distinguish receipt from SQL recovery. Join records by request ID and use the socket index to distinguish recipients. Subtract client monotonic offsets for local intervals. Splitting at a server creation timestamp depends on clock alignment and cannot locate SQL commit.
-- Treat a failed trace flush or close as uncertain persistence even if the record count is nonzero. Keep the same trace sampling and metrics observation settings when comparing runs.
-
-On Docker Desktop, a native generator goes through published host ports. To measure that path's contribution, compare with a Linux build on the Compose network using the same API and WebSocket proxies, origin, private manifest and load. Mount the binary and inputs read-only. Report generator placement and treat a gain from moving the generator as an environment effect. Use a separate client host for fleet capacity measurements.
+Check realized sends, drops and generator lag beside latency; send-to-notification latency starts at actual dispatch. Join trace records by request ID, and treat a failed trace flush as incomplete. On Docker Desktop, a native generator goes through published host ports, so report generator placement.

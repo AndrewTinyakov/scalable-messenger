@@ -16,9 +16,9 @@ test('accepts placed docs with resolvable relative links', () => {
     'CONTEXT.md': '[Decision](docs/adr/0001-broker.md#context)',
     'CLAUDE.md': '@AGENTS.md\n',
     'docs/adr/0001-broker.md': adr('Broker'),
-    'docs/benchmarks/2026-11-27-presence.md': '[Charts](2026-11-27-presence.html)',
+    'docs/deployment.md': '[Proxy](../deploy/nginx/ws.conf)',
     'tests/load/ws/README.md': '[Root](../../../README.md)',
-  }, ['ws/main.go', 'docs/benchmarks/2026-11-27-presence.html']), [])
+  }, ['ws/main.go', 'deploy/nginx/ws.conf']), [])
 })
 
 test('reads reference links, ignores code examples and resolves paths without queries', () => {

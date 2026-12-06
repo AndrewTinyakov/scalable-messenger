@@ -62,22 +62,15 @@ export async function smoke(bench) {
   const probe = await bench.measure('smoke', () => cycles(bench, actors(bench, users, 8), 90 * SECOND, 1));
   if (probe.sockets.ready !== probe.sockets.intended) failures.push(`${probe.sockets.ready}/${probe.sockets.intended} intended sockets ready`);
   const watcher = users[0];
-  const contacts = new Set([...bench.plan.peers[watcher].map(entry => entry.peer), ...bench.plan.groups[bench.plan.groupOf[watcher]].members]);
+  const contacts = new Set([...bench.plan.peers[watcher], ...bench.plan.groups[bench.plan.groupOf[watcher]].members]);
   const stranger = bench.plan.order.find(user => !contacts.has(user));
   const strangerId = bench.plan.users[stranger].id;
   const client = bench.client(watcher);
-  const errorsBefore = client.errors.length;
   bench.begin('smoke-stranger');
-  if (bench.protocol === 'legacy') {
-    const foreign = bench.plan.groups[bench.plan.groupOf[stranger]].id;
-    client.send({ type: 'watch_presence', version: 1, chatId: foreign, userIds: [strangerId] });
-  } else {
-    client.send({ type: 'watch_presence', version: 1, add: [strangerId] });
-  }
+  client.send({ type: 'watch_presence', version: 1, add: [strangerId] });
   await delay(5 * SECOND);
   const denial = await bench.end();
-  const refused = bench.protocol === 'legacy' ? client.errors.slice(errorsBefore).includes('UNAUTHORIZED') : client.denied.has(strangerId);
-  if (!refused) failures.push('the stranger watch was neither refused nor denied');
+  if (!client.denied.has(strangerId)) failures.push('the stranger watch was not denied');
   if (bench.counts['presence.unexpectedSubject']) failures.push('a status arrived for a user outside a watch set');
   await bench.drain();
   for (const kind of ['online', 'offline']) {
@@ -112,7 +105,6 @@ export async function churn(bench, { size = 1600, rates = [2, 10, 25], shuffledR
   for (const rate of rates) await measure(`churn-${rate}`, ordinary, rate);
   const shuffled = shuffle([...ordinary], random(CHURN_SEED));
   for (const rate of shuffledRates) await measure(`churn-${rate}-shuffled`, shuffled, rate);
-  if (bench.protocol !== 'current') return windows;
   const toggle = async (actor, window) => {
     if (!bench.toggleActivity(actor, false, window)) return false;
     await delay(OFFLINE_MS);

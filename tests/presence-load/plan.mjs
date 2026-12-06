@@ -1,5 +1,5 @@
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-export const LEGACY_SIDEBAR_LIMIT = 100;
+export const DIRECT_PEER_LIMIT = 100;
 
 export const DEFAULTS = Object.freeze({
   seed: 1118, users: 16384, degree: 50, hotSubjects: 4, hotFollowers: 1400, hotPool: 3500,
@@ -55,13 +55,13 @@ export function buildPlan(options = {}) {
   const connect = (a, b, limited = [a, b]) => {
     if (a === b) return false;
     const key = Math.min(a, b) * p.users + Math.max(a, b);
-    if (edges.has(key) || limited.some(user => peers[user].length >= LEGACY_SIDEBAR_LIMIT)) return false;
+    if (edges.has(key) || limited.some(user => peers[user].length >= DIRECT_PEER_LIMIT)) return false;
     edges.add(key);
     const [low, high] = users[a].id < users[b].id ? [a, b] : [b, a];
     const chat = { id: id('D', directs.length, rand), low, high };
     directs.push(chat);
-    peers[a].push({ peer: b, chat: chat.id });
-    peers[b].push({ peer: a, chat: chat.id });
+    peers[a].push(b);
+    peers[b].push(a);
     return true;
   };
   for (let round = 0; round < p.degree / 2; round++) {
@@ -96,9 +96,9 @@ export function buildPlan(options = {}) {
 
 export function watchSet(plan, user) {
   const group = plan.openGroup(user);
-  const direct = plan.peers[user].slice(0, LEGACY_SIDEBAR_LIMIT);
-  const subjects = new Set(direct.map(entry => entry.peer));
-  const groupMembers = group ? group.members.filter(member => member !== user) : [];
-  for (const member of groupMembers) subjects.add(member);
-  return { directChats: direct.map(entry => entry.chat), group, groupMembers, subjects: [...subjects] };
+  const subjects = new Set(plan.peers[user].slice(0, DIRECT_PEER_LIMIT));
+  for (const member of group?.members ?? []) {
+    if (member !== user) subjects.add(member);
+  }
+  return { group, subjects: [...subjects] };
 }

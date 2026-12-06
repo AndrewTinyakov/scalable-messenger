@@ -6,8 +6,9 @@ import WebSocket from 'ws';
 import { authenticate } from './setup.mjs';
 import { Http, Measurements } from './transport.mjs';
 
-const [api, ws, origin, protocol = 'current'] = process.argv.slice(2);
-assert.ok(['legacy', 'current'].includes(protocol));
+const args = process.argv.slice(2);
+assert.equal(args.length, 3, 'Usage: node tests/realistic-load/presence-probe.mjs <api> <ws> <origin>');
+const [api, ws, origin] = args;
 for (const [value, schemes] of [[api, ['http:', 'https:']], [ws, ['ws:', 'wss:']]]) {
   const url = new URL(value);
   assert.ok(schemes.includes(url.protocol) &&
@@ -47,7 +48,7 @@ try {
   const [viewer, subject] = accounts;
   await authenticate(http, viewer, 'register');
   await authenticate(http, subject, 'register');
-  const group = await http.request(viewer, '/chats/groups', 'POST', {
+  await http.request(viewer, '/chats/groups', 'POST', {
     name: 'Presence benchmark probe', memberIds: [subject.userId],
   });
   let subjectSocket = await connect(subject);
@@ -56,14 +57,11 @@ try {
     if (frame.type !== 'presence') return;
     presenceFrames++;
     const status = frame.statuses.find(status => status.userId === subject.userId);
-    const online = protocol === 'legacy' ? { online: true, offline: false }[status?.state] : status?.online;
+    const online = status?.online;
     if (typeof online === 'boolean') events.emit(online ? 'online' : 'offline', performance.now());
   });
   const initial = watchStatus(true);
-  watcher.send(JSON.stringify({
-    type: 'watch_presence', version: 1,
-    ...(protocol === 'legacy' ? { chatId: group.id, userIds: [subject.userId] } : { add: [subject.userId] }),
-  }));
+  watcher.send(JSON.stringify({ type: 'watch_presence', version: 1, add: [subject.userId] }));
   await initial;
   const idleStartMs = Date.now();
   const framesBeforeIdle = presenceFrames;
@@ -88,7 +86,7 @@ try {
     offlineDetectionMs.push(observedAt - started);
   }
   if (socketError) throw socketError;
-  console.log(JSON.stringify({ protocol, idleStartMs, idleEndMs, idlePresenceFrames, offlineDetectionMs }));
+  console.log(JSON.stringify({ idleStartMs, idleEndMs, idlePresenceFrames, offlineDetectionMs }));
 } finally {
   http.controller.abort();
   for (const socket of sockets) socket.terminate();

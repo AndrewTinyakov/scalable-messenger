@@ -33,6 +33,4 @@ Share snapshots and coalesce local deliveries to limit fanout for popular subjec
 
 Presence can move to a separate Redis cluster. The gateway and publisher must use the same presence Redis so revocations reach watchers. Changing the bucket count re-keys state and requires a coordinated migration. Add Redis capacity by moving slots. [Shared bucket fixtures](../../ws/internal/roomname/testdata/presence-buckets.json)
 
-During a mixed rollout with gateways that predate contribution leases, their contributions still rely on index-based cleanup. Keep the index available until those gateways are retired.
-
 Measure outage recovery and dead-gateway cleanup time in load tests. If recovery is too slow, consider a bounded bucket replay log. If unmatched transitions materially cost Redis CPU or latency, consider targeted routing.

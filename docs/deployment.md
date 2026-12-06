@@ -38,15 +38,7 @@ Check load balancer reachability and TLS after deployment.
 
 ## Ordered send envelopes
 
-1. Deploy envelope-aware processors on every send partition, including any processors that can start during a rollback window.
-2. Set `WS_SEND_BATCH_MAX_ITEMS` to a value from 8 to 16 on the gateways and restart them. The default 0 keeps single sends; other values fail gateway startup.
-3. Deploy the client that offers the envelope capability. It can also deploy earlier because it falls back to single sends.
-
-To roll back, set `WS_SEND_BATCH_MAX_ITEMS=0` and restart the gateways. Confirm that `messenger_ws_send_batch_items_count` stops rising, then drain every send partition and the dead-letter queue, including delayed and unacknowledged deliveries, before reverting processors. Older processors cannot decode an envelope or record rejection for its exhausted items.
-
-## Password change rollout
-
-When upgrading from APIs that keep a retired session for a grace period, check that every replica's session renewal interval exceeds the longest grace period in use. Otherwise a replica can extend a retired session past its grace. Replace every older replica, let its admitted requests finish, then wait out the longest configured grace before relying on immediate revocation at commit. The client can deploy independently.
+Set `WS_SEND_BATCH_MAX_ITEMS` to a value from 8 to 16 on the gateways to send envelopes. The default 0 keeps single sends; other values fail gateway startup.
 
 ## Credentials and first initialization
 
@@ -57,8 +49,6 @@ For production, supply independently generated URL-safe credentials for Compose 
 PostgreSQL initialization runs only on a fresh volume, and changing Compose credentials does not rotate existing database, Redis, RabbitMQ or Grafana credentials. Back up persistent data, change the accounts or credentials in the services during a maintenance window, and update the corresponding consumers before restarting. Flyway runs inside the services at startup, so those services also need the migrator credential. Give a new user password encoder its own ID and keep the old IDs and settings so existing passwords still verify.
 
 If Redis is external and uses TLS, configure a `rediss://` URL and make each cluster node reachable by a hostname that matches its certificate. For separate presence Redis, set `PRESENCE_REDIS_URL` and `PRESENCE_REDIS_CLUSTER_NODES` consistently on the gateway and outbox publisher so revocations reach watchers.
-
-See the [retirement procedure](../deploy/maintenance/README.md) for upgrades from before scoped deletion.
 
 ## Network and host isolation
 

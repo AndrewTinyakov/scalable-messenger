@@ -43,7 +43,7 @@ class OutboxWakeup(
 
     private fun notifyPublishers() {
         requested.set(false)
-        try {
+        runCatching {
             dataSource.connection.use { connection ->
                 connection.autoCommit = false
                 DSL.using(connection, SQLDialect.POSTGRES).select(
@@ -52,9 +52,13 @@ class OutboxWakeup(
                 ).fetch()
                 connection.commit()
             }
-        } catch (error: Exception) {
-            logger.warn("Outbox wakeup failed; publishers will find the events on their next poll", error)
         }
+            .onFailure { error ->
+                if (error !is Exception) {
+                    throw error
+                }
+                logger.warn("Outbox wakeup failed; publishers will find the events on their next poll", error)
+            }
     }
 
     @PreDestroy

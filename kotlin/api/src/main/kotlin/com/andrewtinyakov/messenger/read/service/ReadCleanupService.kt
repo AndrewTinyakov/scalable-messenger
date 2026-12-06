@@ -22,14 +22,16 @@ class ReadCleanupService(
         limit: Int = properties.cleanupBatchSize,
     ): ReadCleanup? = metrics.timeCleanup {
         val now = OffsetDateTime.now(clock)
-        val result = try {
+        val result = runCatching {
             tx.execute {
                 readRepository.cleanup(now, limit)
             }
-        } catch (failure: Exception) {
-            metrics.cleanupFailed()
-            throw failure
         }
+            .onFailure { failure ->
+                if (failure is Exception) {
+                    metrics.cleanupFailed()
+                }
+            }.getOrThrow()
         if (result == null) {
             metrics.cleanupBusy()
         } else {

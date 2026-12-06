@@ -91,7 +91,7 @@ class OutboxPublicationService(
         val limit = minOf(properties.batchSize, properties.batchBytes / MAX_EVENT_BYTES)
         val anchorLimit = minOf(limit, properties.concurrency)
         var statementsStartedAt = now
-        val rooms = try {
+        val rooms = runCatching {
             observePhase(OutboxStage.CLAIM) {
                 try {
                     tx.execute {
@@ -107,21 +107,23 @@ class OutboxPublicationService(
                     timing.finished()
                 }
             }
-        } catch (error: Exception) {
-            metrics.claimFinished(trigger, OutboxClaimResult.FAILED)
-            OutboxClaimRecorder.claimed(
-                event,
-                claimId,
-                trigger,
-                idleWait,
-                timing,
-                OutboxClaimResult.FAILED,
-                anchorLimit,
-                emptyList(),
-                emptyList(),
-            )
-            throw error
         }
+            .onFailure { error ->
+                if (error is Exception) {
+                    metrics.claimFinished(trigger, OutboxClaimResult.FAILED)
+                    OutboxClaimRecorder.claimed(
+                        event,
+                        claimId,
+                        trigger,
+                        idleWait,
+                        timing,
+                        OutboxClaimResult.FAILED,
+                        anchorLimit,
+                        emptyList(),
+                        emptyList(),
+                    )
+                }
+            }.getOrThrow()
         val anchors = rooms.flatMap {
             it.anchors
         }
@@ -269,7 +271,7 @@ class OutboxPublicationService(
         }
         val completed = result.published
         if (completed.isNotEmpty()) {
-            try {
+            runCatching {
                 observePhase(OutboxStage.COMPLETE) {
                     completion.complete(completed)
                 }
@@ -278,10 +280,12 @@ class OutboxPublicationService(
                         SendStageRecorder.record(SendStage.OUTBOX_COMPLETED, eventId = it.value)
                     }
                 }
-            } catch (error: Exception) {
-                metrics.retained(OutboxRetentionReason.COMPLETE_FAILURE, completed.size)
-                throw error
             }
+                .onFailure { error ->
+                    if (error is Exception) {
+                        metrics.retained(OutboxRetentionReason.COMPLETE_FAILURE, completed.size)
+                    }
+                }.getOrThrow()
         }
         val failed = result.outcome == OutboxStageOutcome.FAILURE || result.outcome == OutboxStageOutcome.CANCELLED
         return BatchPublication(
@@ -311,19 +315,25 @@ class OutboxPublicationService(
             val publishSample = metrics.started()
             var outcome = OutboxPublicationOutcome.FAILURE
             try {
-                require(row.payload.toByteArray(StandardCharsets.UTF_8).size <= MAX_EVENT_BYTES) {
-                    "Outbox event exceeds publication byte limit"
+                runCatching {
+                    require(row.payload.toByteArray(StandardCharsets.UTF_8).size <= MAX_EVENT_BYTES) {
+                        "Outbox event exceeds publication byte limit"
+                    }
+                    metrics.publicationAttempted(row, OffsetDateTime.now(clock))
+                    outboxEventPublisher.publish(message = row)
+                    outcome = OutboxPublicationOutcome.SUCCESS
+                    published.add(row.id)
+                    metrics.published()
                 }
-                metrics.publicationAttempted(row, OffsetDateTime.now(clock))
-                outboxEventPublisher.publish(message = row)
-                outcome = OutboxPublicationOutcome.SUCCESS
-                published.add(row.id)
-                metrics.published()
-            } catch (error: Exception) {
-                metrics.publishFailed()
-                logger.error("Outbox publication failed for event {}", row.id, error)
-                metrics.retained(OutboxRetentionReason.PUBLISH_FAILURE, rows.size - published.size)
-                return RoomPublication(published, OutboxStageOutcome.FAILURE)
+                    .onFailure { error ->
+                        if (error !is Exception) {
+                            throw error
+                        }
+                        metrics.publishFailed()
+                        logger.error("Outbox publication failed for event {}", row.id, error)
+                        metrics.retained(OutboxRetentionReason.PUBLISH_FAILURE, rows.size - published.size)
+                        return RoomPublication(published, OutboxStageOutcome.FAILURE)
+                    }
             } finally {
                 metrics.publicationFinished(publishSample, outcome)
             }

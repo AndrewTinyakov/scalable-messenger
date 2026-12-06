@@ -732,13 +732,16 @@ class RoomEventPublisherIntegrationTests {
                     started.countDown()
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
                     while (release.count > 0) {
-                        try {
+                        runCatching {
                             check(release.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
                                 "Connection acquisition was not released"
                             }
-                        } catch (_: InterruptedException) {
-                            continue
                         }
+                            .onFailure { error ->
+                                if (error !is InterruptedException) {
+                                    throw error
+                                }
+                            }
                     }
                     return factory.reactiveConnection.also {
                         acquired.countDown()

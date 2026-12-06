@@ -42,11 +42,14 @@ class OutboxPublicationWorkerTests {
                 if (claims.incrementAndGet() == 1) {
                     entered.countDown()
                     while (release.count > 0) {
-                        try {
+                        runCatching {
                             release.await()
-                        } catch (_: InterruptedException) {
-                            continue
                         }
+                            .onFailure { error ->
+                                if (error !is InterruptedException) {
+                                    throw error
+                                }
+                            }
                     }
                 }
                 0
@@ -178,11 +181,14 @@ class OutboxPublicationWorkerTests {
                     reopened.countDown()
                 }
                 while (release.count > 0) {
-                    try {
+                    runCatching {
                         release.await()
-                    } catch (_: InterruptedException) {
-                        continue
                     }
+                        .onFailure { error ->
+                            if (error !is InterruptedException) {
+                                throw error
+                            }
+                        }
                 }
                 throw SQLException("connect timed out")
             },
@@ -218,11 +224,15 @@ class OutboxPublicationWorkerTests {
             {
                 opening.countDown()
                 while (release.count > 0) {
-                    try {
+                    runCatching {
                         release.await()
-                    } catch (_: InterruptedException) {
-                        stopRequested.countDown()
                     }
+                        .onFailure { error ->
+                            if (error !is InterruptedException) {
+                                throw error
+                            }
+                            stopRequested.countDown()
+                        }
                 }
                 late.connection
             },

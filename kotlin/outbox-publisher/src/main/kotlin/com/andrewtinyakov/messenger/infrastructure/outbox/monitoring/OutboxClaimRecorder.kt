@@ -95,11 +95,11 @@ object OutboxClaimRecorder {
     private inline fun <T> probe(
         fallback: T,
         action: () -> T,
-    ): T = try {
-        action()
-    } catch (_: RuntimeException) {
-        fallback
-    } catch (_: LinkageError) {
-        fallback
-    }
+    ): T = runCatching(action)
+        .getOrElse { error ->
+            when (error) {
+                is RuntimeException, is LinkageError -> fallback
+                else -> throw error
+            }
+        }
 }

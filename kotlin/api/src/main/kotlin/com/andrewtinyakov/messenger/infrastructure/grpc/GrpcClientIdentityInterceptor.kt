@@ -27,18 +27,26 @@ class GrpcClientIdentityInterceptor(
         next: ServerCallHandler<ReqT, RespT>,
     ): ServerCall.Listener<ReqT> {
         val session = call.attributes.get(Grpc.TRANSPORT_ATTR_SSL_SESSION)
-        val certificate = try {
+        val certificate = runCatching {
             session?.peerCertificates?.firstOrNull() as? X509Certificate
-        } catch (_: SSLPeerUnverifiedException) {
-            null
         }
-        val authorized = try {
+            .getOrElse { error ->
+                if (error !is SSLPeerUnverifiedException) {
+                    throw error
+                }
+                null
+            }
+        val authorized = runCatching {
             certificate?.subjectAlternativeNames?.any {
                 it[0] == URI_SUBJECT_ALTERNATIVE_NAME && it[1] == allowedClientIdentity
             } == true
-        } catch (_: CertificateParsingException) {
-            false
         }
+            .getOrElse { error ->
+                if (error !is CertificateParsingException) {
+                    throw error
+                }
+                false
+            }
         if (!authorized) {
             call.close(Status.PERMISSION_DENIED.withDescription("Unauthorized gRPC client identity"), Metadata())
             return object : ServerCall.Listener<ReqT>() {}

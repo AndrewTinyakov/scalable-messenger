@@ -18,27 +18,31 @@ internal fun consumeMessage(
     val tag = message.messageProperties.deliveryTag
     var processingOutcome = CommandProcessingOutcome.FAILED
     try {
-        try {
+        runCatching {
             action()
-        } catch (error: Exception) {
-            val permanent = error is IllegalArgumentException || error is JacksonException
-            val outcome = if (permanent) {
-                CommandConsumptionOutcome.PERMANENT_FAILURE
-            } else {
-                CommandConsumptionOutcome.RETRY
-            }
-            metrics.commandConsumed(kind, outcome)
-            logger.error(
-                "Message handling failed: routingKey={}, permanent={}",
-                message.messageProperties.receivedRoutingKey,
-                permanent,
-                error,
-            )
-            recordAcknowledgement(metrics, kind, CommandAcknowledgementOperation.REJECT) {
-                channel.basicReject(tag, !permanent)
-            }
-            return
         }
+            .onFailure { error ->
+                if (error !is Exception) {
+                    throw error
+                }
+                val permanent = error is IllegalArgumentException || error is JacksonException
+                val outcome = if (permanent) {
+                    CommandConsumptionOutcome.PERMANENT_FAILURE
+                } else {
+                    CommandConsumptionOutcome.RETRY
+                }
+                metrics.commandConsumed(kind, outcome)
+                logger.error(
+                    "Message handling failed: routingKey={}, permanent={}",
+                    message.messageProperties.receivedRoutingKey,
+                    permanent,
+                    error,
+                )
+                recordAcknowledgement(metrics, kind, CommandAcknowledgementOperation.REJECT) {
+                    channel.basicReject(tag, !permanent)
+                }
+                return
+            }
         recordAcknowledgement(metrics, kind, CommandAcknowledgementOperation.ACK) {
             channel.basicAck(tag, false)
         }

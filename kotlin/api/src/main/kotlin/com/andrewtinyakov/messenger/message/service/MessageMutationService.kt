@@ -46,7 +46,7 @@ class MessageMutationService(
         body: String,
         expectedVersion: Long,
     ): MessageResponse {
-        val response = try {
+        val response = runCatching {
             tx.execute {
                 val chat = chatRepository.findByIdForUpdate(chatId) ?: notFound()
                 requireEditableMessage(
@@ -62,10 +62,12 @@ class MessageMutationService(
                 messageOutbox.enqueueHistoryChanged(chat, seq)
                 updated.toResponse()
             }
-        } catch (failure: Exception) {
-            metrics.editFailed(editFailure(failure))
-            throw failure
         }
+            .onFailure { failure ->
+                if (failure is Exception) {
+                    metrics.editFailed(editFailure(failure))
+                }
+            }.getOrThrow()
         metrics.edited()
         return response
     }

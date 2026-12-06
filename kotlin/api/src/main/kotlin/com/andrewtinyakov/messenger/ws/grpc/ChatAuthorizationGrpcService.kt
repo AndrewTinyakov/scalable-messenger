@@ -260,36 +260,45 @@ class ChatAuthorizationGrpcService(
     private fun requireUserId(
         value: String,
     ): UserId {
-        try {
-            return UserId.parse(value)
-        } catch (_: ApiException) {
-            throw Status.INVALID_ARGUMENT.withDescription("Invalid user ID").asRuntimeException()
+        return runCatching {
+            UserId.parse(value)
         }
+            .getOrElse { error ->
+                if (error !is ApiException) {
+                    throw error
+                }
+                throw Status.INVALID_ARGUMENT.withDescription("Invalid user ID").asRuntimeException()
+            }
     }
 
     private fun requireChatId(
         value: String,
     ): ChatId {
-        try {
-            return ChatId.parse(value)
-        } catch (_: ApiException) {
-            throw Status.INVALID_ARGUMENT.withDescription("Invalid chat ID").asRuntimeException()
+        return runCatching {
+            ChatId.parse(value)
         }
+            .getOrElse { error ->
+                if (error !is ApiException) {
+                    throw error
+                }
+                throw Status.INVALID_ARGUMENT.withDescription("Invalid chat ID").asRuntimeException()
+            }
     }
 
     private fun <T> respond(
         observer: StreamObserver<T>,
         action: () -> T,
     ) {
-        val response = try {
-            action()
-        } catch (error: StatusRuntimeException) {
-            observer.onError(error)
-            return
-        } catch (_: Exception) {
-            observer.onError(Status.UNAVAILABLE.withDescription("Authorization store unavailable").asRuntimeException())
-            return
-        }
+        val response = runCatching(action)
+            .getOrElse { error ->
+                val status = when (error) {
+                    is StatusRuntimeException -> error
+                    is Exception -> Status.UNAVAILABLE.withDescription("Authorization store unavailable").asRuntimeException()
+                    else -> throw error
+                }
+                observer.onError(status)
+                return
+            }
         observer.onNext(response)
         observer.onCompleted()
     }

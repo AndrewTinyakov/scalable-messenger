@@ -21,6 +21,52 @@ class KotlinLayoutTests {
     private val path = Path.of("src/ktlintRulesTest/kotlin/LayoutFixture.kt").toAbsolutePath()
 
     @Test
+    fun `rejects every catch clause without offering an automatic rewrite`() {
+        val source =
+            """
+            fun read(): String = try {
+                load()
+            } catch (_: IOException) {
+                "offline"
+            } catch (_: Exception) {
+                "unavailable"
+            } finally {
+                close()
+            }
+            """.trimIndent() + "\n"
+        val violations = lint(source)
+            .filter {
+                it.ruleId.value == "messenger:no-catch"
+            }
+        assertEquals(
+            listOf(3, 5),
+            violations.map {
+                it.line
+            },
+        )
+        assertTrue(
+            violations.all {
+                !it.canBeAutoCorrected
+            },
+        )
+    }
+
+    @Test
+    fun `allows runCatching and cleanup in finally`() {
+        val source =
+            """
+            fun read(): Result<String> = try {
+                runCatching {
+                    "catch (_: Exception)"
+                }
+            } finally {
+                close()
+            }
+            """.trimIndent() + "\n"
+        assertEquals(emptyList<LintError>(), lint(source))
+    }
+
+    @Test
     fun `repairs signature boundaries without breaking existing parameter groups`() {
         assertLayout(
             before = """

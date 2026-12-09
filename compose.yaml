@@ -202,8 +202,6 @@ services:
       PRIMARY_HOST: postgres
       REPLICA_SLOT: replica_2
       POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-}
-    depends_on:
-      postgres-replica-1: { condition: service_healthy }
     volumes:
       - postgres19-replica-2-data:/var/lib/postgresql
       - ./deploy/postgres/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro

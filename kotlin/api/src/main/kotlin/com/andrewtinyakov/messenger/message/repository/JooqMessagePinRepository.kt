@@ -115,7 +115,7 @@ class JooqMessagePinRepository(
                 .where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(viewerId.value), CHATS.DELETED_AT.isNull),
         )
         val rows = db.with(pinned, page, member)
-            .select(listOf(pinnedId, pinnedSequence, pinnedShared) + message.fields() + reply.fields())
+            .select(listOf(pinnedId, pinnedShared) + message.fields() + reply.fields())
             .from(member)
             .leftJoin(pinned).on(DSL.trueCondition())
             .leftJoin(page).on(pageId.eq(pinnedId))

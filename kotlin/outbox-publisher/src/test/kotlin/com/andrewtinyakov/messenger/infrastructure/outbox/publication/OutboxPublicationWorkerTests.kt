@@ -20,6 +20,7 @@ import org.mockito.Mockito.`when`
 import org.postgresql.PGNotification
 import java.sql.SQLException
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -36,6 +37,7 @@ class OutboxPublicationWorkerTests {
             publication.publishBatch(
                 any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
                 any(Duration::class.java) ?: Duration.ZERO,
+                any(RoomPublications::class.java) ?: RoomPublications(OutboxPublisherProperties()),
             ),
         )
             .thenAnswer {
@@ -52,7 +54,7 @@ class OutboxPublicationWorkerTests {
                             }
                     }
                 }
-                0
+                OutboxBatch.EMPTY
             }
         val publisher = OutboxPublicationWorker(
             { throw SQLException("listen unavailable") },
@@ -128,12 +130,13 @@ class OutboxPublicationWorkerTests {
             publication.publishBatch(
                 any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
                 any(Duration::class.java) ?: Duration.ZERO,
+                any(RoomPublications::class.java) ?: RoomPublications(OutboxPublisherProperties()),
             ),
         )
             .thenAnswer {
                 claimTimes += System.nanoTime()
                 claims.countDown()
-                0
+                OutboxBatch.EMPTY
             }
         val publisher = OutboxPublicationWorker(
             {
@@ -169,11 +172,12 @@ class OutboxPublicationWorkerTests {
             publication.publishBatch(
                 any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
                 any(Duration::class.java) ?: Duration.ZERO,
+                any(RoomPublications::class.java) ?: RoomPublications(OutboxPublisherProperties()),
             ),
         )
             .thenAnswer {
                 claims.countDown()
-                0
+                OutboxBatch.EMPTY
             }
         val publisher = OutboxPublicationWorker(
             {
@@ -354,6 +358,7 @@ class OutboxPublicationWorkerTests {
             publication.publishBatch(
                 any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
                 any(Duration::class.java) ?: Duration.ZERO,
+                any(RoomPublications::class.java) ?: RoomPublications(OutboxPublisherProperties()),
             ),
         )
             .thenAnswer {
@@ -413,6 +418,7 @@ class OutboxPublicationWorkerTests {
             publication.publishBatch(
                 any(OutboxClaimTrigger::class.java) ?: OutboxClaimTrigger.STARTED,
                 any(Duration::class.java) ?: Duration.ZERO,
+                any(RoomPublications::class.java) ?: RoomPublications(OutboxPublisherProperties()),
             ),
         )
             .thenAnswer {
@@ -420,7 +426,7 @@ class OutboxPublicationWorkerTests {
                 when (claims.incrementAndGet()) {
                     1 -> {
                         check(listening.await(5, TimeUnit.SECONDS))
-                        return@thenAnswer 1
+                        return@thenAnswer OutboxBatch(1, CompletableFuture.completedFuture(1))
                     }
 
                     2 -> {
@@ -432,7 +438,7 @@ class OutboxPublicationWorkerTests {
                         nextClaim.countDown()
                     }
                 }
-                0
+                OutboxBatch.EMPTY
             }
         val publisher = OutboxPublicationWorker(
             { listen.connection },

@@ -6,4 +6,5 @@ data class ClaimedOutboxMessage(
     val message: OutboxMessage,
     val attempt: Int,
     val previousLeaseUntil: OffsetDateTime?,
+    val anchor: Boolean = true,
 )

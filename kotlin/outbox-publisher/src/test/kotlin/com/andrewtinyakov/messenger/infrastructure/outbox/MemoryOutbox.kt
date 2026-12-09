@@ -15,11 +15,11 @@ internal class MemoryOutbox(
     @Synchronized
     override fun claim(
         now: OffsetDateTime,
-        limit: Int,
+        limits: OutboxClaimLimits,
         owner: String,
         leaseUntil: OffsetDateTime,
-    ): List<ClaimedOutboxMessage> =
-        rows.values.filter { row ->
+    ): List<ClaimedOutboxMessage> {
+        val heads = rows.values.filter { row ->
             val order = row.groupPublicationOrder
             row.id !in owners && (
                 order == null || rows.values.none {
@@ -30,40 +30,45 @@ internal class MemoryOutbox(
                     )
                 }
             )
-        }.take(limit)
-            .map {
-                lease(it, owner)
+        }.take(limits.rooms)
+        val candidates = heads.mapIndexed { rank, head ->
+            val depth = heads.take(rank)
+                .count {
+                    it.room == head.room
+                }
+            val tail = if (head.groupPublicationOrder == null) {
+                emptyList()
+            } else {
+                rows.values.filter {
+                    it.room == head.room && it.id != head.id
+                }
+                    .takeWhile {
+                        it.id !in owners
+                    }
+                    .take(limits.roomRows - 1)
             }
-
-    @Synchronized
-    override fun claimGroupTail(
-        anchor: OutboxMessage,
-        now: OffsetDateTime,
-        limit: Int,
-        owner: String,
-        leaseUntil: OffsetDateTime,
-    ): List<ClaimedOutboxMessage> {
-        val head = rows.values.firstOrNull {
-            it.room == anchor.room
+            listOf(Triple(head, depth, rank)) +
+                tail.mapIndexed { index, row ->
+                    Triple(row, index + 1, rank)
+                }
+        }.flatten()
+        return candidates.filter { (_, depth, _) ->
+            depth < limits.roomRows
         }
-        if (head?.id != anchor.id || owners[anchor.id] != owner) {
-            return emptyList()
-        }
-        return rows.values.filter {
-            it.room == anchor.room && it.id !in owners
-        }
-            .take(limit)
-            .map {
-                lease(it, owner)
+            .sortedWith(compareBy({ it.second }, { it.third }))
+            .take(limits.rows)
+            .map { (row, depth, _) ->
+                lease(row, owner, depth == 0 || row.groupPublicationOrder == null)
             }
     }
 
     private fun lease(
         row: OutboxMessage,
         owner: String,
+        anchor: Boolean,
     ): ClaimedOutboxMessage {
         owners[row.id] = owner
-        return ClaimedOutboxMessage(row, attempt = 1, previousLeaseUntil = null)
+        return ClaimedOutboxMessage(row, attempt = 1, previousLeaseUntil = null, anchor = anchor)
     }
 
     @Synchronized

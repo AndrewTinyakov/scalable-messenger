@@ -21,6 +21,8 @@ class OutboxPublicationWorker(
     @Volatile
     private var state: OutboxWorkerState = OutboxWorkerState.Stopped
 
+    private var publications: RoomPublications? = null
+
     private val running: Boolean
         get() = (state as? OutboxWorkerState.Running)?.thread === Thread.currentThread()
 
@@ -51,7 +53,7 @@ class OutboxPublicationWorker(
 
     @PreDestroy
     fun stop() {
-        val thread = synchronized(this) {
+        val (thread, active) = synchronized(this) {
             when (val current = state) {
                 OutboxWorkerState.Stopped -> return
 
@@ -60,8 +62,9 @@ class OutboxPublicationWorker(
                 }
 
                 is OutboxWorkerState.Stopping -> current.thread
-            }
+            } to publications
         }
+        active?.stop()
         wakeup.signal()
         thread.join(properties.workerJoinTimeout)
         if (thread.isAlive) {
@@ -72,26 +75,39 @@ class OutboxPublicationWorker(
 
     private fun run() {
         val listener = OutboxWakeupListener(listenConnections, wakeup, properties)
+        val publications = RoomPublications(properties, wakeup::signal)
+        synchronized(this) {
+            this.publications = publications
+            if (!running) {
+                publications.stop()
+            }
+        }
         listener.start()
         try {
-            claim()
+            claim(publications)
         } finally {
             listener.stop()
+            publications.close(properties.workerJoinTimeout)
+            synchronized(this) {
+                this.publications = null
+            }
         }
     }
 
-    private fun claim() {
+    private fun claim(
+        publications: RoomPublications,
+    ) {
         var trigger = OutboxClaimTrigger.STARTED
         var idleWait = Duration.ZERO
         while (running) {
             runCatching {
-                var published: Int
+                var claimed: Int
                 do {
                     wakeup.clear()
-                    published = outboxPublicationService.publishBatch(trigger, idleWait)
+                    claimed = outboxPublicationService.publishBatch(trigger, idleWait, publications).claimed
                     trigger = OutboxClaimTrigger.CONTINUED
                     idleWait = Duration.ZERO
-                } while (running && published > 0)
+                } while (running && claimed > 0)
                 if (running) {
                     val started = System.nanoTime()
                     trigger = if (wakeup.await(properties.pollInterval)) {

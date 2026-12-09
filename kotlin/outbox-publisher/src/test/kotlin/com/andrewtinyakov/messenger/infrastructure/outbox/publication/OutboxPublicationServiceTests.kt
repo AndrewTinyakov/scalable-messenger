@@ -4,6 +4,7 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.ClaimedOutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.EventId
 import com.andrewtinyakov.messenger.infrastructure.outbox.MAX_EVENT_BYTES
 import com.andrewtinyakov.messenger.infrastructure.outbox.MemoryOutbox
+import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimLimits
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
@@ -47,75 +48,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class OutboxPublicationServiceTests {
-    @Test
-    fun `tail claim failure rolls back all room claims before publication`() {
-        val rows = List(2) {
-            val room = "group:test-${newId()}"
-            List(2) { order ->
-                outboxEvent(room).copy(groupPublicationOrder = order.toLong() + 1)
-            }
-        }.flatten()
-        val storage = MemoryOutbox(rows)
-        val failure = IllegalStateException("Tail claim failed")
-        val claimed = mutableListOf<OutboxMessage>()
-        var tails = 0
-        val repository = object : OutboxClaimRepository by storage {
-            override fun claim(
-                now: OffsetDateTime,
-                limit: Int,
-                owner: String,
-                leaseUntil: OffsetDateTime,
-            ): List<ClaimedOutboxMessage> =
-                storage.claim(now, limit, owner, leaseUntil)
-                    .also {
-                        claimed.addAll(it.messages())
-                    }
-
-            override fun claimGroupTail(
-                anchor: OutboxMessage,
-                now: OffsetDateTime,
-                limit: Int,
-                owner: String,
-                leaseUntil: OffsetDateTime,
-            ): List<ClaimedOutboxMessage> {
-                val tail = storage.claimGroupTail(anchor, now, limit, owner, leaseUntil)
-                claimed.addAll(tail.messages())
-                if (++tails == 2) {
-                    throw failure
-                }
-                return tail
-            }
-        }
-        val manager = mock(PlatformTransactionManager::class.java)
-        val status = mock(TransactionStatus::class.java)
-        `when`(manager.getTransaction(any())).thenReturn(status)
-        val published = ConcurrentLinkedQueue<OutboxMessage>()
-        val metrics = SimpleMeterRegistry()
-        val service = publicationService(
-            repository,
-            OutboxEventPublisher {
-                published.add(it)
-            },
-            OutboxPublisherProperties(concurrency = 2, roomBatchSize = 2),
-            metrics,
-            TransactionTemplate(manager),
-        )
-
-        assertEquals(
-            failure,
-            assertThrows(IllegalStateException::class.java) {
-                service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO)
-            },
-        )
-        assertEquals(rows.toSet(), claimed.toSet())
-        assertTrue(published.isEmpty())
-        verify(manager).rollback(status)
-        verify(manager, never()).commit(status)
-        assertEquals(0.0, metrics.get("messenger.outbox.claimed").counter().count())
-        assertBatch(metrics, "failed")
-        assertPhase(metrics, "claim", "failure")
-    }
-
     @Test
     fun `claim commit failure does not count claimed work or begin publication`() {
         val row = outboxEvent()
@@ -520,7 +452,7 @@ class OutboxPublicationServiceTests {
         val repository = object : OutboxClaimRepository by MemoryOutbox(emptyList()) {
             override fun claim(
                 now: OffsetDateTime,
-                limit: Int,
+                limits: OutboxClaimLimits,
                 owner: String,
                 leaseUntil: OffsetDateTime,
             ): List<ClaimedOutboxMessage> {
@@ -836,9 +768,12 @@ class OutboxPublicationServiceTests {
         val metrics = SimpleMeterRegistry()
         val service = publicationService(repository, OutboxEventPublisher {}, metrics = metrics)
 
-        assertThrows(java.util.concurrent.ExecutionException::class.java) {
-            service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO)
-        }
+        assertEquals(
+            "Completion failed",
+            assertThrows(IllegalStateException::class.java) {
+                service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO)
+            }.message,
+        )
         assertEquals(listOf(row), storage.remaining())
         assertBatch(metrics, "failed")
         assertPhase(metrics, "publish", "success")
@@ -901,13 +836,16 @@ class OutboxPublicationServiceTests {
         metrics: SimpleMeterRegistry = SimpleMeterRegistry(),
         tx: TransactionTemplate = outboxTransactions(),
         clock: Clock = Clock.systemUTC(),
-    ): OutboxPublicationService =
-        OutboxPublicationService(
-            outboxClaimRepository = outboxClaimRepository,
-            tx = tx,
-            outboxEventPublisher = outboxEventPublisher,
-            metrics = OutboxMetrics(metrics, clock),
-            clock = clock,
-            properties = properties,
+    ): SynchronousPublication =
+        SynchronousPublication(
+            OutboxPublicationService(
+                outboxClaimRepository = outboxClaimRepository,
+                tx = tx,
+                outboxEventPublisher = outboxEventPublisher,
+                metrics = OutboxMetrics(metrics, clock),
+                clock = clock,
+                properties = properties,
+            ),
+            properties,
         )
 }

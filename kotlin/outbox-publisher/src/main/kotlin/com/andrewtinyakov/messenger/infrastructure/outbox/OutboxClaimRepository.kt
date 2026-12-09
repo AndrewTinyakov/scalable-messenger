@@ -7,15 +7,7 @@ import java.time.OffsetDateTime
 interface OutboxClaimRepository {
     fun claim(
         now: OffsetDateTime,
-        limit: Int,
-        owner: String,
-        leaseUntil: OffsetDateTime,
-    ): List<ClaimedOutboxMessage>
-
-    fun claimGroupTail(
-        anchor: OutboxMessage,
-        now: OffsetDateTime,
-        limit: Int,
+        limits: OutboxClaimLimits,
         owner: String,
         leaseUntil: OffsetDateTime,
     ): List<ClaimedOutboxMessage>

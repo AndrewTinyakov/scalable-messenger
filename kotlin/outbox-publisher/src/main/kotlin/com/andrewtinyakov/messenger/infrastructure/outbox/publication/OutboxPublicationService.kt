@@ -54,16 +54,18 @@ class OutboxPublicationService(
         idleWait: Duration,
         publications: RoomPublications,
     ): OutboxBatch {
-        val minimumRooms = if (trigger == OutboxClaimTrigger.CONTINUED) {
-            properties.refillRooms
-        } else {
-            1
-        }
-        val reservation = publications.reserve(minimumRooms)
+        val reservation = publications.reserve() ?: return OutboxBatch.EMPTY
         val sample = metrics.started()
         val started = runCatching {
             val deadline = workDeadline()
-            val rooms = claimRooms(trigger, idleWait, reservation).map(ClaimedRoom::messages)
+            val claimed = claimRooms(trigger, idleWait, reservation)
+            publications.claimed(
+                reservation,
+                claimed.sumOf {
+                    it.anchors.size
+                },
+            )
+            val rooms = claimed.map(ClaimedRoom::messages)
             if (rooms.isEmpty()) {
                 publications.cancel(reservation)
                 metrics.batchFinished(sample, OutboxBatchOutcome.EMPTY)
@@ -73,13 +75,11 @@ class OutboxPublicationService(
             rooms.sumOf(List<OutboxMessage>::size) to publications.start(
                 reservation,
                 rooms.map { roomRows ->
-                    RoomTask(roomRows.size) {
-                        publishClaimedRoom(
-                            roomRows.map {
-                                checkNotNull(prepared[it.id])
-                            },
-                            deadline,
-                        )
+                    val preparedRows = roomRows.map {
+                        checkNotNull(prepared[it.id])
+                    }
+                    RoomTask(preparedRows.size) {
+                        publishClaimedRoom(preparedRows, deadline)
                     }
                 },
             )

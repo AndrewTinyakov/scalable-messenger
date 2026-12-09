@@ -18,26 +18,44 @@ class RoomPublications(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val roomCapacity = properties.concurrency
     private val rowCapacity = minOf(properties.batchSize, properties.batchBytes / MAX_EVENT_BYTES)
+    private val refill = minOf(properties.refillRooms, rowCapacity, maxOf(1, roomCapacity / 2))
     private val lock = ReentrantLock()
     private val released = lock.newCondition()
     private var freeRooms = roomCapacity
     private var freeRows = rowCapacity
+    private var backlogged = false
+    private var stopped = false
     private val executor: ExecutorService = Executors.newThreadPerTaskExecutor(
         Thread.ofVirtual().name("outbox-publication").factory(),
     )
 
-    fun reserve(
-        minimumRooms: Int,
-    ): RoomReservation = lock.withLock {
-        val wanted = minimumRooms.coerceIn(1, roomCapacity)
-        while (freeRooms < wanted || freeRows < wanted) {
+    fun reserve(): RoomReservation? = lock.withLock {
+        val wanted = if (backlogged) {
+            refill
+        } else {
+            1
+        }
+        while (!stopped && (freeRooms < wanted || freeRows < wanted)) {
             released.await()
         }
-        RoomReservation(rooms = freeRooms, rows = freeRows)
+        if (stopped) {
+            return null
+        }
+        val rooms = minOf(freeRooms, freeRows)
+        RoomReservation(rooms = rooms, rows = freeRows)
             .also {
-                freeRooms = 0
+                freeRooms -= rooms
                 freeRows = 0
             }
+    }
+
+    fun claimed(
+        reservation: RoomReservation,
+        heads: Int,
+    ) {
+        lock.withLock {
+            backlogged = heads >= reservation.rooms
+        }
     }
 
     fun cancel(
@@ -59,7 +77,12 @@ class RoomPublications(
         }
         release(reservation.rooms - rooms.size, reservation.rows - rows)
         val futures = rooms.map { room ->
-            CompletableFuture.supplyAsync({ room.publish() }, executor)
+            runCatching {
+                CompletableFuture.supplyAsync({ room.publish() }, executor)
+            }
+                .getOrElse { error ->
+                    CompletableFuture.failedFuture(error)
+                }
                 .whenComplete { _, error ->
                     if (error != null) {
                         logger.error("Outbox room publication failed", error)
@@ -74,26 +97,49 @@ class RoomPublications(
             }
     }
 
+    fun stop() {
+        lock.withLock {
+            stopped = true
+            released.signalAll()
+        }
+    }
+
     override fun close() {
         close(Duration.ZERO)
     }
 
     fun close(
-        timeout: Duration,
+        grace: Duration,
     ) {
+        stop()
         executor.shutdown()
-        runCatching {
-            if (!executor.awaitTermination(timeout.toNanos(), TimeUnit.NANOSECONDS)) {
-                executor.shutdownNow()
-            }
-        }
-            .onFailure { error ->
-                executor.shutdownNow()
-                if (error !is InterruptedException) {
-                    throw error
+        var interrupted = false
+        var forced = false
+        val deadline = System.nanoTime() + grace.toNanos()
+        while (!executor.isTerminated) {
+            runCatching {
+                if (forced) {
+                    executor.awaitTermination(1, TimeUnit.SECONDS)
+                } else {
+                    val remaining = deadline - System.nanoTime()
+                    if (remaining <= 0 || !executor.awaitTermination(remaining, TimeUnit.NANOSECONDS)) {
+                        executor.shutdownNow()
+                        forced = true
+                    }
                 }
-                Thread.currentThread().interrupt()
             }
+                .onFailure { error ->
+                    if (error !is InterruptedException) {
+                        throw error
+                    }
+                    interrupted = true
+                    executor.shutdownNow()
+                    forced = true
+                }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     private fun release(

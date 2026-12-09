@@ -1,6 +1,10 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 
+import com.andrewtinyakov.messenger.infrastructure.outbox.ClaimedOutboxMessage
+import com.andrewtinyakov.messenger.infrastructure.outbox.MAX_EVENT_BYTES
 import com.andrewtinyakov.messenger.infrastructure.outbox.MemoryOutbox
+import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimLimits
+import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
@@ -16,10 +20,12 @@ import org.junit.jupiter.api.Test
 import java.sql.SQLException
 import java.time.Clock
 import java.time.Duration
+import java.time.OffsetDateTime
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class RoomPublicationsTests {
     @Test
@@ -30,7 +36,7 @@ class RoomPublicationsTests {
         val storage = MemoryOutbox(listOf(slow, fast, next))
         val release = CountDownLatch(1)
         val published = ConcurrentLinkedQueue<OutboxMessage>()
-        val properties = OutboxPublisherProperties(concurrency = 2, refillRooms = 1)
+        val properties = OutboxPublisherProperties(concurrency = 2)
         val service = service(storage, properties) {
             if (it.id == slow.id) {
                 check(release.await(5, TimeUnit.SECONDS))
@@ -97,12 +103,30 @@ class RoomPublicationsTests {
             outboxEvent(room).copy(groupPublicationOrder = it.toLong() + 1)
         }
         val storage = MemoryOutbox(ordered)
+        val claims = AtomicInteger()
+        val repository = object : OutboxClaimRepository by storage {
+            override fun claim(
+                now: OffsetDateTime,
+                limits: OutboxClaimLimits,
+                owner: String,
+                leaseUntil: OffsetDateTime,
+            ): List<ClaimedOutboxMessage> =
+                storage.claim(now, limits, owner, leaseUntil)
+                    .also {
+                        claims.incrementAndGet()
+                    }
+        }
         val published = ConcurrentLinkedQueue<OutboxMessage>()
         val done = CountDownLatch(ordered.size)
         val properties = OutboxPublisherProperties(pollInterval = Duration.ofSeconds(10), roomBatchSize = 1)
         val worker = OutboxPublicationWorker(
             { throw SQLException("listen unavailable") },
-            service(storage, properties) {
+            service(repository, properties) {
+                if (it.id == ordered.first().id) {
+                    val deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos()
+                    while (claims.get() < 2 && System.nanoTime() < deadline) Thread.onSpinWait()
+                    check(claims.get() >= 2)
+                }
                 published.add(it)
                 done.countDown()
             },
@@ -117,8 +141,97 @@ class RoomPublicationsTests {
         assertEquals(ordered, published.toList())
     }
 
+    @Test
+    fun `a row budget below the refill threshold keeps draining`() {
+        val rows = List(6) {
+            outboxEvent("user:test-${newId()}")
+        }
+        val storage = MemoryOutbox(rows)
+        val done = CountDownLatch(rows.size)
+        val properties = OutboxPublisherProperties(
+            pollInterval = Duration.ofSeconds(10),
+            concurrency = 4,
+            batchBytes = 2 * MAX_EVENT_BYTES,
+        )
+        val worker =
+            OutboxPublicationWorker(
+                { throw SQLException("listen unavailable") },
+                service(storage, properties) {
+                    done.countDown()
+                },
+                properties,
+            )
+        worker.start()
+        try {
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+        } finally {
+            worker.stop()
+        }
+        assertTrue(storage.remaining().isEmpty())
+    }
+
+    @Test
+    fun `a restart waits for room tasks that outlive the stop timeout`() {
+        val held = outboxEvent("user:held-${newId()}")
+        val storage = MemoryOutbox(listOf(held))
+        val claims = AtomicInteger()
+        val repository = object : OutboxClaimRepository by storage {
+            override fun claim(
+                now: OffsetDateTime,
+                limits: OutboxClaimLimits,
+                owner: String,
+                leaseUntil: OffsetDateTime,
+            ): List<ClaimedOutboxMessage> =
+                storage.claim(now, limits, owner, leaseUntil)
+                    .also {
+                        claims.incrementAndGet()
+                    }
+        }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val properties = OutboxPublisherProperties(pollInterval = Duration.ofMillis(100), workerJoinTimeout = Duration.ofMillis(100))
+        val worker = OutboxPublicationWorker(
+            { throw SQLException("listen unavailable") },
+            service(repository, properties) {
+                if (it.id == held.id) {
+                    started.countDown()
+                    while (release.count > 0) {
+                        runCatching {
+                            release.await()
+                        }
+                    }
+                }
+            },
+            properties,
+        )
+        worker.start()
+        try {
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            worker.stop()
+            val stoppedAt = claims.get()
+            worker.start()
+            Thread.sleep(300)
+
+            assertEquals(stoppedAt, claims.get())
+        } finally {
+            release.countDown()
+        }
+        val restarted = claims.get()
+        try {
+            val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
+            while (claims.get() == restarted && System.nanoTime() < deadline) {
+                worker.start()
+                Thread.sleep(20)
+            }
+            assertTrue(claims.get() > restarted)
+        } finally {
+            worker.stop()
+        }
+        assertTrue(storage.remaining().isEmpty())
+    }
+
     private fun service(
-        storage: MemoryOutbox,
+        storage: OutboxClaimRepository,
         properties: OutboxPublisherProperties,
         publish: (OutboxMessage) -> Unit,
     ) = OutboxPublicationService(

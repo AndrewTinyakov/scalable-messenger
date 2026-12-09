@@ -31,7 +31,11 @@ internal class MemoryOutbox(
                 }
             )
         }.take(limits.rooms)
-        val prefixes = heads.map { head ->
+        val candidates = heads.mapIndexed { rank, head ->
+            val depth = heads.take(rank)
+                .count {
+                    it.room == head.room
+                }
             val tail = if (head.groupPublicationOrder == null) {
                 emptyList()
             } else {
@@ -43,19 +47,18 @@ internal class MemoryOutbox(
                     }
                     .take(limits.roomRows - 1)
             }
-            listOf(head) + tail
-        }
-        return (0 until limits.roomRows).flatMap { depth ->
-            prefixes.mapNotNull {
-                it.getOrNull(depth)
-            }
-                .map {
-                    it to (depth == 0)
+            listOf(Triple(head, depth, rank)) +
+                tail.mapIndexed { index, row ->
+                    Triple(row, index + 1, rank)
                 }
+        }.flatten()
+        return candidates.filter { (_, depth, _) ->
+            depth < limits.roomRows
         }
+            .sortedWith(compareBy({ it.second }, { it.third }))
             .take(limits.rows)
-            .map { (row, anchor) ->
-                lease(row, owner, anchor)
+            .map { (row, depth, _) ->
+                lease(row, owner, depth == 0 || row.groupPublicationOrder == null)
             }
     }
 

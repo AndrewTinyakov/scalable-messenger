@@ -46,6 +46,9 @@ class JooqOutboxClaimRepository(
                 heads.field(events.PUBLICATION_ORDER)!!,
                 heads.field(PREVIOUS_LEASE_UNTIL)!!,
                 DSL.rowNumber().over().orderBy(heads.field(events.CREATED_AT)!!, headId).`as`(HEAD_RANK),
+                DSL.rowNumber().over().partitionBy(heads.field(events.ROOM)!!).orderBy(heads.field(events.CREATED_AT)!!, headId)
+                    .minus(1)
+                    .`as`(DEPTH),
             ).from(heads),
         )
         val room = ranked.field(events.ROOM)!!
@@ -81,9 +84,10 @@ class JooqOutboxClaimRepository(
                 ranked.field(events.ID)!!,
                 ranked.field(PREVIOUS_LEASE_UNTIL)!!,
                 rank,
-                DSL.inline(0L).`as`(DEPTH),
+                ranked.field(DEPTH)!!,
                 DSL.inline(true).`as`(ANCHOR),
             ).from(ranked)
+                .where(ranked.field(DEPTH)!!.lt(limits.roomRows.toLong()))
                 .unionAll(
                     db.select(
                         tails.field(tail.ID)!!,

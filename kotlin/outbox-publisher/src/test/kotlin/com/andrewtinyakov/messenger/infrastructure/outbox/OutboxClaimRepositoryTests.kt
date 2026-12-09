@@ -281,10 +281,40 @@ class OutboxClaimRepositoryTests {
         val first = "group:${newId()}"
         val second = "group:${newId()}"
         val user = "user:${newId()}"
-        val rows = listOf(first, second, user, first, second, first, second, first)
+        val rows = listOf(first, first, first, second, user, second)
             .map {
                 OutboxMessage(EventId(newId()), it, "{}")
             }
+        val claimed = claimInOrder(rows, OutboxClaimLimits(3, 3, 4))
+
+        assertEquals(
+            listOf(rows[0].id to true, rows[3].id to true, rows[4].id to true, rows[1].id to false),
+            claimed,
+        )
+    }
+
+    @Test
+    fun `a busy user room is capped per room so other rooms keep their heads`() {
+        val busy = "user:${newId()}"
+        val other = "group:${newId()}"
+        val rows = listOf(busy, busy, busy, busy, other)
+            .map {
+                OutboxMessage(EventId(newId()), it, "{}")
+            }
+        val claimed = claimInOrder(rows, OutboxClaimLimits(10, 2, 3))
+
+        assertEquals(
+            setOf(rows[0].id, rows[1].id, rows[4].id),
+            claimed.map {
+                it.first
+            }.toSet(),
+        )
+    }
+
+    private fun claimInOrder(
+        rows: List<OutboxMessage>,
+        limits: OutboxClaimLimits,
+    ): List<Pair<EventId, Boolean>> {
         outboxRepository.enqueue(rows)
         rows.forEachIndexed { index, row ->
             db.update(MESSENGER_OUTBOX_EVENTS)
@@ -293,21 +323,12 @@ class OutboxClaimRepositoryTests {
         }
         val now = OffsetDateTime.now()
         try {
-            val claimed = tx.execute {
-                claimRepository.claim(now, OutboxClaimLimits(3, 3, 5), "prefixes", now.plusSeconds(30))
-            }
-            assertEquals(
-                setOf(
-                    rows[0].id to true,
-                    rows[1].id to true,
-                    rows[2].id to true,
-                    rows[3].id to false,
-                    rows[4].id to false,
-                ),
-                claimed.map {
+            return tx.execute {
+                claimRepository.claim(now, limits, "prefixes", now.plusSeconds(30))
+            }!!
+                .map {
                     it.message.id to it.anchor
-                }.toSet(),
-            )
+                }
         } finally {
             db.deleteFrom(MESSENGER_OUTBOX_EVENTS).where(
                 MESSENGER_OUTBOX_EVENTS.ID.`in`(
@@ -402,7 +423,7 @@ class OutboxClaimRepositoryTests {
                 tx.execute {
                     claimRepository.claim(
                         now = now,
-                        limits = OutboxClaimLimits(2, 1, 2),
+                        limits = OutboxClaimLimits(2, 2, 2),
                         owner = "claim-second",
                         leaseUntil = now.plusSeconds(30),
                     ).messages()

@@ -4,11 +4,17 @@ import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Routines
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGE_PINS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Messages
+import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
+import com.andrewtinyakov.messenger.message.model.asReply
 import com.andrewtinyakov.messenger.message.model.pin.PinScope
 import com.andrewtinyakov.messenger.message.model.pin.PinnedMessage
+import com.andrewtinyakov.messenger.message.model.pin.PinnedMessageView
+import com.andrewtinyakov.messenger.message.model.pin.VisiblePins
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
@@ -72,61 +78,125 @@ class JooqMessagePinRepository(
         }
         .toSet()
 
-    override fun page(
+    override fun visiblePins(
         chatId: ChatId,
         viewerId: UserId,
         beforeSequence: Long?,
         limit: Int,
-    ): List<PinnedMessage> {
-        val shared = DSL.boolOr(MESSAGE_PINS.VIEWER_ID.isNull)
-        return db.select(MESSAGES.ID, MESSAGES.SEQUENCE, shared)
-            .from(MESSAGE_PINS)
-            .join(MESSAGES).on(MESSAGES.CHAT_ID.eq(MESSAGE_PINS.CHAT_ID), MESSAGES.SEQUENCE.eq(MESSAGE_PINS.SEQUENCE))
-            .where(visiblePins(chatId, viewerId))
-            .and(
-                beforeSequence?.let {
-                    MESSAGE_PINS.SEQUENCE.lt(it)
-                } ?: DSL.trueCondition(),
+    ): VisiblePins? {
+        val shared = DSL.boolOr(MESSAGE_PINS.VIEWER_ID.isNull).`as`("shared")
+        val pinned = DSL.name("pinned").`as`(
+            DSL.select(MESSAGES.ID, MESSAGES.SEQUENCE, shared)
+                .from(MESSAGE_PINS)
+                .join(MESSAGES).on(MESSAGES.CHAT_ID.eq(MESSAGE_PINS.CHAT_ID), MESSAGES.SEQUENCE.eq(MESSAGE_PINS.SEQUENCE))
+                .where(visiblePins(chatId, viewerId))
+                .groupBy(MESSAGES.ID, MESSAGES.SEQUENCE),
+        )
+        val pinnedId = pinned.field(MESSAGES.ID)!!
+        val pinnedSequence = pinned.field(MESSAGES.SEQUENCE)!!
+        val pinnedShared = pinned.field(shared)!!
+        val page = DSL.name("pin_page").`as`(
+            DSL.select(pinnedId)
+                .from(pinned)
+                .where(
+                    beforeSequence?.let {
+                        pinnedSequence.lt(it)
+                    } ?: DSL.trueCondition(),
+                )
+                .orderBy(pinnedSequence.desc())
+                .limit(limit),
+        )
+        val pageId = page.field(pinnedId)!!
+        val message = MESSAGES.`as`("pinned_message")
+        val reply = MESSAGES.`as`("reply")
+        val member = DSL.name("membership").`as`(
+            DSL.selectOne()
+                .from(CHAT_MEMBERS)
+                .join(CHATS).on(CHATS.ID.eq(CHAT_MEMBERS.CHAT_ID))
+                .where(CHAT_MEMBERS.CHAT_ID.eq(chatId.value), CHAT_MEMBERS.USER_ID.eq(viewerId.value), CHATS.DELETED_AT.isNull),
+        )
+        val rows = db.with(pinned, page, member)
+            .select(listOf(pinnedId, pinnedSequence, pinnedShared) + message.fields() + reply.fields())
+            .from(member)
+            .leftJoin(pinned).on(DSL.trueCondition())
+            .leftJoin(page).on(pageId.eq(pinnedId))
+            .leftJoin(message).on(message.ID.eq(pageId))
+            .leftJoin(reply).on(
+                message.DELETED_AT.isNull,
+                reply.ID.eq(message.REPLY_TO_MESSAGE_ID),
+                reply.CHAT_ID.eq(chatId.value),
+                visibleMessage(chatId, viewerId, reply.SEQUENCE),
             )
-            .groupBy(MESSAGES.ID, MESSAGES.SEQUENCE)
-            .orderBy(MESSAGES.SEQUENCE.desc())
-            .limit(limit)
-            .fetch {
-                it.toModel(shared)
+            .orderBy(pinnedSequence.desc())
+            .fetch()
+        if (rows.isEmpty()) {
+            return null
+        }
+        val visible = rows.filter {
+            it.get(pinnedId) != null
+        }
+        return VisiblePins(
+            pinnedIds = visible.map {
+                it.toModel(pinnedId)
+            },
+            page = visible.filter {
+                it.get(message.ID) != null
             }
+                .map {
+                    it.toModel(pinnedId, pinnedSequence, pinnedShared, message, reply)
+                },
+        )
     }
+
+    private fun Record.toModel(
+        pinnedId: Field<String>,
+    ): MessageId = MessageId(get(pinnedId)!!)
+
+    private fun Record.toModel(
+        pinnedId: Field<String>,
+        pinnedSequence: Field<Long>,
+        pinnedShared: Field<Boolean>,
+        message: Messages,
+        reply: Messages,
+    ): PinnedMessageView = PinnedMessageView(
+        pin = PinnedMessage(
+            MessageId(get(pinnedId)!!),
+            get(pinnedSequence)!!,
+            if (get(pinnedShared) == true) {
+                PinScope.EVERYONE
+            } else {
+                PinScope.SELF
+            },
+        ),
+        message = toModel(message).copy(
+            reply = get(reply.ID)
+                ?.let {
+                    toModel(reply).asReply()
+                },
+        ),
+    )
+
+    private fun Record.toModel(
+        table: Messages,
+    ): Message = Message(
+        id = MessageId(get(table.ID)!!),
+        chatId = ChatId(get(table.CHAT_ID)!!),
+        sequence = get(table.SEQUENCE)!!,
+        senderId = UserId(get(table.SENDER_ID)!!),
+        body = get(table.BODY)!!,
+        createdAt = get(table.CREATED_AT)!!,
+        messageVersion = get(table.MESSAGE_VERSION)!!,
+        editedAt = get(table.EDITED_AT),
+        deletedAt = get(table.DELETED_AT),
+        replyToMessageId = get(table.REPLY_TO_MESSAGE_ID)?.let(::MessageId),
+        forwardedFromUserId = get(table.FORWARDED_FROM_USER_ID)?.let(::UserId),
+    )
 
     private fun Record.toModel(): PinScope = if (get(MESSAGE_PINS.VIEWER_ID) == null) {
         PinScope.EVERYONE
     } else {
         PinScope.SELF
     }
-
-    private fun Record.toModel(
-        shared: Field<Boolean>,
-    ): PinnedMessage = PinnedMessage(
-        MessageId(get(MESSAGES.ID)!!),
-        get(MESSAGES.SEQUENCE)!!,
-        if (get(shared) == true) {
-            PinScope.EVERYONE
-        } else {
-            PinScope.SELF
-        },
-    )
-
-    override fun visibleIds(
-        chatId: ChatId,
-        viewerId: UserId,
-    ): List<MessageId> =
-        db.selectDistinct(MESSAGES.ID, MESSAGES.SEQUENCE)
-            .from(MESSAGE_PINS)
-            .join(MESSAGES).on(MESSAGES.CHAT_ID.eq(MESSAGE_PINS.CHAT_ID), MESSAGES.SEQUENCE.eq(MESSAGE_PINS.SEQUENCE))
-            .where(visiblePins(chatId, viewerId))
-            .orderBy(MESSAGES.SEQUENCE.desc())
-            .fetch(MESSAGES.ID)
-            .map {
-                MessageId(it!!)
-            }
 
     override fun exists(
         chatId: ChatId,

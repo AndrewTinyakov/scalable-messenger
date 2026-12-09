@@ -6,6 +6,7 @@ import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.chat.model.ChatKind
 import com.andrewtinyakov.messenger.chat.model.MemberChange
 import com.andrewtinyakov.messenger.chat.repository.ChatRepository
+import com.andrewtinyakov.messenger.infrastructure.database.ReadTransactions
 import com.andrewtinyakov.messenger.message.messaging.MessageOutbox
 import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
@@ -30,46 +31,32 @@ class MessagePinService(
     private val chatRepository: ChatRepository,
     private val messageOutbox: MessageOutbox,
     private val tx: TransactionTemplate,
+    private val reads: ReadTransactions,
 ) {
     fun list(
         chatId: ChatId,
         userId: UserId,
         beforeSequence: Long?,
         limit: Int,
-    ): PinnedMessagePageResponse =
-        tx.execute {
-            if (!chatRepository.isMember(chatId, userId)) {
-                notFound()
-            }
-            val fetched = messagePinRepository.page(chatId, userId, beforeSequence, limit + 1)
-            val pinnedIds = messagePinRepository.visibleIds(chatId, userId)
-            val page = fetched.take(limit)
-            val loaded = messageRepository.findMessagesByIds(
-                chatId,
-                userId,
-                page.map {
-                    it.messageId
-                },
-            )
-                .associateBy {
-                    it.id
-                }
-            PinnedMessagePageResponse(
-                pins = page.mapNotNull { pin ->
-                    loaded[pin.messageId]?.let {
-                        PinnedMessageResponse(it.toResponse(), pin.scope)
-                    }
-                },
-                totalCount = pinnedIds.size,
-                pinnedMessageIds = pinnedIds.map {
-                    it.value
-                },
-                nextBeforeSequence = page.lastOrNull()
-                    ?.takeIf {
-                        fetched.size > limit
-                    }?.sequence?.toString(),
-            )
-        }
+    ): PinnedMessagePageResponse {
+        val pins = reads.primaryStatement {
+            messagePinRepository.visiblePins(chatId, userId, beforeSequence, limit + 1)
+        } ?: notFound()
+        val page = pins.page.take(limit)
+        return PinnedMessagePageResponse(
+            pins = page.map {
+                PinnedMessageResponse(it.message.toResponse(), it.pin.scope)
+            },
+            totalCount = pins.pinnedIds.size,
+            pinnedMessageIds = pins.pinnedIds.map {
+                it.value
+            },
+            nextBeforeSequence = page.lastOrNull()
+                ?.takeIf {
+                    pins.page.size > limit
+                }?.pin?.sequence?.toString(),
+        )
+    }
 
     fun pin(
         chatId: ChatId,

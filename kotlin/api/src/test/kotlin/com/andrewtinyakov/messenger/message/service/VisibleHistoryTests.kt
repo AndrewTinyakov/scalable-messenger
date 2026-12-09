@@ -96,6 +96,46 @@ class VisibleHistoryTests
         }
 
         @Test
+        fun `a page that fills exactly certifies the hidden ranges behind it`() {
+            val owner = user("visible-exact-owner")
+            val member = user("visible-exact-member")
+            val forward = chats.createGroup(UserId(owner), "Visible exact forward", listOf(member).map(::UserId)).id
+            val backward = chats.createGroup(UserId(owner), "Visible exact backward", listOf(member).map(::UserId)).id
+            seed(forward, owner, 3)
+            seed(backward, owner, 3)
+            hide(forward, member, 1L, 3L)
+            hide(backward, member, 0L, 2L)
+
+            val after = history.messages(ChatId(forward), UserId(member), 0L, null, 1)
+            val before = history.messages(ChatId(backward), UserId(member), null, null, 1)
+
+            assertEquals(
+                listOf(listOf("1"), "3", false, "0", "3"),
+                listOf(
+                    after.messages.map {
+                        it.sequence
+                    },
+                    after.nextSequence,
+                    after.hasMore,
+                    after.coverageAfterSequence,
+                    after.coverageThroughSequence,
+                ),
+            )
+            assertEquals(
+                listOf(listOf("3"), "1", false, "0", "3"),
+                listOf(
+                    before.messages.map {
+                        it.sequence
+                    },
+                    before.nextSequence,
+                    before.hasMore,
+                    before.coverageAfterSequence,
+                    before.coverageThroughSequence,
+                ),
+            )
+        }
+
+        @Test
         fun `a history page with reply previews runs one query without a transaction`() {
             val owner = user("visible-statement-owner")
             val member = user("visible-statement-member")
@@ -172,6 +212,20 @@ class VisibleHistoryTests
             )
             assertEquals(listOf(saved[2].id), pinned.pinnedMessageIds)
             assertEquals("message 2", pinned.pins.single().message.body)
+        }
+
+        private fun hide(
+            chat: String,
+            member: String,
+            after: Long,
+            through: Long,
+        ) {
+            db.insertInto(HIDDEN_MESSAGE_RANGES)
+                .set(HIDDEN_MESSAGE_RANGES.CHAT_ID, chat)
+                .set(HIDDEN_MESSAGE_RANGES.USER_ID, member)
+                .set(HIDDEN_MESSAGE_RANGES.AFTER_SEQUENCE, after)
+                .set(HIDDEN_MESSAGE_RANGES.THROUGH_SEQUENCE, through)
+                .execute()
         }
 
         private fun walk(

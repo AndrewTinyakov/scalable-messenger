@@ -37,6 +37,7 @@ x-api: &api
     SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${MESSENGER_API_DB_POOL:-16}
     MESSENGER_API_DB_CONNECTION_TIMEOUT_MS:
     MESSENGER_API_REPLICA_DB_POOL:
+    MESSENGER_API_REPLICA_DB_CONNECTION_TIMEOUT_MS:
     MESSENGER_DB_REPLICA_MAX_STALENESS:
     MESSENGER_DB_REPLICA_CHECK_INTERVAL:
     MESSENGER_HTTP_PROXY_PATTERN: '${MESSENGER_HTTP_PROXY_PATTERN:-10\.246\.0\.10}'
@@ -136,6 +137,8 @@ services:
       - pg_stat_statements.track_planning=off
       - -c
       - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - max_slot_wal_keep_size=${POSTGRES_MAX_SLOT_WAL_KEEP_SIZE:-4GB}
     environment:
       POSTGRES_DB: messenger
       POSTGRES_USER: postgres
@@ -179,12 +182,13 @@ services:
     entrypoint: [/usr/local/bin/replica-entrypoint.sh]
     environment:
       PRIMARY_HOST: postgres
+      REPLICA_SLOT: replica_1
       POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-}
     volumes:
       - postgres19-replica-1-data:/var/lib/postgresql
       - ./deploy/postgres/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
     healthcheck:
-      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U postgres -d messenger"]
+      test: [CMD-SHELL, "psql -X -A -t -U postgres -d postgres -c 'SELECT status FROM pg_stat_wal_receiver' | grep -qx streaming"]
       interval: 5s
       timeout: 3s
       retries: 60
@@ -194,6 +198,12 @@ services:
 
   postgres-replica-2:
     <<: *postgres-replica
+    environment:
+      PRIMARY_HOST: postgres
+      REPLICA_SLOT: replica_2
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-}
+    depends_on:
+      postgres-replica-1: { condition: service_healthy }
     volumes:
       - postgres19-replica-2-data:/var/lib/postgresql
       - ./deploy/postgres/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro

@@ -24,7 +24,6 @@ import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionsRequest
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionsResponse
-import com.andrewtinyakov.messenger.infrastructure.database.ReadTransactions
 import com.andrewtinyakov.messenger.infrastructure.redis.RoomAddress
 import com.andrewtinyakov.messenger.shared.web.ApiException
 import com.andrewtinyakov.messenger.ws.model.GroupAuthorization
@@ -55,7 +54,6 @@ class ChatAuthorizationGrpcService(
     private val clock: Clock,
     private val groupAuthorizationRepository: GroupAuthorizationRepository,
     private val presenceRepository: PresenceRepository,
-    private val reads: ReadTransactions,
     private val channelAuthorizationRepository: ChannelAuthorizationRepository,
 ) : ChatAuthorizationGrpc.ChatAuthorizationImplBase() {
     override fun authorizeChannels(
@@ -166,14 +164,11 @@ class ChatAuthorizationGrpcService(
                 throw Status.INVALID_ARGUMENT.withDescription("Provide 1 to ${PresenceVisibility.MAX_SUBJECTS} distinct users")
                     .asRuntimeException()
             }
-            val sessionId = requireSessionId(request.sessionId)
-            val userIds = ids.map(::requireUserId)
-            val now = OffsetDateTime.now(clock)
-            val subjects = reads.replica {
-                presenceRepository.presenceVisibility(sessionId, userIds, now)
-            } ?: reads.primaryStatement {
-                presenceRepository.presenceVisibility(sessionId, userIds, now)
-            } ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
+            val subjects = presenceRepository.presenceVisibility(
+                requireSessionId(request.sessionId),
+                ids.map(::requireUserId),
+                OffsetDateTime.now(clock),
+            ) ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
             PresenceVisibilityResponse.newBuilder().addAllSubjects(
                 subjects.map {
                     it.toResponse()

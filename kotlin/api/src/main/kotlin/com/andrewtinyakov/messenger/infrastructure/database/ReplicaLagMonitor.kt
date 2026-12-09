@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.MeterRegistry
 import org.jooq.SQLDialect
 import org.jooq.exception.DataAccessException
 import org.jooq.impl.DSL
+import org.jooq.impl.SQLDataType
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import javax.sql.DataSource
@@ -45,7 +46,7 @@ class ReplicaLagMonitor(
         val measured = runCatching {
             val replayed = replica.select(REPLICA_HEARTBEATS.BEAT_AT).from(REPLICA_HEARTBEATS).fetchOne(REPLICA_HEARTBEATS.BEAT_AT)
             val now = primary.update(REPLICA_HEARTBEATS)
-                .set(REPLICA_HEARTBEATS.BEAT_AT, DSL.currentOffsetDateTime())
+                .set(REPLICA_HEARTBEATS.BEAT_AT, postgresFunction("clock_timestamp", SQLDataType.TIMESTAMPWITHTIMEZONE))
                 .returning(REPLICA_HEARTBEATS.BEAT_AT)
                 .fetchOne(REPLICA_HEARTBEATS.BEAT_AT)
             if (replayed == null || now == null) {

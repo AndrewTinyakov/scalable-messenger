@@ -30,16 +30,30 @@ class JooqPresenceRepository(
     ): List<PresenceVisibility>? {
         val viewer = CHAT_MEMBERS.`as`("viewer")
         val subject = CHAT_MEMBERS.`as`("subject")
-        val sharesChat = DSL.exists(
-            DSL.selectOne().from(subject)
-                .join(viewer).on(viewer.CHAT_ID.eq(subject.CHAT_ID), viewer.USER_ID.eq(SESSIONS.USER_ID))
-                .join(CHATS).on(CHATS.ID.eq(subject.CHAT_ID), CHATS.DELETED_AT.isNull)
-                .where(subject.USER_ID.eq(USERS.ID)),
+        val session = DSL.name("live_session").fields("user_id").asMaterialized(
+            DSL.select(SESSIONS.USER_ID).from(SESSIONS).where(liveSession(sessionId, now)),
         )
-        val visible = DSL.field(USERS.ID.eq(SESSIONS.USER_ID).or(sharesChat))
-        val rows = db.select(USERS.ID, USERS.LAST_SEEN_AT, visible).from(SESSIONS)
+        val sessionUser = session.field(0, SESSIONS.USER_ID.dataType)!!
+        val viewerChats = DSL.name("viewer_chats").fields("chat_id").asMaterialized(
+            DSL.select(viewer.CHAT_ID).from(session)
+                .join(viewer).on(viewer.USER_ID.eq(sessionUser))
+                .join(CHATS).on(CHATS.ID.eq(viewer.CHAT_ID), CHATS.DELETED_AT.isNull),
+        )
+        val viewerChat = viewerChats.field(0, CHAT_MEMBERS.CHAT_ID.dataType)!!
+        val requested = DSL.unnest(userIds.map(UserId::value).toTypedArray()).`as`("requested", "user_id")
+        val requestedUser = requested.field(0, USERS.ID.dataType)!!
+        val sharing = DSL.name("sharing").fields("user_id").asMaterialized(
+            DSL.selectDistinct(subject.USER_ID).from(requested)
+                .join(subject).on(subject.USER_ID.eq(requestedUser))
+                .join(viewerChats).on(viewerChat.eq(subject.CHAT_ID)),
+        )
+        val sharingUser = sharing.field(0, USERS.ID.dataType)!!
+        val visible = DSL.field(USERS.ID.eq(sessionUser).or(sharingUser.isNotNull))
+        val rows = db.with(session, viewerChats, sharing)
+            .select(USERS.ID, USERS.LAST_SEEN_AT, visible)
+            .from(session)
             .leftJoin(USERS).on(USERS.ID.`in`(userIds.map(UserId::value)))
-            .where(liveSession(sessionId, now))
+            .leftJoin(sharing).on(sharingUser.eq(USERS.ID))
             .fetch()
         if (rows.isEmpty()) {
             return null

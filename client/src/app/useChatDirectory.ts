@@ -556,14 +556,15 @@ export function useChatDirectory({
       for (let attempt = 0; attempt < 2; attempt++) {
         const generation = rowRemovalsRef.current.get(chatId)
         const requestGeneration = ++requestGenerationRef.current
-        const chat = await sessionApi.chat(chatId)
+        const [summary] = await sessionApi.chatSummaries([chatId])
         if (
+          !summary ||
           !activeRef.current ||
           session !== sessionGenerationRef.current ||
           generation !== rowRemovalsRef.current.get(chatId)
         )
           return
-        const [superseded] = installSummaries([{ ...chat, id: chatId }], requestGeneration)
+        const [superseded] = installSummaries([summary], requestGeneration)
         const current = chatsRef.current.find((row) => row.id === chatId)
         if (
           !superseded ||

@@ -1,6 +1,8 @@
 package com.andrewtinyakov.messenger.infrastructure.database
 
 import com.andrewtinyakov.messenger.ApiApplication
+import com.andrewtinyakov.messenger.auth.service.UserSearchService
+import io.micrometer.core.instrument.MeterRegistry
 import org.jooq.DSLContext
 import org.jooq.SQLDialect
 import org.jooq.impl.DSL
@@ -33,7 +35,7 @@ import java.time.Duration
         "messenger.grpc.enabled=false",
         "spring.rabbitmq.dynamic=false",
         "spring.rabbitmq.listener.simple.auto-startup=false",
-        "messenger.database.replica.max-lag=64KB",
+        "messenger.database.replica.max-staleness=1s",
         "messenger.database.replica.check-interval=1h",
     ],
 )
@@ -46,6 +48,10 @@ class ReplicaReadsTests {
     @Autowired private lateinit var tx: TransactionTemplate
 
     @Autowired private lateinit var db: DSLContext
+
+    @Autowired private lateinit var registry: MeterRegistry
+
+    @Autowired private lateinit var userSearch: UserSearchService
 
     private val probeTable = DSL.table(DSL.name("replica_probe"))
     private val probeId = DSL.field(DSL.name("id"), INTEGER)
@@ -86,6 +92,59 @@ class ReplicaReadsTests {
     }
 
     @Test
+    fun `a healthy sample expires once the staleness limit passes without a newer check`() {
+        assertTrue(lag.healthy)
+        replicaAdmin("pg_wal_replay_pause")
+
+        Thread.sleep(1_100)
+
+        assertFalse(lag.healthy)
+        assertNull(
+            reads.replica {
+                recovering()
+            },
+        )
+    }
+
+    @Test
+    fun `a replica read admitted before the deadline is discarded when it finishes after it`() {
+        assertTrue(lag.healthy)
+        val expired = registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.EXPIRED.metricValue).count()
+        var refreshedHealthy = false
+
+        val result = reads.replica {
+            Thread.sleep(1_100)
+            repeat(20) {
+                if (!refreshedHealthy) {
+                    lag.check()
+                    refreshedHealthy = lag.healthy
+                    Thread.sleep(25)
+                }
+            }
+            recovering()
+        }
+
+        assertTrue(refreshedHealthy)
+        assertNull(result)
+        assertEquals(
+            expired + 1,
+            registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.EXPIRED.metricValue).count(),
+        )
+    }
+
+    @Test
+    fun `user search is served by a healthy replica`() {
+        val served = registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.SERVED.metricValue).count()
+
+        userSearch.search("replica-search")
+
+        assertEquals(
+            served + 1,
+            registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.SERVED.metricValue).count(),
+        )
+    }
+
+    @Test
     fun `a stale replica result falls back to the primary`() {
         replicaAdmin("pg_wal_replay_pause")
         tx.execute {
@@ -107,20 +166,24 @@ class ReplicaReadsTests {
     }
 
     @Test
-    fun `a lagging replica is skipped without a query`() {
+    fun `a replica whose replayed heartbeat is older than the staleness limit is skipped without a query`() {
         replicaAdmin("pg_wal_replay_pause")
-        val series = DSL.generateSeries(10, 5000).`as`("g", "id")
-        tx.execute {
-            db.insertInto(probeTable, probeId).select(db.select(series.field(0, INTEGER)!!).from(series)).execute()
-        }
+        lag.check()
+        Thread.sleep(1_200)
         lag.check()
 
         assertFalse(lag.healthy)
+        assertTrue(lag.staleness!! > Duration.ofSeconds(1), lag.staleness.toString())
+        assertTrue(registry.get("messenger.database.replica.staleness").gauge().value() > 1.0)
         assertNull(
             reads.replica {
                 recovering()
             },
         )
+
+        replicaAdmin("pg_wal_replay_resume")
+        awaitHealthy()
+        assertTrue(lag.staleness!! < Duration.ofSeconds(1), lag.staleness.toString())
     }
 
     private fun recovering(): Boolean = db.fetchValue(postgresFunction("pg_is_in_recovery", BOOLEAN))!!

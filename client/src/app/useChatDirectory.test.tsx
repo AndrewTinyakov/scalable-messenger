@@ -69,7 +69,9 @@ beforeEach(async () => {
   options.selectedIdRef.current = null
   chats.mockReset().mockResolvedValue({ chats: [older], nextCursor: null })
   chat.mockReset()
-  chatSummaries.mockReset()
+  chatSummaries
+    .mockReset()
+    .mockImplementation((ids: string[]) => Promise.all(ids.map((id) => chat(id))))
   root = createRoot(document.getElementById('root')!)
   await act(async () => {
     root.render(<Harness />)
@@ -167,6 +169,15 @@ it('installs a direct unread repair even when another chat is removed', async ()
   expect(directory.chats[0]).toMatchObject({ unreadCount: 2, unreadEstimated: undefined })
 })
 
+it('repairs one row through the summaries endpoint without loading chat details', async () => {
+  chatSummaries.mockReset().mockResolvedValueOnce([{ ...newer }])
+  await act(async () => {
+    await directory.refreshChatSummary('chat')
+  })
+  expect(chatSummaries).toHaveBeenCalledWith(['chat'])
+  expect(chat).not.toHaveBeenCalled()
+  expect(directory.chats[0]?.lastSequence).toBe(newer.lastSequence)
+})
 it('discards a superseded summary completed after the newer summary', async () => {
   const first = deferred<Chat>()
   const second = deferred<Chat>()

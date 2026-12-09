@@ -18,6 +18,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Mes
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Messages;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.MessengerOutboxEvents;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.PendingReadNotifications;
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.ReplicaHeartbeats;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.SendRequests;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Sessions;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Users;
@@ -116,6 +117,11 @@ public class Public extends SchemaImpl {
     public final PendingReadNotifications PENDING_READ_NOTIFICATIONS = PendingReadNotifications.PENDING_READ_NOTIFICATIONS;
 
     /**
+     * The table <code>public.replica_heartbeats</code>.
+     */
+    public final ReplicaHeartbeats REPLICA_HEARTBEATS = ReplicaHeartbeats.REPLICA_HEARTBEATS;
+
+    /**
      * The table <code>public.send_requests</code>.
      */
     public final SendRequests SEND_REQUESTS = SendRequests.SEND_REQUESTS;
@@ -165,6 +171,7 @@ public class Public extends SchemaImpl {
             Messages.MESSAGES,
             MessengerOutboxEvents.MESSENGER_OUTBOX_EVENTS,
             PendingReadNotifications.PENDING_READ_NOTIFICATIONS,
+            ReplicaHeartbeats.REPLICA_HEARTBEATS,
             SendRequests.SEND_REQUESTS,
             Sessions.SESSIONS,
             Users.USERS,

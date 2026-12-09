@@ -2,9 +2,8 @@ package com.andrewtinyakov.messenger.message.repository
 
 import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.ChatId
-import com.andrewtinyakov.messenger.message.model.MessageId
 import com.andrewtinyakov.messenger.message.model.pin.PinScope
-import com.andrewtinyakov.messenger.message.model.pin.PinnedMessage
+import com.andrewtinyakov.messenger.message.model.pin.VisiblePins
 
 interface MessagePinRepository {
     fun lock(
@@ -33,17 +32,12 @@ interface MessagePinRepository {
         viewerId: UserId,
     ): Set<PinScope>
 
-    fun page(
+    fun visiblePins(
         chatId: ChatId,
         viewerId: UserId,
         beforeSequence: Long?,
         limit: Int,
-    ): List<PinnedMessage>
-
-    fun visibleIds(
-        chatId: ChatId,
-        viewerId: UserId,
-    ): List<MessageId>
+    ): VisiblePins?
 
     fun exists(
         chatId: ChatId,

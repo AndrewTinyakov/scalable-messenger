@@ -18,6 +18,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Mes
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Messages;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.MessengerOutboxEvents;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.PendingReadNotifications;
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.ReplicaHeartbeats;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.SendRequests;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Sessions;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Users;
@@ -99,6 +100,11 @@ public class Tables {
      * The table <code>public.pending_read_notifications</code>.
      */
     public static final PendingReadNotifications PENDING_READ_NOTIFICATIONS = PendingReadNotifications.PENDING_READ_NOTIFICATIONS;
+
+    /**
+     * The table <code>public.replica_heartbeats</code>.
+     */
+    public static final ReplicaHeartbeats REPLICA_HEARTBEATS = ReplicaHeartbeats.REPLICA_HEARTBEATS;
 
     /**
      * The table <code>public.send_requests</code>.

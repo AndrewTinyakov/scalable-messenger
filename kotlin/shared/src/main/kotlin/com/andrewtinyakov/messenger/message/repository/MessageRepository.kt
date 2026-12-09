@@ -13,15 +13,6 @@ interface MessageRepository {
         messageIds: List<MessageId>,
     ): List<Message>
 
-    fun findMessagesInSpan(
-        chatId: ChatId,
-        userId: UserId,
-        after: Long,
-        through: Long,
-        ascending: Boolean,
-        limit: Int,
-    ): List<Message>
-
     fun findMessagesByIds(
         chatId: ChatId,
         userId: UserId,

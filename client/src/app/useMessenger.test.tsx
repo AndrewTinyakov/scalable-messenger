@@ -1059,7 +1059,7 @@ describe('messenger request coordination', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5100)
     })
-    expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(1)
+    expect(paths.filter((path) => path.endsWith('/chats/summaries'))).toHaveLength(1)
   })
 
   it('adds skipped values to a capped unread estimate and fetches the exact row after five quiet seconds', async () => {
@@ -1083,11 +1083,11 @@ describe('messenger request coordination', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(4900)
     })
-    expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(0)
+    expect(paths.filter((path) => path.endsWith('/chats/summaries'))).toHaveLength(0)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200)
     })
-    expect(paths.filter((path) => path.endsWith(`/chats/${chatId}`))).toHaveLength(1)
+    expect(paths.filter((path) => path.endsWith('/chats/summaries'))).toHaveLength(1)
     expect(messenger.chats.find((chat) => chat.id === chatId)?.unreadEstimated).toBeFalsy()
   })
 

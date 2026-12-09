@@ -35,6 +35,7 @@ spring:
     username: ${DATABASE_USER}
     password: ${DATABASE_PASSWORD}
     hikari:
+      connection-timeout: ${MESSENGER_API_DB_CONNECTION_TIMEOUT_MS:3000}
       data-source-properties:
         ApplicationName: messenger-api
         preparedStatementCacheQueries: 1024
@@ -56,6 +57,13 @@ management:
       exposure:
         include: health,info,prometheus
 messenger:
+  database:
+    replica:
+      max-staleness: ${MESSENGER_DB_REPLICA_MAX_STALENESS:2s}
+      check-interval: ${MESSENGER_DB_REPLICA_CHECK_INTERVAL:500ms}
+      hikari:
+        maximum-pool-size: ${MESSENGER_API_REPLICA_DB_POOL:8}
+        connection-timeout: ${MESSENGER_API_REPLICA_DB_CONNECTION_TIMEOUT_MS:500}
   grpc:
     port: ${MESSENGER_GRPC_PORT:9090}
     bind-address: ${MESSENGER_GRPC_BIND_ADDRESS:127.0.0.1}

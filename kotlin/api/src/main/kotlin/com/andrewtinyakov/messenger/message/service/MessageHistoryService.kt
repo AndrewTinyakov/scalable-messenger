@@ -7,14 +7,17 @@ import com.andrewtinyakov.messenger.message.model.AnchorNeighbours
 import com.andrewtinyakov.messenger.message.model.AnchorWindow
 import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
+import com.andrewtinyakov.messenger.message.model.VisiblePage
 import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
+import com.andrewtinyakov.messenger.message.model.change.cutChangePage
 import com.andrewtinyakov.messenger.message.model.visibility.VisibilitySnapshot
 import com.andrewtinyakov.messenger.message.monitoring.HistoryDirection
 import com.andrewtinyakov.messenger.message.monitoring.MessageMetrics
 import com.andrewtinyakov.messenger.message.repository.MessageChangeRepository
 import com.andrewtinyakov.messenger.message.repository.MessageRepository
 import com.andrewtinyakov.messenger.message.repository.MessageVisibilityRepository
+import com.andrewtinyakov.messenger.message.repository.VisibleChangeRepository
 import com.andrewtinyakov.messenger.message.web.payload.MessageAroundResponse
 import com.andrewtinyakov.messenger.message.web.payload.MessageChangeResponse
 import com.andrewtinyakov.messenger.message.web.payload.MessageChangesResponse
@@ -27,6 +30,7 @@ import com.andrewtinyakov.messenger.message.web.payload.toHistoryResponse
 import com.andrewtinyakov.messenger.message.web.payload.toResolveResponse
 import com.andrewtinyakov.messenger.message.web.payload.toResponse
 import com.andrewtinyakov.messenger.message.web.payload.toVisibilityResponse
+import com.andrewtinyakov.messenger.shared.web.MAX_PAGE_SIZE
 import com.andrewtinyakov.messenger.shared.web.invalidInput
 import com.andrewtinyakov.messenger.shared.web.notFound
 import com.andrewtinyakov.messenger.shared.web.requirePageLimit
@@ -40,6 +44,7 @@ class MessageHistoryService(
     private val messageChangeRepository: MessageChangeRepository,
     private val messageVisibilityRepository: MessageVisibilityRepository,
     private val visibleHistoryService: VisibleHistoryService,
+    private val visibleChangeRepository: VisibleChangeRepository,
     private val reads: ReadTransactions,
 ) {
     fun messages(
@@ -56,29 +61,29 @@ class MessageHistoryService(
             HistoryDirection.BEFORE
         }
         return metrics.timeMessages(direction) {
-            reads.primary(snapshot = true) {
-                val state = state(chatId, userId)
-                requirePageLimit(limit)
-                if (afterSeq != null && afterSeq > state.snapshotSequence) {
-                    invalidInput("afterSeq", "afterSeq exceeds saved history")
-                }
-                val page = visibleHistoryService.page(
+            val result = reads.primaryStatement {
+                visibleHistoryService.page(
                     chatId = chatId,
                     userId = userId,
-                    state = state,
                     cursor = afterSeq ?: beforeSeq,
                     ascending = afterSeq != null,
-                    limit = limit,
+                    limit = limit.coerceIn(1, MAX_PAGE_SIZE),
                 )
-                metrics.messagesServed(direction, page.messages.size)
-                state.toHistoryResponse(
-                    messages = page.messages,
-                    nextSequence = page.next,
-                    hasMore = page.hasMore,
-                    coverageAfterSequence = page.after,
-                    coverageThroughSequence = page.through,
-                )
+            } ?: notFound()
+            val state = result.snapshot
+            requirePageLimit(limit)
+            if (afterSeq != null && afterSeq > state.snapshotSequence) {
+                invalidInput("afterSeq", "afterSeq exceeds saved history")
             }
+            val page = result.page
+            metrics.messagesServed(direction, page.messages.size)
+            state.toHistoryResponse(
+                messages = page.messages,
+                nextSequence = page.next,
+                hasMore = page.hasMore,
+                coverageAfterSequence = page.after,
+                coverageThroughSequence = page.through,
+            )
         }
     }
 
@@ -99,7 +104,7 @@ class MessageHistoryService(
             val anchor = requested
                 ?: neighbours.closestTo(anchorAt)
                 ?: return@primary emptyAround(state, neighbours)
-            val window = readWindow(chatId, userId, state, anchor, limit)
+            val window = readWindow(chatId, userId, anchor, limit)
             trimWindow(state, anchor, window, limit)
         }
     }
@@ -129,22 +134,45 @@ class MessageHistoryService(
         after: Long,
         limit: Int,
     ): MessageChangesResponse = metrics.timeChanges {
-        reads.primary(snapshot = true) {
-            val state = state(chatId, userId)
-            requirePageLimit(limit)
-            if (after < state.mutationFloor || after > state.snapshotSequence) {
-                return@primary resetChanges(state)
-            }
-            val page = messageChangeRepository.page(chatId, after, state.snapshotSequence, limit)
-            val current = findCurrentMessages(chatId, userId, page.changes)
-            state.toChangesResponse(
-                changes = page.changes.map { change ->
-                    change.toChangeResponse(current[change.messageId])
-                },
-                nextSeq = page.nextSeq,
-                resetRequired = false,
-            )
+        val visible = reads.primaryStatement {
+            visibleChangeRepository.page(chatId, userId, after, limit.coerceIn(1, MAX_PAGE_SIZE))
+        } ?: notFound()
+        val state = visible.snapshot
+        requirePageLimit(limit)
+        if (after < state.mutationFloor || after > state.snapshotSequence) {
+            return@timeChanges resetChanges(state)
         }
+        val page = cutChangePage(visible.changes, limit, state.snapshotSequence) {
+            it.change.seq
+        } ?: return@timeChanges changesInSnapshot(chatId, userId, after, limit)
+        state.toChangesResponse(
+            changes = page.rows.map {
+                it.change.toChangeResponse(it.current)
+            },
+            nextSeq = page.nextSeq,
+            resetRequired = false,
+        )
+    }
+
+    private fun changesInSnapshot(
+        chatId: ChatId,
+        userId: UserId,
+        after: Long,
+        limit: Int,
+    ): MessageChangesResponse = reads.primary(snapshot = true) {
+        val state = state(chatId, userId)
+        if (after < state.mutationFloor || after > state.snapshotSequence) {
+            return@primary resetChanges(state)
+        }
+        val page = messageChangeRepository.page(chatId, after, state.snapshotSequence, limit)
+        val current = findCurrentMessages(chatId, userId, page.changes)
+        state.toChangesResponse(
+            changes = page.changes.map { change ->
+                change.toChangeResponse(current[change.messageId])
+            },
+            nextSeq = page.nextSeq,
+            resetRequired = false,
+        )
     }
 
     private fun requireAnchorReference(
@@ -178,22 +206,8 @@ class MessageHistoryService(
         anchorAt: Long,
     ): AnchorNeighbours =
         AnchorNeighbours(
-            before = visibleHistoryService.page(
-                chatId = chatId,
-                userId = userId,
-                state = state,
-                cursor = minOf(anchorAt, state.snapshotSequence) + 1,
-                ascending = false,
-                limit = 1,
-            ),
-            after = visibleHistoryService.page(
-                chatId = chatId,
-                userId = userId,
-                state = state,
-                cursor = minOf(maxOf(anchorAt - 1, 0), state.snapshotSequence),
-                ascending = true,
-                limit = 1,
-            ),
+            before = visiblePage(chatId, userId, minOf(anchorAt, state.snapshotSequence) + 1, false, 1),
+            after = visiblePage(chatId, userId, minOf(maxOf(anchorAt - 1, 0), state.snapshotSequence), true, 1),
         )
 
     private fun emptyAround(
@@ -211,27 +225,27 @@ class MessageHistoryService(
     private fun readWindow(
         chatId: ChatId,
         userId: UserId,
-        state: VisibilitySnapshot,
         anchor: Message,
         limit: Int,
     ): AnchorWindow = AnchorWindow(
-        older = visibleHistoryService.page(
-            chatId = chatId,
-            userId = userId,
-            state = state,
-            cursor = anchor.sequence,
-            ascending = false,
-            limit = limit,
-        ),
-        newer = visibleHistoryService.page(
-            chatId = chatId,
-            userId = userId,
-            state = state,
-            cursor = anchor.sequence,
-            ascending = true,
-            limit = limit,
-        ),
+        older = visiblePage(chatId, userId, anchor.sequence, false, limit),
+        newer = visiblePage(chatId, userId, anchor.sequence, true, limit),
     )
+
+    private fun visiblePage(
+        chatId: ChatId,
+        userId: UserId,
+        cursor: Long,
+        ascending: Boolean,
+        limit: Int,
+    ): VisiblePage =
+        visibleHistoryService.page(
+            chatId = chatId,
+            userId = userId,
+            cursor = cursor,
+            ascending = ascending,
+            limit = limit,
+        )?.page ?: notFound()
 
     private fun trimWindow(
         state: VisibilitySnapshot,

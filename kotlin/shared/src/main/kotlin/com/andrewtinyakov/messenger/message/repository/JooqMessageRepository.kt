@@ -50,34 +50,6 @@ class JooqMessageRepository(
             }
     }
 
-    override fun findMessagesInSpan(
-        chatId: ChatId,
-        userId: UserId,
-        after: Long,
-        through: Long,
-        ascending: Boolean,
-        limit: Int,
-    ): List<Message> =
-        db.selectFrom(
-            MESSAGES,
-        ).where(
-            MESSAGES.CHAT_ID.eq(chatId.value),
-            MESSAGES.SEQUENCE.gt(after),
-            MESSAGES.SEQUENCE.le(through),
-            visibleMessage(chatId, userId, MESSAGES.SEQUENCE),
-        )
-            .orderBy(
-                if (ascending) {
-                    MESSAGES.SEQUENCE.asc()
-                } else {
-                    MESSAGES.SEQUENCE.desc()
-                },
-            ).limit(limit)
-            .fetch()
-            .let {
-                hydrate(it, userId)
-            }
-
     override fun lockSend(
         senderId: UserId,
         requestId: RequestId,

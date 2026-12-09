@@ -35,6 +35,11 @@ x-api: &api
     METRICS_USERNAME: metrics
     METRICS_PASSWORD: ${METRICS_PASSWORD:?Run scripts/dev-up.sh}
     SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${MESSENGER_API_DB_POOL:-16}
+    MESSENGER_API_DB_CONNECTION_TIMEOUT_MS:
+    MESSENGER_API_REPLICA_DB_POOL:
+    MESSENGER_API_REPLICA_DB_CONNECTION_TIMEOUT_MS:
+    MESSENGER_DB_REPLICA_MAX_STALENESS:
+    MESSENGER_DB_REPLICA_CHECK_INTERVAL:
     MESSENGER_HTTP_PROXY_PATTERN: '${MESSENGER_HTTP_PROXY_PATTERN:-10\.246\.0\.10}'
     CLIENT_ORIGIN: ${MESSENGER_CLIENT_ORIGIN:-https://messenger.localhost}
     SESSION_COOKIE_SECURE: ${MESSENGER_SESSION_COOKIE_SECURE:-true}
@@ -130,6 +135,10 @@ services:
       - pg_stat_statements.max=5000
       - -c
       - pg_stat_statements.track_planning=off
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - max_slot_wal_keep_size=${POSTGRES_MAX_SLOT_WAL_KEEP_SIZE:-4GB}
     environment:
       POSTGRES_DB: messenger
       POSTGRES_USER: postgres
@@ -142,12 +151,60 @@ services:
     volumes:
       - postgres19-data:/var/lib/postgresql
       - ./deploy/postgres/init-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+      - ./deploy/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
       test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U postgres -d messenger"]
       interval: 5s
       timeout: 3s
       retries: 20
     restart: unless-stopped
+
+  postgres-replication-init:
+    profiles: [replicas]
+    networks: [data]
+    image: postgres:19-alpine
+    entrypoint: [/usr/local/bin/replication-init.sh]
+    environment:
+      PRIMARY_HOST: postgres
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Run scripts/dev-up.sh}
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-}
+    volumes:
+      - ./deploy/postgres/replication-init.sh:/usr/local/bin/replication-init.sh:ro
+      - ./deploy/postgres/replication-role.sql:/usr/local/share/replication-role.sql:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  postgres-replica-1: &postgres-replica
+    profiles: [replicas]
+    networks: [data]
+    image: postgres:19-alpine
+    entrypoint: [/usr/local/bin/replica-entrypoint.sh]
+    environment:
+      PRIMARY_HOST: postgres
+      REPLICA_SLOT: replica_1
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-}
+    volumes:
+      - postgres19-replica-1-data:/var/lib/postgresql
+      - ./deploy/postgres/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, "psql -X -A -t -U postgres -d postgres -c 'SELECT status FROM pg_stat_wal_receiver' | grep -qx streaming"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+    depends_on:
+      postgres-replication-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  postgres-replica-2:
+    <<: *postgres-replica
+    environment:
+      PRIMARY_HOST: postgres
+      REPLICA_SLOT: replica_2
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-}
+    volumes:
+      - postgres19-replica-2-data:/var/lib/postgresql
+      - ./deploy/postgres/replica-entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
 
   pgbouncer:
     networks: [data]
@@ -381,6 +438,7 @@ services:
     environment:
       <<: *api-environment
       MESSENGER_GRPC_BIND_ADDRESS: api-1-grpc
+      MESSENGER_DATABASE_REPLICA_URL: ${MESSENGER_API_1_REPLICA_URL:-}
     networks:
       app:
       data:
@@ -393,6 +451,7 @@ services:
     environment:
       <<: *api-environment
       MESSENGER_GRPC_BIND_ADDRESS: api-2-grpc
+      MESSENGER_DATABASE_REPLICA_URL: ${MESSENGER_API_2_REPLICA_URL:-}
     networks:
       app:
       data:
@@ -663,6 +722,8 @@ services:
 
 volumes:
   postgres19-data:
+  postgres19-replica-1-data:
+  postgres19-replica-2-data:
   rabbitmq-1-data:
   rabbitmq-2-data:
   rabbitmq-3-data:

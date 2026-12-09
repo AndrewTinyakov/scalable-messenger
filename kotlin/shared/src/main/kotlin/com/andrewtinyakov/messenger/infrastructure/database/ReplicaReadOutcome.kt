@@ -7,4 +7,5 @@ enum class ReplicaReadOutcome(
     REJECTED("rejected"),
     UNAVAILABLE("unavailable"),
     FAILED("failed"),
+    EXPIRED("expired"),
 }

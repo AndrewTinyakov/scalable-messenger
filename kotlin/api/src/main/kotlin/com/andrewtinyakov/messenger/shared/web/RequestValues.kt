@@ -1,6 +1,6 @@
 package com.andrewtinyakov.messenger.shared.web
 
-private const val MAX_PAGE_SIZE = 100
+const val MAX_PAGE_SIZE = 100
 private val decimalSequence = Regex("0|[1-9][0-9]{0,18}")
 
 fun requirePageLimit(

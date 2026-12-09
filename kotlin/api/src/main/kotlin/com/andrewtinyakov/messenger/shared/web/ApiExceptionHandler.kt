@@ -3,11 +3,14 @@ package com.andrewtinyakov.messenger.shared.web
 import com.andrewtinyakov.messenger.shared.integration.DependencyUnavailableException
 import org.slf4j.LoggerFactory
 import org.springframework.beans.TypeMismatchException
+import org.springframework.dao.DataAccessResourceFailureException
+import org.springframework.dao.TransientDataAccessResourceException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.ProblemDetail
 import org.springframework.http.ResponseEntity
+import org.springframework.transaction.CannotCreateTransactionException
 import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
@@ -43,6 +46,22 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
     ): ProblemDetail {
         logger.error("Dependency unavailable: {}", exception.dependency, exception)
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "A required service is temporarily unavailable", ApiErrorCode.SERVICE_UNAVAILABLE)
+    }
+
+    @ExceptionHandler(
+        DataAccessResourceFailureException::class,
+        TransientDataAccessResourceException::class,
+        CannotCreateTransactionException::class,
+    )
+    fun handleDatabaseUnavailable(
+        exception: Exception,
+    ): ResponseEntity<ProblemDetail> {
+        logger.warn("Database unavailable: {}", exception.message)
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .header(HttpHeaders.RETRY_AFTER, DATABASE_RETRY_AFTER.retryAfterSeconds().toString())
+            .body(
+                problem(HttpStatus.SERVICE_UNAVAILABLE, "A required service is temporarily unavailable", ApiErrorCode.SERVICE_UNAVAILABLE),
+            )
     }
 
     @ExceptionHandler(Exception::class)
@@ -103,6 +122,8 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
             }
         }
 }
+
+private val DATABASE_RETRY_AFTER: Duration = Duration.ofSeconds(1)
 
 private fun Duration.retryAfterSeconds(): Long = maxOf(
     1,

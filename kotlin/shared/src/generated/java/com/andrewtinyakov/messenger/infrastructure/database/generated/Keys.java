@@ -18,6 +18,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Mes
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Messages;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.MessengerOutboxEvents;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.PendingReadNotifications;
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.ReplicaHeartbeats;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.SendRequests;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Sessions;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Users;
@@ -36,6 +37,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.rec
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.MessagesRecord;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.MessengerOutboxEventsRecord;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.PendingReadNotificationsRecord;
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.ReplicaHeartbeatsRecord;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.SendRequestsRecord;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.SessionsRecord;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.UsersRecord;
@@ -76,6 +78,7 @@ public class Keys {
     public static final UniqueKey<MessagesRecord> MESSAGES_PKEY = Internal.createUniqueKey(Messages.MESSAGES, DSL.name("messages_pkey"), new TableField[] { Messages.MESSAGES.ID }, true);
     public static final UniqueKey<MessengerOutboxEventsRecord> MESSENGER_OUTBOX_EVENTS_PKEY = Internal.createUniqueKey(MessengerOutboxEvents.MESSENGER_OUTBOX_EVENTS, DSL.name("messenger_outbox_events_pkey"), new TableField[] { MessengerOutboxEvents.MESSENGER_OUTBOX_EVENTS.ID }, true);
     public static final UniqueKey<PendingReadNotificationsRecord> PENDING_READ_NOTIFICATIONS_PKEY = Internal.createUniqueKey(PendingReadNotifications.PENDING_READ_NOTIFICATIONS, DSL.name("pending_read_notifications_pkey"), new TableField[] { PendingReadNotifications.PENDING_READ_NOTIFICATIONS.CHAT_ID, PendingReadNotifications.PENDING_READ_NOTIFICATIONS.USER_ID }, true);
+    public static final UniqueKey<ReplicaHeartbeatsRecord> REPLICA_HEARTBEATS_PKEY = Internal.createUniqueKey(ReplicaHeartbeats.REPLICA_HEARTBEATS, DSL.name("replica_heartbeats_pkey"), new TableField[] { ReplicaHeartbeats.REPLICA_HEARTBEATS.ID }, true);
     public static final UniqueKey<SendRequestsRecord> SEND_REQUESTS_PKEY = Internal.createUniqueKey(SendRequests.SEND_REQUESTS, DSL.name("send_requests_pkey"), new TableField[] { SendRequests.SEND_REQUESTS.SENDER_ID, SendRequests.SEND_REQUESTS.REQUEST_ID }, true);
     public static final UniqueKey<SessionsRecord> SESSIONS_PKEY = Internal.createUniqueKey(Sessions.SESSIONS, DSL.name("sessions_pkey"), new TableField[] { Sessions.SESSIONS.TOKEN_HASH }, true);
     public static final UniqueKey<UsersRecord> USERS_PKEY = Internal.createUniqueKey(Users.USERS, DSL.name("users_pkey"), new TableField[] { Users.USERS.ID }, true);

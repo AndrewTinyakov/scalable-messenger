@@ -8,4 +8,4 @@ Scope sequences to shared chat changes, an account's private changes within a ch
 
 A connected client also checks the selected chat periodically to catch a missed final event during a quiet period. Acknowledging every hint would add gateway state for changes that can be coalesced or superseded. An exact receipt retires a pending saved frame without advancing recovery. If a pending frame times out, reconnect so the device can recover on any gateway. [Acknowledgement tests](../../ws/internal/socket/ack_test.go)
 
-A session revocation travels through the outbox so live sockets close promptly. The gateway also revalidates sessions in jittered batches as a backstop for lost or delayed events.
+A session revocation travels through the outbox so live sockets close promptly. The gateway also revalidates sessions in jittered batches as a backstop for lost or delayed events. The API can cache revalidation with a deadline that precedes any revocation commit. [Session validation](0008-session-validation-cache.md)

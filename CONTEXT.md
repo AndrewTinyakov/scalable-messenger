@@ -1,6 +1,7 @@
 # Messenger terms
 
 - **User** is an account. A **session** is that account's authenticated access from one device.
+- **Session revocation** ends a session before it expires. A revoked session can no longer authorize requests.
 - **Chat** is an ordered, durable history shared by its members. A **room** is a live delivery audience for one account or a group.
 - **Direct draft** is a conversation addressed to a recipient before its direct chat exists.
 - **Send request** is one send intent. Its request ID identifies retries, the message ID identifies the saved message, and event IDs identify publications.

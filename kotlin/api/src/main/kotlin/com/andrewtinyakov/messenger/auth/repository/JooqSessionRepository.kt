@@ -10,6 +10,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.SES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.SessionsRecord
 import org.jooq.DSLContext
 import org.jooq.Record
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
@@ -49,6 +50,24 @@ class JooqSessionRepository(
         sessionIds: Collection<SessionId>,
         now: OffsetDateTime,
     ): List<AuthenticatedSession> =
+        selectActiveSessions(sessionIds, now)
+            .fetch {
+                it.toModel()
+            }
+
+    override fun findCacheableSessions(
+        sessionIds: Collection<SessionId>,
+        now: OffsetDateTime,
+    ): List<AuthenticatedSession> =
+        selectActiveSessions(sessionIds, now).forKeyShare().noWait()
+            .fetch {
+                it.toModel()
+            }
+
+    private fun selectActiveSessions(
+        sessionIds: Collection<SessionId>,
+        now: OffsetDateTime,
+    ) =
         db.selectFrom(SESSIONS)
             .where(
                 SESSIONS.TOKEN_HASH.`in`(
@@ -58,9 +77,6 @@ class JooqSessionRepository(
                 ),
                 SESSIONS.EXPIRES_AT.gt(now),
             )
-            .fetch {
-                it.toModel()
-            }
 
     override fun findUserSessions(
         userId: UserId,
@@ -83,7 +99,7 @@ class JooqSessionRepository(
     ): AuthenticatedSession? =
         db.update(SESSIONS)
             .set(SESSIONS.LAST_USED_AT, now)
-            .set(SESSIONS.EXPIRES_AT, expiresAt)
+            .set(SESSIONS.EXPIRES_AT, DSL.greatest(SESSIONS.EXPIRES_AT, DSL.`val`(expiresAt)))
             .where(
                 SESSIONS.TOKEN_HASH.eq(sessionId.value),
                 SESSIONS.LAST_USED_AT.le(usedAtOrBefore),
@@ -123,7 +139,7 @@ class JooqSessionRepository(
     override fun deleteExpired(
         now: OffsetDateTime,
         limit: Int,
-    ): Int =
+    ): List<SessionId> =
         db.deleteFrom(SESSIONS)
             .where(
                 SESSIONS.TOKEN_HASH.`in`(
@@ -136,7 +152,10 @@ class JooqSessionRepository(
                         .skipLocked(),
                 ),
             )
-            .execute()
+            .returning(SESSIONS.TOKEN_HASH)
+            .fetch {
+                SessionId(it.tokenHash!!.trim())
+            }
 
     private fun SessionsRecord.toModel(): AuthenticatedSession = AuthenticatedSession(
         userId = UserId(userId!!),

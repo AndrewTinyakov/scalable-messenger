@@ -6,6 +6,6 @@ import org.springframework.scheduling.annotation.Scheduled
 class ReplicaLagScheduler(
     private val lag: ReplicaLagMonitor,
 ) {
-    @Scheduled(fixedDelayString = $$"${messenger.database.replica.check-interval:1s}")
+    @Scheduled(fixedDelayString = $$"${messenger.database.replica.check-interval}")
     fun sampleLag() = lag.check()
 }

@@ -14,6 +14,17 @@ Persist the replica count in the deployment environment. Existing sockets stay o
 
 Budget two proxy connections per socket and check file descriptors, TCP memory and source ports on the proxy, gateway and generator hosts.
 
+## Read replicas
+
+```sh
+export MESSENGER_DB_REPLICAS=2
+scripts/dev-up.sh
+```
+
+This starts two streaming standbys and points each API instance at its own replica for user search and presence visibility. A replica stops serving once its replayed heartbeat trails the primary by more than `MESSENGER_DB_REPLICA_MAX_STALENESS` (default 2s), and reads fall back to the primary. Watch `messenger_database_replica_staleness_seconds` and `messenger_database_replica_reads_total` by outcome. On a volume created before replication support, `postgres-replication-init` adds the replication role, and the primary reads its access rules from `deploy/postgres/pg_hba.conf`. [Replica design](adr/0005-replica-reads.md)
+
+An exhausted API connection pool fails a request after `MESSENGER_API_DB_CONNECTION_TIMEOUT_MS` (default 3000) with a retryable 503, so clients back off instead of queueing.
+
 ## Measuring capacity
 
 Pick the driver for the question: the Go driver for controlled fanout, the realistic driver for a browser action mix, and the presence driver for watch activity. Hold deployment, sessions, ramp and workload constant between runs and compare repeated interleaved runs. [Go driver](../tests/load/ws/README.md) · [Realistic load](../tests/realistic-load/README.md) · [Presence load](../tests/presence-load/README.md) · [Monitoring guide](monitoring.md)

@@ -24,6 +24,8 @@
 - **Member sequence** orders one account's private changes within a chat.
 - **Visibility sequence** is the member sequence of the account's latest personal history visibility change.
 - **Account sequence** orders changes to an account's chat directory.
+- **Sequence floor** is the highest chat and member sequence a client already knows. A replica serves a floored read only after reaching it.
+- **Staleness limit** is the longest a replica may trail the primary, measured with the primary's heartbeat, before it stops serving reads.
 - **Chat state** is an authorized snapshot of a chat's sequences, visibility cutoffs and read positions.
 - **Personal deletion** hides content for one account across its devices. **Deletion for everyone** removes content from all members' history.
 - **Clear history** removes the history through an accepted cutoff and keeps the chat active.

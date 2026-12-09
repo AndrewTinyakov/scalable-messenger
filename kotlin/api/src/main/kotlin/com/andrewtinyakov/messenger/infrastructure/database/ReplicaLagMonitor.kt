@@ -1,17 +1,20 @@
 package com.andrewtinyakov.messenger.infrastructure.database
 
-import org.jooq.DSLContext
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.REPLICA_HEARTBEATS
+import io.micrometer.core.instrument.Gauge
+import io.micrometer.core.instrument.MeterRegistry
 import org.jooq.SQLDialect
 import org.jooq.exception.DataAccessException
 import org.jooq.impl.DSL
-import org.jooq.impl.SQLDataType
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import javax.sql.DataSource
 
 class ReplicaLagMonitor(
     primary: DataSource,
     replica: DataSource,
     private val properties: ReplicaProperties,
+    registry: MeterRegistry,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val primary = DSL.using(primary, SQLDialect.POSTGRES)
@@ -21,27 +24,44 @@ class ReplicaLagMonitor(
     var healthy: Boolean = false
         private set
 
+    @Volatile
+    var staleness: Duration? = null
+        private set
+
+    init {
+        Gauge.builder("messenger.database.replica.staleness", this) {
+            it.staleness?.toNanos()?.div(NANOS_PER_SECOND) ?: Double.NaN
+        }
+            .baseUnit("seconds")
+            .register(registry)
+    }
+
     fun check() {
-        healthy = runCatching {
-            val replayed = lsn(replica, "pg_last_wal_replay_lsn")
-            val written = lsn(primary, "pg_current_wal_insert_lsn")
-            replayed != null && written != null && written - replayed <= properties.maxLag.toBytes()
+        staleness = runCatching {
+            val replayed = replica.select(REPLICA_HEARTBEATS.BEAT_AT).from(REPLICA_HEARTBEATS).fetchOne(REPLICA_HEARTBEATS.BEAT_AT)
+            val now = primary.update(REPLICA_HEARTBEATS)
+                .set(REPLICA_HEARTBEATS.BEAT_AT, DSL.currentOffsetDateTime())
+                .returning(REPLICA_HEARTBEATS.BEAT_AT)
+                .fetchOne(REPLICA_HEARTBEATS.BEAT_AT)
+            if (replayed == null || now == null) {
+                null
+            } else {
+                Duration.between(replayed, now).coerceAtLeast(Duration.ZERO)
+            }
         }
             .getOrElse { failure ->
                 if (failure !is DataAccessException) {
                     throw failure
                 }
                 logger.warn("Replica lag check failed", failure)
-                false
+                null
             }
+        healthy = staleness?.let {
+            it <= properties.maxStaleness
+        } == true
     }
 
-    private fun lsn(
-        db: DSLContext,
-        function: String,
-    ): Long? {
-        val position = db.fetchValue(postgresFunction(function, SQLDataType.OTHER).cast(SQLDataType.CLOB)) ?: return null
-        val (high, low) = position.split('/')
-        return (high.toLong(16) shl 32) + low.toLong(16)
+    private companion object {
+        const val NANOS_PER_SECOND = 1_000_000_000.0
     }
 }

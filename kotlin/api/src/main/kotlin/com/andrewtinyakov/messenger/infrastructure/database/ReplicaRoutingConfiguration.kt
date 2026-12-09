@@ -51,7 +51,8 @@ class ReplicaRoutingConfiguration {
     @Bean
     fun replicaLagScheduler(
         lag: ReplicaLagMonitor,
-    ) = ReplicaLagScheduler(lag)
+        properties: ReplicaProperties,
+    ) = ReplicaLagScheduler(lag, properties)
 
     @Bean
     fun replicaRoute(

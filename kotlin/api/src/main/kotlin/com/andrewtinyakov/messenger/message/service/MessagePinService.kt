@@ -45,7 +45,7 @@ class MessagePinService(
         val page = pins.page.take(limit)
         return PinnedMessagePageResponse(
             pins = page.map {
-                PinnedMessageResponse(it.message.toResponse(), it.pin.scope)
+                PinnedMessageResponse(it.message.toResponse(), it.scope)
             },
             totalCount = pins.pinnedIds.size,
             pinnedMessageIds = pins.pinnedIds.map {
@@ -54,7 +54,7 @@ class MessagePinService(
             nextBeforeSequence = page.lastOrNull()
                 ?.takeIf {
                     pins.page.size > limit
-                }?.pin?.sequence?.toString(),
+                }?.message?.sequence?.toString(),
         )
     }
 

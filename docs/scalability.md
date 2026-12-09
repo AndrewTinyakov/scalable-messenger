@@ -23,7 +23,7 @@ scripts/dev-up.sh
 
 This starts two streaming standbys and points each API instance at its own replica for user search and presence visibility. A replica stops serving once its replayed heartbeat trails the primary by more than `MESSENGER_DB_REPLICA_MAX_STALENESS` (default 2s), and reads fall back to the primary. Watch `messenger_database_replica_staleness_seconds` and `messenger_database_replica_reads_total` by outcome. On a volume created before replication support, `postgres-replication-init` adds the replication role, and the primary reads its access rules from `deploy/postgres/pg_hba.conf`. [Replica design](adr/0005-replica-reads.md)
 
-An exhausted API connection pool fails a request after `MESSENGER_API_DB_CONNECTION_TIMEOUT_MS` (default 3000) with a retryable 503, so clients back off instead of queueing.
+A request that waits longer than `MESSENGER_API_DB_CONNECTION_TIMEOUT_MS` (default 3000) to acquire a pooled connection fails with a retryable 503, so clients back off instead of queueing. A replica-routed read can wait once on its replica pool and again on the primary after falling back.
 
 ## Measuring capacity
 

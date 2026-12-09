@@ -21,8 +21,12 @@ class ReplicaLagMonitor(
     private val replica = DSL.using(replica, SQLDialect.POSTGRES)
 
     @Volatile
-    var healthy: Boolean = false
-        private set
+    private var servableUntilNanos: Long? = null
+
+    val healthy: Boolean
+        get() = servableUntilNanos?.let {
+            System.nanoTime() - it < 0
+        } == true
 
     @Volatile
     var staleness: Duration? = null
@@ -37,7 +41,8 @@ class ReplicaLagMonitor(
     }
 
     fun check() {
-        staleness = runCatching {
+        val sampledAt = System.nanoTime()
+        val measured = runCatching {
             val replayed = replica.select(REPLICA_HEARTBEATS.BEAT_AT).from(REPLICA_HEARTBEATS).fetchOne(REPLICA_HEARTBEATS.BEAT_AT)
             val now = primary.update(REPLICA_HEARTBEATS)
                 .set(REPLICA_HEARTBEATS.BEAT_AT, DSL.currentOffsetDateTime())
@@ -56,9 +61,13 @@ class ReplicaLagMonitor(
                 logger.warn("Replica lag check failed", failure)
                 null
             }
-        healthy = staleness?.let {
+        staleness = measured
+        servableUntilNanos = measured?.takeIf {
             it <= properties.maxStaleness
-        } == true
+        }
+            ?.let {
+                sampledAt + properties.maxStaleness.minus(it).toNanos()
+            }
     }
 
     private companion object {

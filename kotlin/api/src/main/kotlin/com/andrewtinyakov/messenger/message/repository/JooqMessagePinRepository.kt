@@ -12,7 +12,6 @@ import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
 import com.andrewtinyakov.messenger.message.model.asReply
 import com.andrewtinyakov.messenger.message.model.pin.PinScope
-import com.andrewtinyakov.messenger.message.model.pin.PinnedMessage
 import com.andrewtinyakov.messenger.message.model.pin.PinnedMessageView
 import com.andrewtinyakov.messenger.message.model.pin.VisiblePins
 import org.jooq.Condition
@@ -143,7 +142,7 @@ class JooqMessagePinRepository(
                 it.get(message.ID) != null
             }
                 .map {
-                    it.toModel(pinnedId, pinnedSequence, pinnedShared, message, reply)
+                    it.toModel(pinnedShared, message, reply)
                 },
         )
     }
@@ -153,27 +152,21 @@ class JooqMessagePinRepository(
     ): MessageId = MessageId(get(pinnedId)!!)
 
     private fun Record.toModel(
-        pinnedId: Field<String>,
-        pinnedSequence: Field<Long>,
         pinnedShared: Field<Boolean>,
         message: Messages,
         reply: Messages,
     ): PinnedMessageView = PinnedMessageView(
-        pin = PinnedMessage(
-            MessageId(get(pinnedId)!!),
-            get(pinnedSequence)!!,
-            if (get(pinnedShared) == true) {
-                PinScope.EVERYONE
-            } else {
-                PinScope.SELF
-            },
-        ),
         message = toModel(message).copy(
             reply = get(reply.ID)
                 ?.let {
                     toModel(reply).asReply()
                 },
         ),
+        scope = if (get(pinnedShared) == true) {
+            PinScope.EVERYONE
+        } else {
+            PinScope.SELF
+        },
     )
 
     private fun Record.toModel(

@@ -92,6 +92,21 @@ class ReplicaReadsTests {
     }
 
     @Test
+    fun `a healthy sample expires once the staleness limit passes without a newer check`() {
+        assertTrue(lag.healthy)
+        replicaAdmin("pg_wal_replay_pause")
+
+        Thread.sleep(1_100)
+
+        assertFalse(lag.healthy)
+        assertNull(
+            reads.replica {
+                recovering()
+            },
+        )
+    }
+
+    @Test
     fun `user search is served by a healthy replica`() {
         val served = registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.SERVED.metricValue).count()
 

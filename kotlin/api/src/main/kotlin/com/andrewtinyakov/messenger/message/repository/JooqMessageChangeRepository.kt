@@ -8,6 +8,7 @@ import com.andrewtinyakov.messenger.message.model.MessageId
 import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
 import com.andrewtinyakov.messenger.message.model.change.MessageChangePage
+import com.andrewtinyakov.messenger.message.model.change.cutChangePage
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.impl.DSL
@@ -25,17 +26,10 @@ class JooqMessageChangeRepository(
         limit: Int,
     ): MessageChangePage {
         val rows = changes(chatId, afterSeq, throughSeq, limit + 1)
-        if (rows.size <= limit) {
-            return MessageChangePage(rows, throughSeq)
+        val cut = cutChangePage(rows, limit, throughSeq, MessageChange::seq) ?: return rows[limit].seq.let { overflow ->
+            MessageChangePage(changes(chatId, afterSeq, overflow, null), overflow)
         }
-        val overflow = rows[limit].seq
-        val complete = rows.filter {
-            it.seq < overflow
-        }
-        if (complete.isNotEmpty()) {
-            return MessageChangePage(complete, complete.last().seq)
-        }
-        return MessageChangePage(changes(chatId, afterSeq, overflow, null), overflow)
+        return MessageChangePage(cut.rows, cut.nextSeq)
     }
 
     private fun changes(

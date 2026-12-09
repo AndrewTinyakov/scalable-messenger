@@ -10,6 +10,7 @@ import com.andrewtinyakov.messenger.message.model.MessageId
 import com.andrewtinyakov.messenger.message.model.VisiblePage
 import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
+import com.andrewtinyakov.messenger.message.model.change.cutChangePage
 import com.andrewtinyakov.messenger.message.model.visibility.VisibilitySnapshot
 import com.andrewtinyakov.messenger.message.monitoring.HistoryDirection
 import com.andrewtinyakov.messenger.message.monitoring.MessageMetrics
@@ -141,28 +142,14 @@ class MessageHistoryService(
         if (after < state.mutationFloor || after > state.snapshotSequence) {
             return@timeChanges resetChanges(state)
         }
-        val rows = visible.changes
-        val page = when {
-            rows.size <= limit -> {
-                rows to state.snapshotSequence
-            }
-
-            else -> {
-                val overflow = rows[limit].change.seq
-                val complete = rows.filter {
-                    it.change.seq < overflow
-                }
-                if (complete.isEmpty()) {
-                    return@timeChanges changesInSnapshot(chatId, userId, after, limit)
-                }
-                complete to complete.last().change.seq
-            }
-        }
+        val page = cutChangePage(visible.changes, limit, state.snapshotSequence) {
+            it.change.seq
+        } ?: return@timeChanges changesInSnapshot(chatId, userId, after, limit)
         state.toChangesResponse(
-            changes = page.first.map {
+            changes = page.rows.map {
                 it.change.toChangeResponse(it.current)
             },
-            nextSeq = page.second,
+            nextSeq = page.nextSeq,
             resetRequired = false,
         )
     }

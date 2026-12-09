@@ -107,6 +107,24 @@ class ReplicaReadsTests {
     }
 
     @Test
+    fun `a replica read admitted before the deadline is discarded when it finishes after it`() {
+        assertTrue(lag.healthy)
+        replicaAdmin("pg_wal_replay_pause")
+        val expired = registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.EXPIRED.metricValue).count()
+
+        val result = reads.replica {
+            Thread.sleep(1_100)
+            recovering()
+        }
+
+        assertNull(result)
+        assertEquals(
+            expired + 1,
+            registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.EXPIRED.metricValue).count(),
+        )
+    }
+
+    @Test
     fun `user search is served by a healthy replica`() {
         val served = registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.SERVED.metricValue).count()
 

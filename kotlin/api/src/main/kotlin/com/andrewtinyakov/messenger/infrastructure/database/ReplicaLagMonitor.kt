@@ -22,7 +22,8 @@ class ReplicaLagMonitor(
     private val replica = DSL.using(replica, SQLDialect.POSTGRES)
 
     @Volatile
-    private var servableUntilNanos: Long? = null
+    var servableUntilNanos: Long? = null
+        private set
 
     val healthy: Boolean
         get() = servableUntilNanos?.let {
@@ -52,7 +53,10 @@ class ReplicaLagMonitor(
             if (replayed == null || now == null) {
                 null
             } else {
-                Duration.between(replayed, now).coerceAtLeast(Duration.ZERO)
+                Duration.between(replayed, now)
+                    .takeUnless {
+                        it.isNegative
+                    }
             }
         }
             .getOrElse { failure ->

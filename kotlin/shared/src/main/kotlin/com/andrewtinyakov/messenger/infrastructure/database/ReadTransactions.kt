@@ -43,29 +43,29 @@ class ReadTransactions(
         snapshot: Boolean = false,
         block: () -> T?,
     ): T? {
-        val route = replicaRoute?.takeIf {
-            it.available()
-        } ?: return null.also {
+        val route = replicaRoute
+        val deadline = route?.servableUntilNanos()
+            ?.takeIf {
+                System.nanoTime() - it < 0
+            } ?: return null.also {
             metrics.replicaRead(ReplicaReadOutcome.UNAVAILABLE)
         }
         check(!TransactionSynchronizationManager.isActualTransactionActive()) {
             "A replica read must start outside a transaction"
         }
         return runCatching {
-            route.on {
+            val result = route.on {
                 read(snapshot, block)
             }
-                .also {
-                    metrics.replicaRead(
-                        if (it ==
-                            null
-                        ) {
-                            ReplicaReadOutcome.REJECTED
-                        } else {
-                            ReplicaReadOutcome.SERVED
-                        },
-                    )
-                }
+            val outcome = when {
+                System.nanoTime() - deadline >= 0 -> ReplicaReadOutcome.EXPIRED
+                result == null -> ReplicaReadOutcome.REJECTED
+                else -> ReplicaReadOutcome.SERVED
+            }
+            metrics.replicaRead(outcome)
+            result.takeIf {
+                outcome == ReplicaReadOutcome.SERVED
+            }
         }
             .getOrElse { failure ->
                 when (failure) {

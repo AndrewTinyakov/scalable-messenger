@@ -1,7 +1,7 @@
 package com.andrewtinyakov.messenger.infrastructure.database
 
 interface ReplicaRoute {
-    fun available(): Boolean
+    fun servableUntilNanos(): Long?
 
     fun <T> on(
         block: () -> T,

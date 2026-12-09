@@ -59,7 +59,7 @@ class ReplicaRoutingConfiguration {
         routing: ReplicaRoutingDataSource,
         lag: ReplicaLagMonitor,
     ): ReplicaRoute = object : ReplicaRoute {
-        override fun available(): Boolean = lag.healthy
+        override fun servableUntilNanos(): Long? = lag.servableUntilNanos
 
         override fun <T> on(
             block: () -> T,

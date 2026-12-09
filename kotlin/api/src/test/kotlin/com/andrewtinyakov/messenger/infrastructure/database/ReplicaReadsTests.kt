@@ -213,59 +213,74 @@ class ReplicaReadsTests {
     private fun replicaAdmin(
         function: String,
     ) {
-        DriverManager.getConnection(replicaUrl(), USER, PASSWORD)
+        DriverManager.getConnection(replicaUrl(), user, password)
             .use { connection ->
                 DSL.using(connection, SQLDialect.POSTGRES).select(postgresFunction(function, OTHER)).execute()
             }
     }
 
     companion object {
-        private const val USER = "messenger"
-        private const val PASSWORD = "messenger"
-        private val primary = PostgreSQLContainer<Nothing>("postgres:19-alpine")
-            .apply {
-                withDatabaseName("messenger")
-                withUsername(USER)
-                withPassword(PASSWORD)
-                withCommand("postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=4", "-c", "fsync=off")
-                withCopyToContainer(
-                    Transferable.of("echo 'host replication all all trust' >> \"\$PGDATA/pg_hba.conf\"\n"),
-                    "/docker-entrypoint-initdb.d/replication.sh",
-                )
-                start()
-            }
-
-        private val replica = GenericContainer<Nothing>("postgres:19-alpine")
-            .apply {
-                withExposedPorts(5432)
-                withEnv("PGPASSWORD", PASSWORD)
-                val script =
-                    """
-                    set -e
-                    install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/replica
-                    gosu postgres pg_basebackup -d 'host=${primaryAddress()} user=$USER application_name=replica' -D /var/lib/postgresql/replica -R -X stream
-                    exec gosu postgres postgres -D /var/lib/postgresql/replica -c hot_standby=on -c listen_addresses='*'
-                    """.trimIndent()
-                withCreateContainerCmdModifier {
-                    it.withEntrypoint("sh", "-c", script)
+        private val externalPrimaryUrl = System.getenv("MESSENGER_TEST_DATABASE_URL")
+        private val externalReplicaUrl = System.getenv("MESSENGER_TEST_REPLICA_DATABASE_URL")
+        private val user = System.getenv("MESSENGER_TEST_DATABASE_USER") ?: "messenger"
+        private val password = System.getenv("MESSENGER_TEST_DATABASE_PASSWORD") ?: "messenger"
+        private val primary by lazy {
+            PostgreSQLContainer<Nothing>("postgres:19-alpine")
+                .apply {
+                    withDatabaseName("messenger")
+                    withUsername(user)
+                    withPassword(password)
+                    withCommand("postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=4", "-c", "fsync=off")
+                    withCopyToContainer(
+                        Transferable.of("echo 'host replication all all trust' >> \"\$PGDATA/pg_hba.conf\"\n"),
+                        "/docker-entrypoint-initdb.d/replication.sh",
+                    )
+                    start()
                 }
-                waitingFor(Wait.forLogMessage(".*ready to accept read-only connections.*", 1).withStartupTimeout(Duration.ofMinutes(2)))
-                dependsOn(primary)
-                start()
-            }
+        }
+
+        private val replica by lazy {
+            GenericContainer<Nothing>("postgres:19-alpine")
+                .apply {
+                    withExposedPorts(5432)
+                    withEnv("PGPASSWORD", password)
+                    val script =
+                        """
+                        set -e
+                        install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/replica
+                        gosu postgres pg_basebackup -d 'host=${primaryAddress()} user=$user application_name=replica' -D /var/lib/postgresql/replica -R -X stream
+                        exec gosu postgres postgres -D /var/lib/postgresql/replica -c hot_standby=on -c listen_addresses='*'
+                        """.trimIndent()
+                    withCreateContainerCmdModifier {
+                        it.withEntrypoint("sh", "-c", script)
+                    }
+                    waitingFor(Wait.forLogMessage(".*ready to accept read-only connections.*", 1).withStartupTimeout(Duration.ofMinutes(2)))
+                    dependsOn(primary)
+                    start()
+                }
+        }
 
         private fun primaryAddress(): String = primary.containerInfo.networkSettings.networks.values.first().ipAddress!!
 
-        private fun replicaUrl() = "jdbc:postgresql://${replica.host}:${replica.getMappedPort(5432)}/messenger"
+        private fun replicaUrl() = externalReplicaUrl ?: "jdbc:postgresql://${replica.host}:${replica.getMappedPort(5432)}/messenger"
 
         @JvmStatic
         @DynamicPropertySource
         fun properties(
             registry: DynamicPropertyRegistry,
         ) {
-            registry.add("spring.datasource.url", primary::getJdbcUrl)
-            registry.add("spring.datasource.username", primary::getUsername)
-            registry.add("spring.datasource.password", primary::getPassword)
+            require((externalPrimaryUrl == null) == (externalReplicaUrl == null)) {
+                "Provide both primary and replica JDBC URLs for external integration tests"
+            }
+            registry.add("spring.datasource.url") {
+                externalPrimaryUrl ?: primary.jdbcUrl
+            }
+            registry.add("spring.datasource.username") {
+                user
+            }
+            registry.add("spring.datasource.password") {
+                password
+            }
             registry.add("messenger.database.replica.url", ::replicaUrl)
         }
     }

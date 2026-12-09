@@ -24,6 +24,7 @@ import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionsRequest
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionsResponse
+import com.andrewtinyakov.messenger.infrastructure.database.ApiRoutingDataSource
 import com.andrewtinyakov.messenger.infrastructure.redis.RoomAddress
 import com.andrewtinyakov.messenger.shared.web.ApiException
 import com.andrewtinyakov.messenger.ws.model.GroupAuthorization
@@ -55,6 +56,7 @@ class ChatAuthorizationGrpcService(
     private val groupAuthorizationRepository: GroupAuthorizationRepository,
     private val presenceRepository: PresenceRepository,
     private val channelAuthorizationRepository: ChannelAuthorizationRepository,
+    private val database: ApiRoutingDataSource,
 ) : ChatAuthorizationGrpc.ChatAuthorizationImplBase() {
     override fun authorizeChannels(
         request: AuthorizeChannelsRequest,
@@ -289,7 +291,9 @@ class ChatAuthorizationGrpcService(
         observer: StreamObserver<T>,
         action: () -> T,
     ) {
-        val response = runCatching(action)
+        val response = runCatching {
+            database.onGrpc(action)
+        }
             .getOrElse { error ->
                 val status = when (error) {
                     is StatusRuntimeException -> error

@@ -34,8 +34,11 @@ x-api: &api
     <<: *database-environment
     METRICS_USERNAME: metrics
     METRICS_PASSWORD: ${METRICS_PASSWORD:?Run scripts/dev-up.sh}
-    SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${MESSENGER_API_DB_POOL:-16}
+    MESSENGER_API_DB_POOL:
     MESSENGER_API_DB_CONNECTION_TIMEOUT_MS:
+    MESSENGER_API_GRPC_DB_URL: jdbc:postgresql://pgbouncer:6432/messenger_grpc
+    MESSENGER_API_GRPC_DB_POOL:
+    MESSENGER_API_GRPC_DB_CONNECTION_TIMEOUT_MS:
     MESSENGER_API_REPLICA_DB_POOL:
     MESSENGER_API_REPLICA_DB_CONNECTION_TIMEOUT_MS:
     MESSENGER_DB_REPLICA_MAX_STALENESS:
@@ -119,6 +122,8 @@ services:
     image: postgres:19-alpine
     command:
       - postgres
+      - -c
+      - max_connections=100
       - -c
       - track_io_timing=on
       - -c
@@ -217,6 +222,7 @@ services:
       POSTGRES_COMMAND_PASSWORD: ${POSTGRES_COMMAND_PASSWORD:?Run scripts/dev-up.sh}
       POSTGRES_PUBLISHER_PASSWORD: ${POSTGRES_PUBLISHER_PASSWORD:?Run scripts/dev-up.sh}
       PGBOUNCER_API_POOL_SIZE: ${MESSENGER_API_BOUNCER_POOL:-32}
+      PGBOUNCER_GRPC_POOL_SIZE: ${MESSENGER_API_GRPC_BOUNCER_POOL:-12}
     healthcheck:
       test: [CMD, nc, -z, 127.0.0.1, '6432']
       interval: 5s

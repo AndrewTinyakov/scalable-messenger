@@ -706,18 +706,19 @@ class RoomEventPublisherIntegrationTests {
         withRedis { factory ->
             val rows = listOf(outboxEvent(), outboxEvent())
             val repository = MemoryOutbox(initial = rows)
+            val properties = OutboxPublisherProperties(batchBytes = 65536)
             val service = OutboxPublicationService(
                 outboxClaimRepository = repository,
                 tx = outboxTransactions(),
                 outboxEventPublisher = roomPublisher(redis = ReactiveStringRedisTemplate(factory)),
                 metrics = OutboxMetrics(SimpleMeterRegistry(), Clock.systemUTC()),
                 clock = Clock.systemUTC(),
-                properties = OutboxPublisherProperties(batchBytes = 65536),
+                properties = properties,
             )
 
-            assertEquals(1, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+            assertEquals(1, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO, properties))
             assertEquals(listOf(rows[1]), repository.remaining())
-            assertEquals(1, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+            assertEquals(1, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO, properties))
             assertEquals(emptyList<OutboxMessage>(), repository.remaining())
         }
     }

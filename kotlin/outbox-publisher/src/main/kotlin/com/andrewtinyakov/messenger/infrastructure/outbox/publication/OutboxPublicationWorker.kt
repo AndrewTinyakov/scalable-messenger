@@ -21,7 +21,6 @@ class OutboxPublicationWorker(
     @Volatile
     private var state: OutboxWorkerState = OutboxWorkerState.Stopped
 
-    @Volatile
     private var publications: RoomPublications? = null
 
     private val running: Boolean
@@ -54,7 +53,7 @@ class OutboxPublicationWorker(
 
     @PreDestroy
     fun stop() {
-        val thread = synchronized(this) {
+        val (thread, active) = synchronized(this) {
             when (val current = state) {
                 OutboxWorkerState.Stopped -> return
 
@@ -63,9 +62,9 @@ class OutboxPublicationWorker(
                 }
 
                 is OutboxWorkerState.Stopping -> current.thread
-            }
+            } to publications
         }
-        publications?.stop()
+        active?.stop()
         wakeup.signal()
         thread.join(properties.workerJoinTimeout)
         if (thread.isAlive) {
@@ -77,9 +76,11 @@ class OutboxPublicationWorker(
     private fun run() {
         val listener = OutboxWakeupListener(listenConnections, wakeup, properties)
         val publications = RoomPublications(properties, wakeup::signal)
-        this.publications = publications
-        if (!running) {
-            publications.stop()
+        synchronized(this) {
+            this.publications = publications
+            if (!running) {
+                publications.stop()
+            }
         }
         listener.start()
         try {
@@ -87,7 +88,9 @@ class OutboxPublicationWorker(
         } finally {
             listener.stop()
             publications.close(properties.workerJoinTimeout)
-            this.publications = null
+            synchronized(this) {
+                this.publications = null
+            }
         }
     }
 

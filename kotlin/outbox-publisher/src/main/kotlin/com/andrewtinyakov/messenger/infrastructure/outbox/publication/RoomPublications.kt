@@ -18,7 +18,7 @@ class RoomPublications(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val roomCapacity = properties.concurrency
     private val rowCapacity = minOf(properties.batchSize, properties.batchBytes / MAX_EVENT_BYTES)
-    private val refill = minOf(properties.refillRooms, rowCapacity, maxOf(1, roomCapacity / 2))
+    private val refill = minOf(properties.refillRooms, maxOf(1, roomCapacity / 2))
     private val lock = ReentrantLock()
     private val released = lock.newCondition()
     private var freeRooms = roomCapacity
@@ -35,7 +35,7 @@ class RoomPublications(
         } else {
             1
         }
-        while (!stopped && (freeRooms < wanted || freeRows < wanted)) {
+        while (!stopped && (freeRooms < wanted || freeRows < 1)) {
             released.await()
         }
         if (stopped) {

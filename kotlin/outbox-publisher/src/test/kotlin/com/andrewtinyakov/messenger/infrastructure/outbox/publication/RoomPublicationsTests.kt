@@ -64,6 +64,45 @@ class RoomPublicationsTests {
     }
 
     @Test
+    fun `a backlogged claim needs free rooms but only one free row`() {
+        val slowRoom = "user:slow-${newId()}"
+        val slow = List(3) {
+            outboxEvent(slowRoom)
+        }
+        val fast = outboxEvent("user:fast-${newId()}")
+        val next = outboxEvent("user:next-${newId()}")
+        val storage = MemoryOutbox(slow + fast + next)
+        val release = CountDownLatch(1)
+        val published = ConcurrentLinkedQueue<OutboxMessage>()
+        val properties = OutboxPublisherProperties(concurrency = 4, batchBytes = 4 * MAX_EVENT_BYTES)
+        val service = service(storage, properties) {
+            if (it.room == slowRoom) {
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            published.add(it)
+        }
+        RoomPublications(properties)
+            .use { publications ->
+                try {
+                    val first = service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO, publications)
+                    assertEquals(4, first.claimed)
+                    val second = CompletableFuture.supplyAsync {
+                        service.publishBatch(OutboxClaimTrigger.CONTINUED, Duration.ZERO, publications)
+                    }
+                        .get(2, TimeUnit.SECONDS)
+
+                    assertEquals(1, second.await())
+                    assertEquals(setOf(fast, next), published.toSet())
+                    release.countDown()
+                    assertEquals(4, first.await())
+                } finally {
+                    release.countDown()
+                }
+            }
+        assertTrue(storage.remaining().isEmpty())
+    }
+
+    @Test
     fun `a claim waits until a room slot is free`() {
         val slow = outboxEvent("user:slow-${newId()}")
         val later = outboxEvent("user:later-${newId()}")

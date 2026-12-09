@@ -6,6 +6,7 @@ import java.util.concurrent.CompletionException
 class OutboxBatch(
     val claimed: Int,
     private val completed: CompletableFuture<Int>,
+    val filled: Boolean = false,
 ) {
     fun await(): Int = runCatching {
         completed.join()

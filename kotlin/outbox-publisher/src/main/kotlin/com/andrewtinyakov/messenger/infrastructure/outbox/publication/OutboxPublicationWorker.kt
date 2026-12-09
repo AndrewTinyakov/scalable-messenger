@@ -101,13 +101,13 @@ class OutboxPublicationWorker(
         var idleWait = Duration.ZERO
         while (running) {
             runCatching {
-                var claimed: Int
+                var filled: Boolean
                 do {
                     wakeup.clear()
-                    claimed = outboxPublicationService.publishBatch(trigger, idleWait, publications).claimed
+                    filled = outboxPublicationService.publishBatch(trigger, idleWait, publications).filled
                     trigger = OutboxClaimTrigger.CONTINUED
                     idleWait = Duration.ZERO
-                } while (running && claimed > 0)
+                } while (running && filled)
                 if (running) {
                     val started = System.nanoTime()
                     trigger = if (wakeup.await(properties.pollInterval)) {

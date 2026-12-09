@@ -72,16 +72,20 @@ class OutboxPublicationService(
                 return OutboxBatch.EMPTY
             }
             val prepared = hydrate(rooms)
-            rooms.sumOf(List<OutboxMessage>::size) to publications.start(
-                reservation,
-                rooms.map { roomRows ->
-                    val preparedRows = roomRows.map {
-                        checkNotNull(prepared[it.id])
-                    }
-                    RoomTask(preparedRows.size) {
-                        publishClaimedRoom(preparedRows, deadline)
-                    }
-                },
+            ClaimStart(
+                rows = rooms.sumOf(List<OutboxMessage>::size),
+                filled = filled(reservation, rooms),
+                published = publications.start(
+                    reservation,
+                    claimed.map { room ->
+                        val preparedRows = room.messages.map {
+                            checkNotNull(prepared[it.id])
+                        }
+                        RoomTask(preparedRows.size, room.ordered) {
+                            publishClaimedRoom(preparedRows, deadline)
+                        }
+                    },
+                ),
             )
         }
             .getOrElse { error ->
@@ -89,10 +93,9 @@ class OutboxPublicationService(
                 metrics.batchFinished(sample, OutboxBatchOutcome.FAILED)
                 throw error
             }
-        val (claimed, published) = started
         return OutboxBatch(
-            claimed,
-            published.handle { rooms, error ->
+            started.rows,
+            started.published.handle { rooms, error ->
                 val result = if (error == null) {
                     summarize(rooms)
                 } else {
@@ -104,8 +107,19 @@ class OutboxPublicationService(
                 }
                 result.completed
             },
+            started.filled,
         )
     }
+
+    private fun filled(
+        reservation: RoomReservation,
+        rooms: List<List<OutboxMessage>>,
+    ): Boolean =
+        rooms.size >= reservation.rooms ||
+            rooms.sumOf(List<OutboxMessage>::size) >= reservation.rows ||
+            rooms.any {
+                it.size >= properties.roomBatchSize
+            }
 
     private fun workDeadline(): Long {
         val completionBudget = maxOf(MIN_COMPLETION_BUDGET, properties.publishTimeout.multipliedBy(2))

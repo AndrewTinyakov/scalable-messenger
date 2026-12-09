@@ -11,4 +11,7 @@ data class ClaimedRoom(
         get() = (anchors + tail).map {
             it.message
         }
+
+    val ordered: Boolean
+        get() = anchors.first().message.groupPublicationOrder != null
 }

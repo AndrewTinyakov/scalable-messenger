@@ -179,6 +179,69 @@ class RoomPublicationsTests {
     }
 
     @Test
+    fun `a claim that leaves its limits unfilled waits for a wakeup instead of claiming again`() {
+        val event = outboxEvent("user:test-${newId()}")
+        val storage = MemoryOutbox(listOf(event))
+        val claims = AtomicInteger()
+        val repository = object : OutboxClaimRepository by storage {
+            override fun claim(
+                now: OffsetDateTime,
+                limits: OutboxClaimLimits,
+                owner: String,
+                leaseUntil: OffsetDateTime,
+            ): List<ClaimedOutboxMessage> =
+                storage.claim(now, limits, owner, leaseUntil)
+                    .also {
+                        claims.incrementAndGet()
+                    }
+        }
+        val published = CountDownLatch(1)
+        val properties = OutboxPublisherProperties(pollInterval = Duration.ofSeconds(10))
+        val worker = OutboxPublicationWorker(
+            { throw SQLException("listen unavailable") },
+            service(repository, properties) {
+                published.countDown()
+            },
+            properties,
+        )
+        worker.start()
+        try {
+            assertTrue(published.await(2, TimeUnit.SECONDS))
+            Thread.sleep(300)
+
+            assertEquals(1, claims.get())
+        } finally {
+            worker.stop()
+        }
+        assertTrue(storage.remaining().isEmpty())
+    }
+
+    @Test
+    fun `a user room capped at the per-room limit is claimed again without a wakeup`() {
+        val room = "user:busy-${newId()}"
+        val rows = List(3) {
+            outboxEvent(room)
+        }
+        val storage = MemoryOutbox(rows)
+        val done = CountDownLatch(rows.size)
+        val properties = OutboxPublisherProperties(pollInterval = Duration.ofSeconds(10), roomBatchSize = 1)
+        val worker = OutboxPublicationWorker(
+            { throw SQLException("listen unavailable") },
+            service(storage, properties) {
+                done.countDown()
+            },
+            properties,
+        )
+        worker.start()
+        try {
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+        } finally {
+            worker.stop()
+        }
+        assertTrue(storage.remaining().isEmpty())
+    }
+
+    @Test
     fun `a row budget below the refill threshold keeps draining`() {
         val rows = List(6) {
             outboxEvent("user:test-${newId()}")

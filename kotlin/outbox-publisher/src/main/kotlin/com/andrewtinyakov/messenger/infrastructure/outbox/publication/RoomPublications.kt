@@ -88,7 +88,9 @@ class RoomPublications(
                         logger.error("Outbox room publication failed", error)
                     }
                     release(1, room.rows)
-                    roomFinished()
+                    if (room.ordered) {
+                        roomFinished()
+                    }
                 }
         }
         return CompletableFuture.allOf(*futures.toTypedArray())

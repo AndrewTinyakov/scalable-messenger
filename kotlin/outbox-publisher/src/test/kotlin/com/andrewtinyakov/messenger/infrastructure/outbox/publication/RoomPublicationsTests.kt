@@ -142,7 +142,7 @@ class RoomPublicationsTests {
             outboxEvent(room).copy(groupPublicationOrder = it.toLong() + 1)
         }
         val storage = MemoryOutbox(ordered)
-        val claims = AtomicInteger()
+        val followUp = CountDownLatch(2)
         val repository = object : OutboxClaimRepository by storage {
             override fun claim(
                 now: OffsetDateTime,
@@ -152,7 +152,7 @@ class RoomPublicationsTests {
             ): List<ClaimedOutboxMessage> =
                 storage.claim(now, limits, owner, leaseUntil)
                     .also {
-                        claims.incrementAndGet()
+                        followUp.countDown()
                     }
         }
         val published = ConcurrentLinkedQueue<OutboxMessage>()
@@ -162,9 +162,7 @@ class RoomPublicationsTests {
             { throw SQLException("listen unavailable") },
             service(repository, properties) {
                 if (it.id == ordered.first().id) {
-                    val deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos()
-                    while (claims.get() < 2 && System.nanoTime() < deadline) Thread.onSpinWait()
-                    check(claims.get() >= 2)
+                    check(followUp.await(2, TimeUnit.SECONDS))
                 }
                 published.add(it)
                 done.countDown()

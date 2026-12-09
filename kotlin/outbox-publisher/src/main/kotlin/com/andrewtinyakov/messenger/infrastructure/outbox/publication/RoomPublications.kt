@@ -113,33 +113,20 @@ class RoomPublications(
     ) {
         stop()
         executor.shutdown()
-        var interrupted = false
-        var forced = false
-        val deadline = System.nanoTime() + grace.toNanos()
-        while (!executor.isTerminated) {
-            runCatching {
-                if (forced) {
-                    executor.awaitTermination(1, TimeUnit.SECONDS)
-                } else {
-                    val remaining = deadline - System.nanoTime()
-                    if (remaining <= 0 || !executor.awaitTermination(remaining, TimeUnit.NANOSECONDS)) {
-                        executor.shutdownNow()
-                        forced = true
-                    }
+        val drained = runCatching {
+            executor.awaitTermination(grace.toNanos(), TimeUnit.NANOSECONDS)
+        }
+            .getOrElse { error ->
+                if (error !is InterruptedException) {
+                    throw error
                 }
+                Thread.currentThread().interrupt()
+                false
             }
-                .onFailure { error ->
-                    if (error !is InterruptedException) {
-                        throw error
-                    }
-                    interrupted = true
-                    executor.shutdownNow()
-                    forced = true
-                }
+        if (!drained) {
+            executor.shutdownNow()
         }
-        if (interrupted) {
-            Thread.currentThread().interrupt()
-        }
+        executor.close()
     }
 
     private fun release(

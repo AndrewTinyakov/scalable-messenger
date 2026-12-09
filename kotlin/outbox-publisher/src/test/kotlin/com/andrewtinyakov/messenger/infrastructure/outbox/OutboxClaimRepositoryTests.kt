@@ -294,7 +294,7 @@ class OutboxClaimRepositoryTests {
     }
 
     @Test
-    fun `a busy user room is capped per room so other rooms keep their heads`() {
+    fun `a busy user room is capped at the per-room row limit`() {
         val busy = "user:${newId()}"
         val other = "group:${newId()}"
         val rows = listOf(busy, busy, busy, busy, other)

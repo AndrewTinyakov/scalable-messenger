@@ -12,12 +12,13 @@ internal const val MAX_EVENT_BYTES = 65536
 data class OutboxPublisherProperties(
     @Name("poll-ms")
     val pollInterval: Duration = Duration.ofMillis(1000),
-    val batchSize: Int = 100,
+    val batchSize: Int = 500,
     @Name("lease-seconds")
     @DurationUnit(ChronoUnit.SECONDS)
     val lease: Duration = Duration.ofSeconds(30),
-    val concurrency: Int = 16,
-    val batchBytes: Int = 4194304,
+    val concurrency: Int = 64,
+    val refillRooms: Int = 16,
+    val batchBytes: Int = 33554432,
     @Name("publish-timeout-ms")
     val publishTimeout: Duration = Duration.ofMillis(1000),
     val roomBatchSize: Int = 16,
@@ -38,6 +39,9 @@ data class OutboxPublisherProperties(
         }
         require(concurrency in 1..64) {
             "Publisher concurrency must be between 1 and 64"
+        }
+        require(refillRooms > 0) {
+            "Publisher refill rooms must be positive"
         }
         require(roomBatchSize in 1..100) {
             "Room batch size must be between 1 and 100 events"

@@ -72,26 +72,30 @@ class OutboxPublicationWorker(
 
     private fun run() {
         val listener = OutboxWakeupListener(listenConnections, wakeup, properties)
+        val publications = RoomPublications(properties, wakeup::signal)
         listener.start()
         try {
-            claim()
+            claim(publications)
         } finally {
             listener.stop()
+            publications.close(properties.workerJoinTimeout)
         }
     }
 
-    private fun claim() {
+    private fun claim(
+        publications: RoomPublications,
+    ) {
         var trigger = OutboxClaimTrigger.STARTED
         var idleWait = Duration.ZERO
         while (running) {
             runCatching {
-                var published: Int
+                var claimed: Int
                 do {
                     wakeup.clear()
-                    published = outboxPublicationService.publishBatch(trigger, idleWait)
+                    claimed = outboxPublicationService.publishBatch(trigger, idleWait, publications).claimed
                     trigger = OutboxClaimTrigger.CONTINUED
                     idleWait = Duration.ZERO
-                } while (running && published > 0)
+                } while (running && claimed > 0)
                 if (running) {
                     val started = System.nanoTime()
                     trigger = if (wakeup.await(properties.pollInterval)) {

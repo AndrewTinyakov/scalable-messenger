@@ -17,6 +17,7 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetri
 import com.andrewtinyakov.messenger.infrastructure.outbox.outboxEvent
 import com.andrewtinyakov.messenger.infrastructure.outbox.outboxTransactions
 import com.andrewtinyakov.messenger.infrastructure.outbox.publication.OutboxPublicationService
+import com.andrewtinyakov.messenger.infrastructure.outbox.publication.publishAndWait
 import com.andrewtinyakov.messenger.infrastructure.redis.monitoring.PublicationHydrationMetrics
 import com.andrewtinyakov.messenger.message.repository.MessageRepository
 import com.andrewtinyakov.messenger.shared.id.newId
@@ -593,7 +594,7 @@ class RoomEventPublisherIntegrationTests {
                 properties = OutboxPublisherProperties(),
             )
 
-            assertEquals(0, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+            assertEquals(0, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
             assertEquals(rows, repository.remaining())
             val redis = StringRedisTemplate(factory)
             rows.forEach { row ->
@@ -628,7 +629,7 @@ class RoomEventPublisherIntegrationTests {
                 properties = OutboxPublisherProperties(),
             )
 
-            assertEquals(2, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+            assertEquals(2, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
             assertEquals(emptyList<OutboxMessage>(), repository.remaining())
             val redis = StringRedisTemplate(factory)
             rows.forEach { row ->
@@ -664,7 +665,7 @@ class RoomEventPublisherIntegrationTests {
                 properties = OutboxPublisherProperties(),
             )
 
-            assertEquals(16, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+            assertEquals(16, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
             val history = redis.opsForStream<String, String>().range("messenger:{$room}:stream", Range.unbounded())!!
             assertEquals(
                 ordered.map {
@@ -694,7 +695,7 @@ class RoomEventPublisherIntegrationTests {
                 properties = OutboxPublisherProperties(),
             )
 
-            assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+            assertEquals(1, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
             assertEquals(listOf(failed, later), repository.remaining())
             assertEquals(false, redis.hasKey("messenger:{${failed.room}}:stream"))
         }
@@ -714,9 +715,9 @@ class RoomEventPublisherIntegrationTests {
                 properties = OutboxPublisherProperties(batchBytes = 65536),
             )
 
-            assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+            assertEquals(1, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
             assertEquals(listOf(rows[1]), repository.remaining())
-            assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+            assertEquals(1, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
             assertEquals(emptyList<OutboxMessage>(), repository.remaining())
         }
     }
@@ -762,7 +763,7 @@ class RoomEventPublisherIntegrationTests {
 
             val before = System.nanoTime()
             try {
-                assertEquals(0, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+                assertEquals(0, service.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
                 assertTrue(System.nanoTime() - before < TimeUnit.MILLISECONDS.toNanos(750))
                 assertTrue(started.await(1, TimeUnit.SECONDS))
                 assertEquals(listOf(row), repository.remaining())

@@ -46,10 +46,12 @@ messenger:
       idle-ttl-seconds: 3600
   publisher:
     poll-ms: 1000
-    batch-size: 100
+    batch-size: 500
     lease-seconds: 30
-    concurrency: 16
-    batch-bytes: 4194304
+    concurrency: 64
+    refill-rooms: 16
+    room-batch-size: 16
+    batch-bytes: 33554432
     publish-timeout-ms: 1000
     listen-timeout: 5s
 management:

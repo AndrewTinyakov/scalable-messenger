@@ -45,6 +45,10 @@ histogram_quantile(0.99, sum by (le, room_kind, basis) (rate(messenger_outbox_cl
 max by (state) (max_over_time(messenger_outbox_backlog_state_rows{job="outbox-publisher"}[$w]))
 ```
 
+## Presence authorization
+
+`messenger_ws_presence_authorization_requests_total` counts gateway grouping decisions by `operation` and `result`. A `miss` creates a request group, `coalesced` joins an identical in-flight request, and `hit` adds a distinct session to an open roster batch. Compare the rate of these decisions with presence command queue wait and API gRPC call volume. Fallback to older APIs can produce extra unary calls during rollout. [Presence decision](adr/0007-gateway-owned-presence.md)
+
 ## Request-level capture
 
 Record send stages and outbox claims with JFR on the processors and publishers you need:

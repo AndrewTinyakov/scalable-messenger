@@ -196,6 +196,7 @@ func TestCountWaitingForAFeedLeavesTheBackgroundSlotFree(t *testing.T) {
 		carol.next(t)
 		hub.loseBucket(watchedBucket(t, hub, bad))
 		hub.Revalidate(bob)
+		time.Sleep(rosterBatchWindow)
 		synctest.Wait()
 		hub.Revalidate(carol)
 		synctest.Wait()
@@ -251,6 +252,7 @@ func TestQueuedCountRefreshGetsItsOwnRosterDeadline(t *testing.T) {
 		time.Sleep(2 * config.Timeout)
 		synctest.Wait()
 		hub.releaseBackground()
+		time.Sleep(rosterBatchWindow)
 		synctest.Wait()
 		auth.mu.Lock()
 		calls := auth.rosterCalls

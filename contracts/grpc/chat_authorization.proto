@@ -14,6 +14,7 @@ service ChatAuthorization {
   rpc AuthorizeGroups(AuthorizeGroupsRequest) returns (AuthorizeGroupsResponse);
   rpc PresenceVisibility(PresenceVisibilityRequest) returns (PresenceVisibilityResponse);
   rpc OnlineCountMembers(OnlineCountMembersRequest) returns (OnlineCountMembersResponse);
+  rpc BatchOnlineCountMembers(BatchOnlineCountMembersRequest) returns (BatchOnlineCountMembersResponse);
   rpc RecordLastSeen(RecordLastSeenRequest) returns (RecordLastSeenResponse);
 }
 
@@ -91,6 +92,17 @@ message OnlineCountMembersRequest {
 message OnlineCountMembersResponse {
   int32 member_count = 1;
   repeated string member_ids = 2;
+}
+
+message BatchOnlineCountMembersRequest {
+  repeated string session_ids = 1;
+  string chat_id = 2;
+  int32 limit = 3;
+}
+
+message BatchOnlineCountMembersResponse {
+  repeated string authorized_session_ids = 1;
+  OnlineCountMembersResponse roster = 2;
 }
 
 message LastSeen {

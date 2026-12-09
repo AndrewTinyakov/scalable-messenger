@@ -53,4 +53,5 @@
 - **Presence visibility** is the level at which a viewer may observe another account's presence.
 - **Gateway authorization** checks sessions, group membership and presence visibility against the SQL primary through gRPC.
 - **Presence watch** is a connection's set of subjects whose presence it requests.
+- **Group roster** is the group member list used to compute online counts. Each session must be authorized before it can use the roster.
 - **Group online count** is the number of online group members whose presence the viewer may see.

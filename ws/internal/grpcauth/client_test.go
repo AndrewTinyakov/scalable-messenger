@@ -41,6 +41,7 @@ type authorizationServer struct {
 	batches   []int
 
 	channelResponse []string
+	rosterResponse  *authorization.BatchOnlineCountMembersResponse
 }
 
 func (s *authorizationServer) validate(ctx context.Context, sessionID string) error {
@@ -120,6 +121,56 @@ func (s *authorizationServer) PresenceVisibility(ctx context.Context, request *a
 		response.Subjects = append(response.Subjects, &authorization.SubjectVisibility{UserId: id, Level: authorization.PresenceLevel_PRESENCE_LEVEL_FULL})
 	}
 	return response, nil
+}
+
+func (s *authorizationServer) BatchOnlineCountMembers(ctx context.Context, request *authorization.BatchOnlineCountMembersRequest) (*authorization.BatchOnlineCountMembersResponse, error) {
+	if s.rosterResponse == nil {
+		return nil, status.Error(codes.Unimplemented, "batch online count unavailable")
+	}
+	if len(request.GetSessionIds()) != 2 || request.GetChatId() != "01ARZ3NDEKTSV4RRFFQ69G5FAV" || request.GetLimit() != 10 {
+		return nil, status.Error(codes.InvalidArgument, "unexpected roster request")
+	}
+	if err := s.validate(ctx, request.GetSessionIds()[0]); err != nil {
+		return nil, err
+	}
+	return s.rosterResponse, nil
+}
+
+func TestBatchOnlineCountMembersBindsRosterToAuthorizedSessions(t *testing.T) {
+	member := strings.Repeat("a", 64)
+	stranger := strings.Repeat("b", 64)
+	memberID := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	roster := &authorization.OnlineCountMembersResponse{MemberCount: 1, MemberIds: []string{memberID}}
+	for _, test := range []struct {
+		name     string
+		response *authorization.BatchOnlineCountMembersResponse
+		wantErr  bool
+	}{
+		{"authorized subset", &authorization.BatchOnlineCountMembersResponse{AuthorizedSessionIds: []string{member}, Roster: roster}, false},
+		{"unexpected session", &authorization.BatchOnlineCountMembersResponse{AuthorizedSessionIds: []string{strings.Repeat("c", 64)}, Roster: roster}, true},
+		{"duplicate session", &authorization.BatchOnlineCountMembersResponse{AuthorizedSessionIds: []string{member, member}, Roster: roster}, true},
+		{"legacy API", nil, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service := &authorizationServer{t: t, sessionID: member, rosterResponse: test.response}
+			address, config := startAuthorizationServer(t, newCA(t), service)
+			client, err := grpcauth.New(address, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			results, err := client.BatchOnlineCountMembers(ctx, []string{member, stranger}, memberID, 10)
+			if test.wantErr {
+				if err == nil || len(results) != 0 || (test.response == nil && !errors.Is(err, grpcauth.ErrOnlineCountBatchUnsupported)) {
+					t.Fatalf("results=%v error=%v", results, err)
+				}
+			} else if err != nil || len(results) != 1 || results[member].Total != 1 || !reflect.DeepEqual(results[member].Members, []string{memberID}) {
+				t.Fatalf("results=%v error=%v", results, err)
+			}
+		})
+	}
 }
 
 func TestPresenceVisibilitySplitsLargeWatchSets(t *testing.T) {

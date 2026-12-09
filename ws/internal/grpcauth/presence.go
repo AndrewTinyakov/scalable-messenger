@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	authorization "messenger/ws/internal/generated/grpc"
+	"messenger/ws/internal/protocol"
 )
 
 type PresenceLevel uint8
@@ -31,6 +32,15 @@ type LastSeen struct {
 }
 
 const presenceBatch = 200
+
+const OnlineCountBatchSize = 32
+
+var ErrOnlineCountBatchUnsupported = errors.New("batch online count is unsupported")
+
+type OnlineCountRoster struct {
+	Total   int
+	Members []string
+}
 
 func (c *Client) PresenceVisibility(ctx context.Context, sessionID string, userIDs []string) (map[string]Visibility, error) {
 	result := make(map[string]Visibility, len(userIDs))
@@ -82,11 +92,54 @@ func (c *Client) OnlineCountMembers(ctx context.Context, sessionID, chatID strin
 		}
 		return 0, nil, fmt.Errorf("online count members: %w", err)
 	}
-	members := response.GetMemberIds()
-	if response.GetMemberCount() < 1 || len(members) > limit || (len(members) > 0 && len(members) != int(response.GetMemberCount())) {
-		return 0, nil, errors.New("invalid online count members response")
+	roster, err := decodeOnlineCountRoster(response, limit)
+	return roster.Total, roster.Members, err
+}
+
+func (c *Client) BatchOnlineCountMembers(ctx context.Context, sessions []string, chatID string, limit int) (map[string]OnlineCountRoster, error) {
+	response, err := c.service.BatchOnlineCountMembers(ctx, &authorization.BatchOnlineCountMembersRequest{SessionIds: sessions, ChatId: chatID, Limit: int32(limit)})
+	if status.Code(err) == codes.Unimplemented {
+		return nil, ErrOnlineCountBatchUnsupported
 	}
-	return int(response.GetMemberCount()), members, nil
+	if err != nil {
+		return nil, fmt.Errorf("batch online count members: %w", err)
+	}
+	authorized := response.GetAuthorizedSessionIds()
+	if len(authorized) == 0 && response.GetRoster() == nil {
+		return nil, nil
+	}
+	roster, err := decodeOnlineCountRoster(response.GetRoster(), limit)
+	if err != nil || len(authorized) == 0 {
+		return nil, errors.New("invalid batch online count members response")
+	}
+	requested := make(map[string]bool, len(sessions))
+	for _, session := range sessions {
+		requested[session] = true
+	}
+	result := make(map[string]OnlineCountRoster, len(sessions))
+	for _, session := range authorized {
+		if !requested[session] {
+			return nil, errors.New("invalid batch online count authorized session")
+		}
+		delete(requested, session)
+		result[session] = roster
+	}
+	return result, nil
+}
+
+func decodeOnlineCountRoster(response *authorization.OnlineCountMembersResponse, limit int) (OnlineCountRoster, error) {
+	total, members := int(response.GetMemberCount()), response.GetMemberIds()
+	if total < 1 || (total <= limit && len(members) != total) || (total > limit && len(members) != 0) {
+		return OnlineCountRoster{}, errors.New("invalid online count members response")
+	}
+	seen := make(map[string]bool, len(members))
+	for _, member := range members {
+		if !protocol.ValidULID(member) || seen[member] {
+			return OnlineCountRoster{}, errors.New("invalid online count member ID")
+		}
+		seen[member] = true
+	}
+	return OnlineCountRoster{Total: total, Members: members}, nil
 }
 
 func (c *Client) RecordLastSeen(ctx context.Context, entries []LastSeen) error {

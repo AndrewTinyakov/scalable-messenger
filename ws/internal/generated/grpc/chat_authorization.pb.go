@@ -733,6 +733,118 @@ func (x *OnlineCountMembersResponse) GetMemberIds() []string {
 	return nil
 }
 
+type BatchOnlineCountMembersRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionIds    []string               `protobuf:"bytes,1,rep,name=session_ids,json=sessionIds,proto3" json:"session_ids,omitempty"`
+	ChatId        string                 `protobuf:"bytes,2,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchOnlineCountMembersRequest) Reset() {
+	*x = BatchOnlineCountMembersRequest{}
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchOnlineCountMembersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchOnlineCountMembersRequest) ProtoMessage() {}
+
+func (x *BatchOnlineCountMembersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchOnlineCountMembersRequest.ProtoReflect.Descriptor instead.
+func (*BatchOnlineCountMembersRequest) Descriptor() ([]byte, []int) {
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *BatchOnlineCountMembersRequest) GetSessionIds() []string {
+	if x != nil {
+		return x.SessionIds
+	}
+	return nil
+}
+
+func (x *BatchOnlineCountMembersRequest) GetChatId() string {
+	if x != nil {
+		return x.ChatId
+	}
+	return ""
+}
+
+func (x *BatchOnlineCountMembersRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type BatchOnlineCountMembersResponse struct {
+	state                protoimpl.MessageState      `protogen:"open.v1"`
+	AuthorizedSessionIds []string                    `protobuf:"bytes,1,rep,name=authorized_session_ids,json=authorizedSessionIds,proto3" json:"authorized_session_ids,omitempty"`
+	Roster               *OnlineCountMembersResponse `protobuf:"bytes,2,opt,name=roster,proto3" json:"roster,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *BatchOnlineCountMembersResponse) Reset() {
+	*x = BatchOnlineCountMembersResponse{}
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchOnlineCountMembersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchOnlineCountMembersResponse) ProtoMessage() {}
+
+func (x *BatchOnlineCountMembersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchOnlineCountMembersResponse.ProtoReflect.Descriptor instead.
+func (*BatchOnlineCountMembersResponse) Descriptor() ([]byte, []int) {
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *BatchOnlineCountMembersResponse) GetAuthorizedSessionIds() []string {
+	if x != nil {
+		return x.AuthorizedSessionIds
+	}
+	return nil
+}
+
+func (x *BatchOnlineCountMembersResponse) GetRoster() *OnlineCountMembersResponse {
+	if x != nil {
+		return x.Roster
+	}
+	return nil
+}
+
 type LastSeen struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
@@ -743,7 +855,7 @@ type LastSeen struct {
 
 func (x *LastSeen) Reset() {
 	*x = LastSeen{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[13]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -755,7 +867,7 @@ func (x *LastSeen) String() string {
 func (*LastSeen) ProtoMessage() {}
 
 func (x *LastSeen) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[13]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -768,7 +880,7 @@ func (x *LastSeen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LastSeen.ProtoReflect.Descriptor instead.
 func (*LastSeen) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{13}
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *LastSeen) GetUserId() string {
@@ -794,7 +906,7 @@ type RecordLastSeenRequest struct {
 
 func (x *RecordLastSeenRequest) Reset() {
 	*x = RecordLastSeenRequest{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[14]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -806,7 +918,7 @@ func (x *RecordLastSeenRequest) String() string {
 func (*RecordLastSeenRequest) ProtoMessage() {}
 
 func (x *RecordLastSeenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[14]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -819,7 +931,7 @@ func (x *RecordLastSeenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordLastSeenRequest.ProtoReflect.Descriptor instead.
 func (*RecordLastSeenRequest) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{14}
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RecordLastSeenRequest) GetEntries() []*LastSeen {
@@ -837,7 +949,7 @@ type RecordLastSeenResponse struct {
 
 func (x *RecordLastSeenResponse) Reset() {
 	*x = RecordLastSeenResponse{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[15]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -849,7 +961,7 @@ func (x *RecordLastSeenResponse) String() string {
 func (*RecordLastSeenResponse) ProtoMessage() {}
 
 func (x *RecordLastSeenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[15]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -862,7 +974,7 @@ func (x *RecordLastSeenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordLastSeenResponse.ProtoReflect.Descriptor instead.
 func (*RecordLastSeenResponse) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{15}
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{17}
 }
 
 type AuthorizeChannelsRequest struct {
@@ -875,7 +987,7 @@ type AuthorizeChannelsRequest struct {
 
 func (x *AuthorizeChannelsRequest) Reset() {
 	*x = AuthorizeChannelsRequest{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[16]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -887,7 +999,7 @@ func (x *AuthorizeChannelsRequest) String() string {
 func (*AuthorizeChannelsRequest) ProtoMessage() {}
 
 func (x *AuthorizeChannelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[16]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -900,7 +1012,7 @@ func (x *AuthorizeChannelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizeChannelsRequest.ProtoReflect.Descriptor instead.
 func (*AuthorizeChannelsRequest) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{16}
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *AuthorizeChannelsRequest) GetSessionId() string {
@@ -926,7 +1038,7 @@ type AuthorizeChannelsResponse struct {
 
 func (x *AuthorizeChannelsResponse) Reset() {
 	*x = AuthorizeChannelsResponse{}
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[17]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -938,7 +1050,7 @@ func (x *AuthorizeChannelsResponse) String() string {
 func (*AuthorizeChannelsResponse) ProtoMessage() {}
 
 func (x *AuthorizeChannelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[17]
+	mi := &file_contracts_grpc_chat_authorization_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -951,7 +1063,7 @@ func (x *AuthorizeChannelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizeChannelsResponse.ProtoReflect.Descriptor instead.
 func (*AuthorizeChannelsResponse) Descriptor() ([]byte, []int) {
-	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{17}
+	return file_contracts_grpc_chat_authorization_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *AuthorizeChannelsResponse) GetAuthorizedChannels() []string {
@@ -1010,7 +1122,15 @@ const file_contracts_grpc_chat_authorization_proto_rawDesc = "" +
 	"\x1aOnlineCountMembersResponse\x12!\n" +
 	"\fmember_count\x18\x01 \x01(\x05R\vmemberCount\x12\x1d\n" +
 	"\n" +
-	"member_ids\x18\x02 \x03(\tR\tmemberIds\"E\n" +
+	"member_ids\x18\x02 \x03(\tR\tmemberIds\"p\n" +
+	"\x1eBatchOnlineCountMembersRequest\x12\x1f\n" +
+	"\vsession_ids\x18\x01 \x03(\tR\n" +
+	"sessionIds\x12\x17\n" +
+	"\achat_id\x18\x02 \x01(\tR\x06chatId\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"\xa7\x01\n" +
+	"\x1fBatchOnlineCountMembersResponse\x124\n" +
+	"\x16authorized_session_ids\x18\x01 \x03(\tR\x14authorizedSessionIds\x12N\n" +
+	"\x06roster\x18\x02 \x01(\v26.messenger.authorization.v1.OnlineCountMembersResponseR\x06roster\"E\n" +
 	"\bLastSeen\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12 \n" +
 	"\fseen_unix_ms\x18\x02 \x01(\x03R\n" +
@@ -1028,7 +1148,7 @@ const file_contracts_grpc_chat_authorization_proto_rawDesc = "" +
 	"\x1aPRESENCE_LEVEL_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13PRESENCE_LEVEL_NONE\x10\x01\x12\x19\n" +
 	"\x15PRESENCE_LEVEL_COARSE\x10\x02\x12\x17\n" +
-	"\x13PRESENCE_LEVEL_FULL\x10\x032\x8b\b\n" +
+	"\x13PRESENCE_LEVEL_FULL\x10\x032\xa0\t\n" +
 	"\x11ChatAuthorization\x12\x80\x01\n" +
 	"\x11AuthorizeChannels\x124.messenger.authorization.v1.AuthorizeChannelsRequest\x1a5.messenger.authorization.v1.AuthorizeChannelsResponse\x12z\n" +
 	"\x0fValidateSession\x122.messenger.authorization.v1.ValidateSessionRequest\x1a3.messenger.authorization.v1.ValidateSessionResponse\x12}\n" +
@@ -1036,7 +1156,8 @@ const file_contracts_grpc_chat_authorization_proto_rawDesc = "" +
 	"\x0eAuthorizeGroup\x121.messenger.authorization.v1.AuthorizeGroupRequest\x1a2.messenger.authorization.v1.AuthorizeGroupResponse\x12z\n" +
 	"\x0fAuthorizeGroups\x122.messenger.authorization.v1.AuthorizeGroupsRequest\x1a3.messenger.authorization.v1.AuthorizeGroupsResponse\x12\x83\x01\n" +
 	"\x12PresenceVisibility\x125.messenger.authorization.v1.PresenceVisibilityRequest\x1a6.messenger.authorization.v1.PresenceVisibilityResponse\x12\x83\x01\n" +
-	"\x12OnlineCountMembers\x125.messenger.authorization.v1.OnlineCountMembersRequest\x1a6.messenger.authorization.v1.OnlineCountMembersResponse\x12w\n" +
+	"\x12OnlineCountMembers\x125.messenger.authorization.v1.OnlineCountMembersRequest\x1a6.messenger.authorization.v1.OnlineCountMembersResponse\x12\x92\x01\n" +
+	"\x17BatchOnlineCountMembers\x12:.messenger.authorization.v1.BatchOnlineCountMembersRequest\x1a;.messenger.authorization.v1.BatchOnlineCountMembersResponse\x12w\n" +
 	"\x0eRecordLastSeen\x121.messenger.authorization.v1.RecordLastSeenRequest\x1a2.messenger.authorization.v1.RecordLastSeenResponseBc\n" +
 	"+com.andrewtinyakov.messenger.generated.grpcP\x01Z2messenger/ws/internal/generated/grpc;authorizationb\x06proto3"
 
@@ -1053,54 +1174,59 @@ func file_contracts_grpc_chat_authorization_proto_rawDescGZIP() []byte {
 }
 
 var file_contracts_grpc_chat_authorization_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_contracts_grpc_chat_authorization_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_contracts_grpc_chat_authorization_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_contracts_grpc_chat_authorization_proto_goTypes = []any{
-	(PresenceLevel)(0),                 // 0: messenger.authorization.v1.PresenceLevel
-	(*ValidateSessionRequest)(nil),     // 1: messenger.authorization.v1.ValidateSessionRequest
-	(*ValidateSessionResponse)(nil),    // 2: messenger.authorization.v1.ValidateSessionResponse
-	(*ValidateSessionsRequest)(nil),    // 3: messenger.authorization.v1.ValidateSessionsRequest
-	(*ValidateSessionsResponse)(nil),   // 4: messenger.authorization.v1.ValidateSessionsResponse
-	(*AuthorizeGroupRequest)(nil),      // 5: messenger.authorization.v1.AuthorizeGroupRequest
-	(*AuthorizeGroupResponse)(nil),     // 6: messenger.authorization.v1.AuthorizeGroupResponse
-	(*AuthorizeGroupsRequest)(nil),     // 7: messenger.authorization.v1.AuthorizeGroupsRequest
-	(*AuthorizeGroupsResponse)(nil),    // 8: messenger.authorization.v1.AuthorizeGroupsResponse
-	(*PresenceVisibilityRequest)(nil),  // 9: messenger.authorization.v1.PresenceVisibilityRequest
-	(*SubjectVisibility)(nil),          // 10: messenger.authorization.v1.SubjectVisibility
-	(*PresenceVisibilityResponse)(nil), // 11: messenger.authorization.v1.PresenceVisibilityResponse
-	(*OnlineCountMembersRequest)(nil),  // 12: messenger.authorization.v1.OnlineCountMembersRequest
-	(*OnlineCountMembersResponse)(nil), // 13: messenger.authorization.v1.OnlineCountMembersResponse
-	(*LastSeen)(nil),                   // 14: messenger.authorization.v1.LastSeen
-	(*RecordLastSeenRequest)(nil),      // 15: messenger.authorization.v1.RecordLastSeenRequest
-	(*RecordLastSeenResponse)(nil),     // 16: messenger.authorization.v1.RecordLastSeenResponse
-	(*AuthorizeChannelsRequest)(nil),   // 17: messenger.authorization.v1.AuthorizeChannelsRequest
-	(*AuthorizeChannelsResponse)(nil),  // 18: messenger.authorization.v1.AuthorizeChannelsResponse
+	(PresenceLevel)(0),                      // 0: messenger.authorization.v1.PresenceLevel
+	(*ValidateSessionRequest)(nil),          // 1: messenger.authorization.v1.ValidateSessionRequest
+	(*ValidateSessionResponse)(nil),         // 2: messenger.authorization.v1.ValidateSessionResponse
+	(*ValidateSessionsRequest)(nil),         // 3: messenger.authorization.v1.ValidateSessionsRequest
+	(*ValidateSessionsResponse)(nil),        // 4: messenger.authorization.v1.ValidateSessionsResponse
+	(*AuthorizeGroupRequest)(nil),           // 5: messenger.authorization.v1.AuthorizeGroupRequest
+	(*AuthorizeGroupResponse)(nil),          // 6: messenger.authorization.v1.AuthorizeGroupResponse
+	(*AuthorizeGroupsRequest)(nil),          // 7: messenger.authorization.v1.AuthorizeGroupsRequest
+	(*AuthorizeGroupsResponse)(nil),         // 8: messenger.authorization.v1.AuthorizeGroupsResponse
+	(*PresenceVisibilityRequest)(nil),       // 9: messenger.authorization.v1.PresenceVisibilityRequest
+	(*SubjectVisibility)(nil),               // 10: messenger.authorization.v1.SubjectVisibility
+	(*PresenceVisibilityResponse)(nil),      // 11: messenger.authorization.v1.PresenceVisibilityResponse
+	(*OnlineCountMembersRequest)(nil),       // 12: messenger.authorization.v1.OnlineCountMembersRequest
+	(*OnlineCountMembersResponse)(nil),      // 13: messenger.authorization.v1.OnlineCountMembersResponse
+	(*BatchOnlineCountMembersRequest)(nil),  // 14: messenger.authorization.v1.BatchOnlineCountMembersRequest
+	(*BatchOnlineCountMembersResponse)(nil), // 15: messenger.authorization.v1.BatchOnlineCountMembersResponse
+	(*LastSeen)(nil),                        // 16: messenger.authorization.v1.LastSeen
+	(*RecordLastSeenRequest)(nil),           // 17: messenger.authorization.v1.RecordLastSeenRequest
+	(*RecordLastSeenResponse)(nil),          // 18: messenger.authorization.v1.RecordLastSeenResponse
+	(*AuthorizeChannelsRequest)(nil),        // 19: messenger.authorization.v1.AuthorizeChannelsRequest
+	(*AuthorizeChannelsResponse)(nil),       // 20: messenger.authorization.v1.AuthorizeChannelsResponse
 }
 var file_contracts_grpc_chat_authorization_proto_depIdxs = []int32{
 	2,  // 0: messenger.authorization.v1.ValidateSessionsResponse.sessions:type_name -> messenger.authorization.v1.ValidateSessionResponse
 	0,  // 1: messenger.authorization.v1.SubjectVisibility.level:type_name -> messenger.authorization.v1.PresenceLevel
 	10, // 2: messenger.authorization.v1.PresenceVisibilityResponse.subjects:type_name -> messenger.authorization.v1.SubjectVisibility
-	14, // 3: messenger.authorization.v1.RecordLastSeenRequest.entries:type_name -> messenger.authorization.v1.LastSeen
-	17, // 4: messenger.authorization.v1.ChatAuthorization.AuthorizeChannels:input_type -> messenger.authorization.v1.AuthorizeChannelsRequest
-	1,  // 5: messenger.authorization.v1.ChatAuthorization.ValidateSession:input_type -> messenger.authorization.v1.ValidateSessionRequest
-	3,  // 6: messenger.authorization.v1.ChatAuthorization.ValidateSessions:input_type -> messenger.authorization.v1.ValidateSessionsRequest
-	5,  // 7: messenger.authorization.v1.ChatAuthorization.AuthorizeGroup:input_type -> messenger.authorization.v1.AuthorizeGroupRequest
-	7,  // 8: messenger.authorization.v1.ChatAuthorization.AuthorizeGroups:input_type -> messenger.authorization.v1.AuthorizeGroupsRequest
-	9,  // 9: messenger.authorization.v1.ChatAuthorization.PresenceVisibility:input_type -> messenger.authorization.v1.PresenceVisibilityRequest
-	12, // 10: messenger.authorization.v1.ChatAuthorization.OnlineCountMembers:input_type -> messenger.authorization.v1.OnlineCountMembersRequest
-	15, // 11: messenger.authorization.v1.ChatAuthorization.RecordLastSeen:input_type -> messenger.authorization.v1.RecordLastSeenRequest
-	18, // 12: messenger.authorization.v1.ChatAuthorization.AuthorizeChannels:output_type -> messenger.authorization.v1.AuthorizeChannelsResponse
-	2,  // 13: messenger.authorization.v1.ChatAuthorization.ValidateSession:output_type -> messenger.authorization.v1.ValidateSessionResponse
-	4,  // 14: messenger.authorization.v1.ChatAuthorization.ValidateSessions:output_type -> messenger.authorization.v1.ValidateSessionsResponse
-	6,  // 15: messenger.authorization.v1.ChatAuthorization.AuthorizeGroup:output_type -> messenger.authorization.v1.AuthorizeGroupResponse
-	8,  // 16: messenger.authorization.v1.ChatAuthorization.AuthorizeGroups:output_type -> messenger.authorization.v1.AuthorizeGroupsResponse
-	11, // 17: messenger.authorization.v1.ChatAuthorization.PresenceVisibility:output_type -> messenger.authorization.v1.PresenceVisibilityResponse
-	13, // 18: messenger.authorization.v1.ChatAuthorization.OnlineCountMembers:output_type -> messenger.authorization.v1.OnlineCountMembersResponse
-	16, // 19: messenger.authorization.v1.ChatAuthorization.RecordLastSeen:output_type -> messenger.authorization.v1.RecordLastSeenResponse
-	12, // [12:20] is the sub-list for method output_type
-	4,  // [4:12] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	13, // 3: messenger.authorization.v1.BatchOnlineCountMembersResponse.roster:type_name -> messenger.authorization.v1.OnlineCountMembersResponse
+	16, // 4: messenger.authorization.v1.RecordLastSeenRequest.entries:type_name -> messenger.authorization.v1.LastSeen
+	19, // 5: messenger.authorization.v1.ChatAuthorization.AuthorizeChannels:input_type -> messenger.authorization.v1.AuthorizeChannelsRequest
+	1,  // 6: messenger.authorization.v1.ChatAuthorization.ValidateSession:input_type -> messenger.authorization.v1.ValidateSessionRequest
+	3,  // 7: messenger.authorization.v1.ChatAuthorization.ValidateSessions:input_type -> messenger.authorization.v1.ValidateSessionsRequest
+	5,  // 8: messenger.authorization.v1.ChatAuthorization.AuthorizeGroup:input_type -> messenger.authorization.v1.AuthorizeGroupRequest
+	7,  // 9: messenger.authorization.v1.ChatAuthorization.AuthorizeGroups:input_type -> messenger.authorization.v1.AuthorizeGroupsRequest
+	9,  // 10: messenger.authorization.v1.ChatAuthorization.PresenceVisibility:input_type -> messenger.authorization.v1.PresenceVisibilityRequest
+	12, // 11: messenger.authorization.v1.ChatAuthorization.OnlineCountMembers:input_type -> messenger.authorization.v1.OnlineCountMembersRequest
+	14, // 12: messenger.authorization.v1.ChatAuthorization.BatchOnlineCountMembers:input_type -> messenger.authorization.v1.BatchOnlineCountMembersRequest
+	17, // 13: messenger.authorization.v1.ChatAuthorization.RecordLastSeen:input_type -> messenger.authorization.v1.RecordLastSeenRequest
+	20, // 14: messenger.authorization.v1.ChatAuthorization.AuthorizeChannels:output_type -> messenger.authorization.v1.AuthorizeChannelsResponse
+	2,  // 15: messenger.authorization.v1.ChatAuthorization.ValidateSession:output_type -> messenger.authorization.v1.ValidateSessionResponse
+	4,  // 16: messenger.authorization.v1.ChatAuthorization.ValidateSessions:output_type -> messenger.authorization.v1.ValidateSessionsResponse
+	6,  // 17: messenger.authorization.v1.ChatAuthorization.AuthorizeGroup:output_type -> messenger.authorization.v1.AuthorizeGroupResponse
+	8,  // 18: messenger.authorization.v1.ChatAuthorization.AuthorizeGroups:output_type -> messenger.authorization.v1.AuthorizeGroupsResponse
+	11, // 19: messenger.authorization.v1.ChatAuthorization.PresenceVisibility:output_type -> messenger.authorization.v1.PresenceVisibilityResponse
+	13, // 20: messenger.authorization.v1.ChatAuthorization.OnlineCountMembers:output_type -> messenger.authorization.v1.OnlineCountMembersResponse
+	15, // 21: messenger.authorization.v1.ChatAuthorization.BatchOnlineCountMembers:output_type -> messenger.authorization.v1.BatchOnlineCountMembersResponse
+	18, // 22: messenger.authorization.v1.ChatAuthorization.RecordLastSeen:output_type -> messenger.authorization.v1.RecordLastSeenResponse
+	14, // [14:23] is the sub-list for method output_type
+	5,  // [5:14] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_contracts_grpc_chat_authorization_proto_init() }
@@ -1114,7 +1240,7 @@ func file_contracts_grpc_chat_authorization_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_contracts_grpc_chat_authorization_proto_rawDesc), len(file_contracts_grpc_chat_authorization_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   18,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

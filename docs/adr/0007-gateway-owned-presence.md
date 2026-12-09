@@ -18,6 +18,10 @@ Authorize viewer-subject pairs independently of any one chat. Coarse visibility 
 
 Subscribe to the bucket before authorizing a watch so later revocations can fence in-flight results. A membership change rechecks affected pairs because another shared chat can still grant access. During a feed outage a lost revocation relies on grant expiry. An online count also has a roster discovery window before the gateway knows which buckets to subscribe to. Membership events and expiry repair missed revocations there. [Revocation tests](../../ws/internal/presence/revocation_test.go)
 
+Share in-flight visibility checks for the same session and subject set. Collect online count requests for the same chat for up to 2 ms or 32 distinct sessions. The API checks every session and its group membership and reads one roster in the same SQL statement. A group stream lease can outlive a missed removal, so it cannot authorize an online count. Older APIs use individual roster calls during rollout. [API authorization tests](../../kotlin/api/src/test/kotlin/com/andrewtinyakov/messenger/ws/grpc/PresenceTests.kt)
+
+The gateway keeps no completed authorization results for reuse. A shared call has at most `WS_API_TIMEOUT` from the first request, 3 seconds by default. Observed revocations and revalidations separate new checks from older calls. New watches and background renewals also use separate calls so an older renewal cannot answer a new watch. [Gateway authorization tests](../../ws/internal/presence/authorization_test.go)
+
 Share snapshots and coalesce local deliveries to limit fanout for popular subjects. Reserve client watch space for headers and profiles, then fill it with member rows and sidebar peers, with visible peers first within the sidebar. Scope live group counts to small groups. Persist last seen separately so a brief visit can still be visible after Redis loses data.
 
 ## Rejected alternatives

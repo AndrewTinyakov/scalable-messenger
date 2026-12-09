@@ -7,6 +7,8 @@ import com.andrewtinyakov.messenger.chat.service.ChatMembershipService
 import com.andrewtinyakov.messenger.chat.service.ChatService
 import com.andrewtinyakov.messenger.deletion.model.DeletionScope
 import com.andrewtinyakov.messenger.deletion.service.DeletionService
+import com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest
+import com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse
 import com.andrewtinyakov.messenger.generated.grpc.LastSeen
 import com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersRequest
 import com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersResponse
@@ -284,6 +286,60 @@ class PresenceTests
         }
 
         @Test
+        fun `batch roster checks each viewer and reads the roster once`() {
+            val owner = credentials()
+            val member = credentials()
+            val removed = credentials()
+            val expired = credentials()
+            val revoked = credentials()
+            val invited = listOf(member, removed, expired, revoked)
+            val chat = chats.createGroup(
+                owner.session.userId,
+                "Batch count",
+                invited.map {
+                    it.session.userId
+                },
+            )
+            memberships.removeMember(ChatId(chat.id), owner.session.userId, removed.session.userId)
+            db.update(SESSIONS).set(SESSIONS.EXPIRES_AT, OffsetDateTime.now().minusHours(1))
+                .where(SESSIONS.TOKEN_HASH.eq(expired.session.sessionId.value)).execute()
+            authentication.logout(revoked.token)
+            val denied = listOf(removed, expired, revoked)
+                .map {
+                    it.session.sessionId.value
+                } + "0".repeat(64)
+            val allowed = listOf(owner, member)
+                .map {
+                    it.session.sessionId.value
+                }
+
+            val response = withSingleQuery {
+                batchOnlineCount(chat.id, allowed + denied)
+            }
+            assertEquals(allowed.toSet(), response.authorizedSessionIdsList.toSet())
+            assertEquals(4, response.roster.memberCount)
+            assertEquals(
+                listOf(owner, member, expired, revoked)
+                    .map {
+                        it.session.userId.value
+                    }.sorted(),
+                response.roster.memberIdsList,
+            )
+
+            val allDenied = withSingleQuery {
+                batchOnlineCount(chat.id, denied)
+            }
+            assertEquals(BatchOnlineCountMembersResponse.getDefaultInstance(), allDenied)
+            deletion.deleteChat(ChatId(chat.id), owner.session.userId, RequestId(chat.id), DeletionScope.EVERYONE)
+            assertEquals(
+                BatchOnlineCountMembersResponse.getDefaultInstance(),
+                withSingleQuery {
+                    batchOnlineCount(chat.id, allowed)
+                },
+            )
+        }
+
+        @Test
         fun `a shared direct chat grants visibility and is ineligible for the group roster`() {
             val viewer = credentials()
             val peer = credentials()
@@ -369,6 +425,17 @@ class PresenceTests
             OnlineCountMembersRequest.newBuilder().setSessionId(session).setChatId(chat).setLimit(limit).build(),
             observer,
         )
+
+        private fun batchOnlineCount(
+            chat: String,
+            sessions: List<String>,
+        ): BatchOnlineCountMembersResponse = RecordingObserver<BatchOnlineCountMembersResponse>()
+            .also {
+                authorization.batchOnlineCountMembers(
+                    BatchOnlineCountMembersRequest.newBuilder().setChatId(chat).setLimit(10).addAllSessionIds(sessions).build(),
+                    it,
+                )
+            }.require()
 
         private fun record(
             vararg entries: Pair<String, Instant>,

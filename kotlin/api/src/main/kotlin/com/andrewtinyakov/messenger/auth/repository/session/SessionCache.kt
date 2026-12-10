@@ -6,6 +6,7 @@ import com.andrewtinyakov.messenger.auth.model.AuthenticatedSession
 import com.andrewtinyakov.messenger.auth.model.SessionId
 import com.andrewtinyakov.messenger.auth.monitoring.SessionCacheMetrics
 import com.andrewtinyakov.messenger.auth.monitoring.SessionCacheOperation
+import com.andrewtinyakov.messenger.auth.monitoring.SessionFillOutcome
 import com.andrewtinyakov.messenger.shared.integration.DependencyUnavailableException
 import org.slf4j.LoggerFactory
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
@@ -40,36 +41,19 @@ class SessionCache(
         if (properties.ttl.isZero) {
             return null
         }
-        val replies = validationOperation(
-            SessionCacheOperation.LOOKUP,
-            Flux.fromIterable(sessionIds)
-                .flatMap { sessionId ->
-                    scripts.find(SessionCacheKeys.of(sessionId))
-                        .map {
-                            sessionId to it
-                        }
-                }
-                .collectMap({ it.first }, { it.second }),
-        ) ?: return null
+        val replies = lookUp(sessionIds) ?: return null
         val now = clock.instant()
         val sessions = replies.mapNotNull { (sessionId, reply) ->
-            if (reply !is SessionLookupReply.Found) {
-                return@mapNotNull null
-            }
-            val entry = codec.decode(reply.payload)
-            entry?.session?.takeIf {
-                it.sessionId == sessionId && entry.validUntil > now && it.expiresAt > now
-            }
+            cachedSession(sessionId, reply, now)
                 ?.let {
                     sessionId to it
                 }
         }.toMap()
         val fillAuthorities = replies.mapNotNull { (sessionId, reply) ->
-            when (reply) {
-                SessionLookupReply.Refused -> null
-                is SessionLookupReply.Miss -> sessionId to reply.authority
-                is SessionLookupReply.Found -> sessionId to reply.authority
-            }
+            reply.fillAuthority()
+                ?.let {
+                    sessionId to it
+                }
         }.toMap()
         return SessionCacheLookup(sessions, fillAuthorities)
     }
@@ -85,12 +69,10 @@ class SessionCache(
         }
         val fills = sessions.mapNotNull { session ->
             val authority = fillAuthorities[session.sessionId] ?: return@mapNotNull null
-            val deadline = minOf(readStartedAt.plus(jitteredTtl()), session.expiresAt.minus(SESSION_CLOCK_SKEW_ALLOWANCE))
-            if (deadline <= now) {
-                null
-            } else {
-                Triple(session, authority, deadline)
-            }
+            SessionFill(session, authority, fillDeadline(session, readStartedAt))
+                .takeIf {
+                    it.deadline > now
+                }
         }
         if (fills.isEmpty()) {
             return
@@ -98,18 +80,59 @@ class SessionCache(
         validationOperation(
             SessionCacheOperation.FILL,
             Flux.fromIterable(fills)
-                .flatMap { (session, authority, deadline) ->
-                    scripts.fill(
-                        keys = SessionCacheKeys.of(session.sessionId),
-                        authority = authority,
-                        deadline = deadline,
-                        payload = codec.encode(CachedSession(session, deadline)),
-                    )
-                }
+                .flatMap(::store)
                 .doOnNext(metrics::filled)
                 .then(Mono.just(true)),
         )
     }
+
+    private fun lookUp(
+        sessionIds: Collection<SessionId>,
+    ): Map<SessionId, SessionLookupReply>? = validationOperation(
+        SessionCacheOperation.LOOKUP,
+        Flux.fromIterable(sessionIds)
+            .flatMap { sessionId ->
+                scripts.find(SessionCacheKeys.of(sessionId))
+                    .map {
+                        sessionId to it
+                    }
+            }
+            .collectMap({ it.first }, { it.second }),
+    )
+
+    private fun cachedSession(
+        sessionId: SessionId,
+        reply: SessionLookupReply,
+        now: Instant,
+    ): AuthenticatedSession? {
+        if (reply !is SessionLookupReply.Found) {
+            return null
+        }
+        val entry = codec.decode(reply.payload)
+        return entry?.session?.takeIf {
+            it.sessionId == sessionId && entry.validUntil > now && it.expiresAt > now
+        }
+    }
+
+    private fun SessionLookupReply.fillAuthority(): RedisAuthority? = when (this) {
+        SessionLookupReply.Refused -> null
+        is SessionLookupReply.Miss -> authority
+        is SessionLookupReply.Found -> authority
+    }
+
+    private fun fillDeadline(
+        session: AuthenticatedSession,
+        readStartedAt: Instant,
+    ): Instant = minOf(readStartedAt.plus(jitteredTtl()), session.expiresAt.minus(SESSION_CLOCK_SKEW_ALLOWANCE))
+
+    private fun store(
+        fill: SessionFill,
+    ): Mono<SessionFillOutcome> = scripts.fill(
+        keys = SessionCacheKeys.of(fill.session.sessionId),
+        authority = fill.authority,
+        deadline = fill.deadline,
+        payload = codec.encode(CachedSession(fill.session, fill.deadline)),
+    )
 
     fun fenceRevokedSessions(
         sessionIds: Collection<SessionId>,

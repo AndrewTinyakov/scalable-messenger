@@ -27,6 +27,8 @@ type authorizationKey struct {
 	session string
 }
 
+type authorizationFetch[T any] func(ctx context.Context, sessions []string) (map[string]T, error)
+
 type authorizationBatch[T any] struct {
 	scope        authorizationScope
 	ctx          context.Context
@@ -65,7 +67,7 @@ func newAuthorizationPool[T any](ctx context.Context, timeout, window time.Durat
 	}
 }
 
-func (p *authorizationPool[T]) call(ctx context.Context, key authorizationKey, fetch func(context.Context, []string) (map[string]T, error)) (T, error) {
+func (p *authorizationPool[T]) call(ctx context.Context, key authorizationKey, fetch authorizationFetch[T]) (T, error) {
 	var zero T
 	batch, err := p.join(ctx, key, fetch)
 	if err != nil {
@@ -83,7 +85,7 @@ func (p *authorizationPool[T]) call(ctx context.Context, key authorizationKey, f
 	}
 }
 
-func (p *authorizationPool[T]) join(ctx context.Context, key authorizationKey, fetch func(context.Context, []string) (map[string]T, error)) (*authorizationBatch[T], error) {
+func (p *authorizationPool[T]) join(ctx context.Context, key authorizationKey, fetch authorizationFetch[T]) (*authorizationBatch[T], error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -92,34 +94,22 @@ func (p *authorizationPool[T]) join(ctx context.Context, key authorizationKey, f
 	if err := p.ctx.Err(); err != nil {
 		return nil, err
 	}
-	if batch := p.active[key]; batch != nil && batch.ctx.Err() == nil {
+	if batch := p.activeLocked(key); batch != nil {
 		batch.sessions[key.session]++
 		batch.waiters++
 		p.metrics.RecordPresenceAuthorization(p.operation, monitoring.PresenceAuthorizationCoalesced)
 		return batch, nil
 	}
-	batch := p.open[key.authorizationScope]
-	if batch != nil && (batch.ctx.Err() != nil || !time.Now().Before(batch.collectUntil)) {
-		batch = nil
-	}
+	batch := p.collectingLocked(key.authorizationScope)
 	bytes := len(key.key) + len(key.session)
-	var reserved bool
-	if batch != nil {
-		_, reserved = batch.sessions[key.session]
-	}
-	if !reserved && (p.items >= maxPresenceAuthorizationItems || bytes > maxPresenceAuthorizationBytes-p.bytes) {
+	reserved := batch != nil && batch.includes(key.session)
+	if !reserved && !p.fitsLocked(bytes) {
 		return nil, errPresenceAuthorizationCapacity
 	}
 	result := monitoring.PresenceAuthorizationHit
 	if batch == nil {
 		result = monitoring.PresenceAuthorizationMiss
-		dependencyCtx, cancel := context.WithTimeout(p.ctx, p.timeout)
-		batch = &authorizationBatch[T]{
-			scope: key.authorizationScope, ctx: dependencyCtx, cancel: cancel,
-			ready: make(chan struct{}), done: make(chan struct{}), sessions: make(map[string]int), collectUntil: time.Now().Add(p.window),
-		}
-		p.open[key.authorizationScope] = batch
-		p.wg.Go(func() { p.run(batch, fetch) })
+		batch = p.startLocked(key.authorizationScope, fetch)
 	}
 	if !reserved {
 		p.items++
@@ -137,6 +127,36 @@ func (p *authorizationPool[T]) join(ctx context.Context, key authorizationKey, f
 	return batch, nil
 }
 
+func (p *authorizationPool[T]) activeLocked(key authorizationKey) *authorizationBatch[T] {
+	if batch := p.active[key]; batch != nil && batch.ctx.Err() == nil {
+		return batch
+	}
+	return nil
+}
+
+func (p *authorizationPool[T]) collectingLocked(scope authorizationScope) *authorizationBatch[T] {
+	batch := p.open[scope]
+	if batch == nil || batch.ctx.Err() != nil || !time.Now().Before(batch.collectUntil) {
+		return nil
+	}
+	return batch
+}
+
+func (p *authorizationPool[T]) fitsLocked(bytes int) bool {
+	return p.items < maxPresenceAuthorizationItems && bytes <= maxPresenceAuthorizationBytes-p.bytes
+}
+
+func (p *authorizationPool[T]) startLocked(scope authorizationScope, fetch authorizationFetch[T]) *authorizationBatch[T] {
+	dependencyCtx, cancel := context.WithTimeout(p.ctx, p.timeout)
+	batch := &authorizationBatch[T]{
+		scope: scope, ctx: dependencyCtx, cancel: cancel,
+		ready: make(chan struct{}), done: make(chan struct{}), sessions: make(map[string]int), collectUntil: time.Now().Add(p.window),
+	}
+	p.open[scope] = batch
+	p.wg.Go(func() { p.run(batch, fetch) })
+	return batch
+}
+
 func (p *authorizationPool[T]) leave(key authorizationKey, batch *authorizationBatch[T]) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -150,18 +170,29 @@ func (p *authorizationPool[T]) leave(key authorizationKey, batch *authorizationB
 	}
 }
 
-func (p *authorizationPool[T]) run(batch *authorizationBatch[T], fetch func(context.Context, []string) (map[string]T, error)) {
+func (p *authorizationPool[T]) run(batch *authorizationBatch[T], fetch authorizationFetch[T]) {
 	defer batch.cancel()
-	if p.window > 0 {
-		timer := time.NewTimer(time.Until(batch.collectUntil))
-		select {
-		case <-timer.C:
-		case <-batch.ready:
-		case <-batch.ctx.Done():
-		}
-		timer.Stop()
+	p.awaitCollection(batch)
+	batch.load(p.closeCollection(batch), fetch)
+	p.release(batch)
+}
+
+func (p *authorizationPool[T]) awaitCollection(batch *authorizationBatch[T]) {
+	if p.window <= 0 {
+		return
 	}
+	timer := time.NewTimer(time.Until(batch.collectUntil))
+	select {
+	case <-timer.C:
+	case <-batch.ready:
+	case <-batch.ctx.Done():
+	}
+	timer.Stop()
+}
+
+func (p *authorizationPool[T]) closeCollection(batch *authorizationBatch[T]) []string {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.open[batch.scope] == batch {
 		delete(p.open, batch.scope)
 	}
@@ -171,13 +202,10 @@ func (p *authorizationPool[T]) run(batch *authorizationBatch[T], fetch func(cont
 			sessions = append(sessions, session)
 		}
 	}
-	p.mu.Unlock()
-	if batch.err = batch.ctx.Err(); batch.err == nil {
-		batch.results, batch.err = fetch(batch.ctx, sessions)
-	}
-	if batch.err == nil && batch.results == nil {
-		batch.err = batch.ctx.Err()
-	}
+	return sessions
+}
+
+func (p *authorizationPool[T]) release(batch *authorizationBatch[T]) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for session := range batch.sessions {
@@ -189,6 +217,20 @@ func (p *authorizationPool[T]) run(batch *authorizationBatch[T], fetch func(cont
 	p.items -= len(batch.sessions)
 	p.bytes -= batch.bytes
 	close(batch.done)
+}
+
+func (b *authorizationBatch[T]) includes(session string) bool {
+	_, ok := b.sessions[session]
+	return ok
+}
+
+func (b *authorizationBatch[T]) load(sessions []string, fetch authorizationFetch[T]) {
+	if b.err = b.ctx.Err(); b.err == nil {
+		b.results, b.err = fetch(b.ctx, sessions)
+	}
+	if b.err == nil && b.results == nil {
+		b.err = b.ctx.Err()
+	}
 }
 
 func (p *authorizationPool[T]) close() {

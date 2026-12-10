@@ -53,6 +53,7 @@ export interface SendRequestAdapters {
   isConnected(): boolean
   createId(): string
   now(): number
+  random?(): number
   onChange(sends: PendingSend[]): void
 }
 
@@ -807,7 +808,10 @@ export class SendRequests {
       this.reconciliation = {
         phase: 'backoff',
         failures,
-        until: this.adapters.now() + Math.min(30000 * 2 ** (failures - 1), 120000),
+        until:
+          this.adapters.now() +
+          Math.min(30000 * 2 ** (failures - 1), 120000) *
+            (0.8 + (this.adapters.random ?? Math.random)() * 0.4),
       }
       if (this.adapters.isConnected() && this.retryIntent > this.handledRetryIntent)
         this.resendUnverified(this.retryIntent)

@@ -1,7 +1,7 @@
 import { ChatKind, FrameType } from '../../shared/api/generated/socket-vocabulary'
 import { isWaitingFailure } from '../../shared/api/http'
 import type { RecoveryFrame } from '../../shared/api/socket'
-import { reconnectDelay } from '../../shared/lib/reconnect'
+import { retryDelay } from '../../shared/lib/reconnect'
 import { restoreAnchor } from './anchorRestoration'
 import { HistoryRequests } from './historyRequests'
 import {
@@ -704,7 +704,7 @@ export class ChatRecovery {
           const current = this.runtime?.context(chatId)
           if (current?.selected && current.connected && !current.removed)
             void this.catchUp(chatId, false, requiredSequence())
-        }, reconnectDelay(attempt))
+        }, retryDelay(attempt))
         this.retry = { phase: 'scheduled', chatId, attempt, timer }
       }
     }

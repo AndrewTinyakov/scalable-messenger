@@ -386,6 +386,24 @@ describe('send requests', () => {
     expect(fixture.requests.list()[0].status).toBe('sending')
   })
 
+  it('spreads the status backoff twenty percent either side of its base', async () => {
+    for (const [random, wait] of [
+      [0, 24000],
+      [1, 36000],
+    ] as const) {
+      const fixture = setup([pending(id(1))])
+      fixture.adapters.random = () => random
+      fixture.statuses.mockRejectedValueOnce(new Error('Status unavailable'))
+      await fixture.requests.reconcile()
+      fixture.advanceTime(wait - 1)
+      await fixture.requests.reconcile()
+      expect(fixture.statuses).toHaveBeenCalledTimes(1)
+      fixture.advanceTime(1)
+      await fixture.requests.reconcile()
+      expect(fixture.statuses).toHaveBeenCalledTimes(2)
+    }
+  })
+
   it('keeps reconnect retry intent through status backoff', async () => {
     const fixture = setup([pending(id(1))])
     fixture.statuses.mockRejectedValueOnce(new Error('Status unavailable'))

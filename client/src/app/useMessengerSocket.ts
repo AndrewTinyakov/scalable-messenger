@@ -2,6 +2,7 @@ import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateA
 import type { Chat } from '../entities/chat/model'
 import type { ChatRecovery } from '../entities/message/chatRecovery'
 import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
+import { isUnresolved } from '../entities/message/sendStorage'
 import { EventType, FrameType } from '../shared/api/generated/socket-vocabulary'
 import { isWaitingFailure, type api } from '../shared/api/http'
 import {
@@ -12,7 +13,7 @@ import {
 } from '../shared/api/socket'
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
-import { reconnectDelay } from '../shared/lib/reconnect'
+import { retryDelay, settleDelay } from '../shared/lib/reconnect'
 import type { RemovalPosition } from './membershipChecks'
 import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 
@@ -176,7 +177,7 @@ export function useMessengerSocket({
             phase: 'scheduled',
             timer: setTimeout(
               () => void refreshSummaries(),
-              summaryFailures > 0 ? reconnectDelay(summaryFailures) : 500 + Math.random() * 1500,
+              summaryFailures > 0 ? retryDelay(summaryFailures) : 500 + Math.random() * 1500,
             ),
           }
         : { phase: 'idle' }
@@ -206,6 +207,7 @@ export function useMessengerSocket({
       onState: setConnection,
       onRetryScheduled: setNextRetryAt,
       onSessionRevoked,
+      settleDelay: () => (requests.list().some(isUnresolved) ? 0 : settleDelay()),
       onOpen: (socket) => {
         setConnectionGeneration((value) => value + 1)
         socketGenerationRef.current += 1
@@ -374,7 +376,7 @@ export function useMessengerSocket({
               groupRetryRef.current = undefined
               const active = selectedRef.current
               if (active) recovery.renewGroup(active)
-            }, reconnectDelay(++groupRetryAttemptsRef.current))
+            }, retryDelay(++groupRetryAttemptsRef.current))
           }
         } else if (frame.type === EventType.RECOVERY_FAILED) {
           void catchUp(frame.chatId, false, true)

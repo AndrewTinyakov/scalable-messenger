@@ -207,6 +207,15 @@ async function attempt<T>(
   }
 }
 
+export function retryWait(
+  failures: number,
+  retryAfter: number,
+  random: () => number = Math.random,
+): number {
+  const base = Math.max(retryAfter, 500 * 2 ** failures)
+  return Math.min(30000, base + random() * (base / 2))
+}
+
 async function request<T>(
   path: string,
   decode: (value: unknown) => T,
@@ -231,10 +240,7 @@ async function request<T>(
         cause instanceof ApiError && Number.isFinite(cause.retryAfter)
           ? Math.max(0, cause.retryAfter)
           : 0
-      const delay = Math.min(
-        30000,
-        Math.max(500 * 2 ** failures * (0.75 + Math.random() * 0.5), retryAfter),
-      )
+      const delay = retryWait(failures, retryAfter)
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           clearTimeout(timer)

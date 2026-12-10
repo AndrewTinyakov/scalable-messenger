@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError } from './http'
+import { api, ApiError, retryWait } from './http'
 
 const session = {
   user: { id: '01ARZ3NDEKTSV4RRFFQ69G5FAV', username: 'alice' },
@@ -558,6 +558,17 @@ describe('HTTP transport', () => {
 })
 
 describe('silent HTTP recovery', () => {
+  it('adds up to half again above the larger of Retry-After and the exponential wait', () => {
+    expect(retryWait(0, 1000, () => 0)).toBe(1000)
+    expect(retryWait(0, 1000, () => 0.5)).toBe(1250)
+    expect(retryWait(0, 1000, () => 1)).toBe(1500)
+    expect(retryWait(2, 1000, () => 0)).toBe(2000)
+    expect(retryWait(2, 1000, () => 1)).toBe(3000)
+    expect(retryWait(1, 0, () => 0.5)).toBe(1250)
+    expect(retryWait(6, 0, () => 1)).toBe(30000)
+    expect(retryWait(0, 25000, () => 1)).toBe(30000)
+  })
+
   it('waits for Retry-After on history and summary 429s and retries network and 503 errors', async () => {
     vi.useFakeTimers()
     try {

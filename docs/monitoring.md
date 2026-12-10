@@ -49,6 +49,10 @@ max by (state) (max_over_time(messenger_outbox_backlog_state_rows{job="outbox-pu
 
 `messenger_ws_presence_authorization_requests_total` counts gateway grouping decisions by `operation` and `result`. A `miss` creates a request group, `coalesced` joins an identical in-flight request, and `hit` adds a distinct session to an open roster batch. Compare the rate of these decisions with presence command queue wait and API gRPC call volume. Fallback to older APIs can produce extra unary calls during rollout. [Presence decision](adr/0007-gateway-owned-presence.md)
 
+## Session validation cache
+
+`messenger_auth_session_cache_lookups_total` counts validated sessions by `outcome`: `hit` came from Redis, `miss` read PostgreSQL, and `coalesced` joined another validation's in-flight PostgreSQL read. `messenger_auth_session_cache_fills_total` counts fills Redis `accepted` or `rejected`; rejections follow revocation fences, expired fill deadlines and primary changes. `messenger_auth_session_cache_redis_failures_total` counts failed or timed-out Redis calls by `operation` (`lookup`, `fill`, `eviction`, `fence`). Fence failures roll back the revocation. `messenger_auth_session_cache_breaker_opened_total` and `messenger_auth_session_cache_breaker_skipped_total` show when an instance stopped calling Redis and validated against PostgreSQL instead. [Cache decision](adr/0008-session-validation-cache.md)
+
 ## Request-level capture
 
 Record send stages and outbox claims with JFR on the processors and publishers you need:

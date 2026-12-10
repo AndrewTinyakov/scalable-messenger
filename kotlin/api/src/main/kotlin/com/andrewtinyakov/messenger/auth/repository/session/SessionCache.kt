@@ -4,6 +4,8 @@ import com.andrewtinyakov.messenger.auth.config.SESSION_CLOCK_SKEW_ALLOWANCE
 import com.andrewtinyakov.messenger.auth.config.SessionCacheProperties
 import com.andrewtinyakov.messenger.auth.model.AuthenticatedSession
 import com.andrewtinyakov.messenger.auth.model.SessionId
+import com.andrewtinyakov.messenger.auth.monitoring.SessionCacheMetrics
+import com.andrewtinyakov.messenger.auth.monitoring.SessionCacheOperation
 import com.andrewtinyakov.messenger.shared.integration.DependencyUnavailableException
 import org.slf4j.LoggerFactory
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
@@ -13,16 +15,24 @@ import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import tools.jackson.databind.ObjectMapper
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.util.Random
+import java.util.random.RandomGenerator
 
 @Component
 class SessionCache(
     private val redis: ReactiveStringRedisTemplate,
-    private val mapper: ObjectMapper,
+    mapper: ObjectMapper,
     private val properties: SessionCacheProperties,
     private val clock: Clock,
+    private val metrics: SessionCacheMetrics,
+    private val random: RandomGenerator = Random(),
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
+    private val scripts = SessionCacheScripts(redis)
+    private val codec = CachedSessionCodec(mapper)
+    private val breaker = SessionCacheCircuitBreaker(properties.circuitBreaker, clock)
 
     internal fun find(
         sessionIds: Collection<SessionId>,
@@ -30,10 +40,11 @@ class SessionCache(
         if (properties.ttl.isZero) {
             return null
         }
-        val replies = redisOperation(
+        val replies = validationOperation(
+            SessionCacheOperation.LOOKUP,
             Flux.fromIterable(sessionIds)
                 .flatMap { sessionId ->
-                    redis.execute(findSessionScript, keys(sessionId)).next()
+                    scripts.find(SessionCacheKeys.of(sessionId))
                         .map {
                             sessionId to it
                         }
@@ -42,13 +53,10 @@ class SessionCache(
         ) ?: return null
         val now = clock.instant()
         val sessions = replies.mapNotNull { (sessionId, reply) ->
-            val payload = reply.substringAfter('\n')
-            if (payload.isEmpty()) {
+            if (reply !is SessionLookupReply.Found) {
                 return@mapNotNull null
             }
-            val entry = runCatching {
-                mapper.readValue(payload, CachedSession::class.java)
-            }.getOrNull()
+            val entry = codec.decode(reply.payload)
             entry?.session?.takeIf {
                 it.sessionId == sessionId && entry.validUntil > now && it.expiresAt > now
             }
@@ -56,38 +64,49 @@ class SessionCache(
                     sessionId to it
                 }
         }.toMap()
-        val fillAuthorities = replies.mapValues { (_, reply) ->
-            reply.substringBefore('\n')
-        }
+        val fillAuthorities = replies.mapNotNull { (sessionId, reply) ->
+            when (reply) {
+                SessionLookupReply.Refused -> null
+                is SessionLookupReply.Miss -> sessionId to reply.authority
+                is SessionLookupReply.Found -> sessionId to reply.authority
+            }
+        }.toMap()
         return SessionCacheLookup(sessions, fillAuthorities)
     }
 
     internal fun fill(
         sessions: Collection<AuthenticatedSession>,
         readStartedAt: Instant,
-        fillAuthorities: Map<SessionId, String>,
+        fillAuthorities: Map<SessionId, RedisAuthority>,
     ) {
         val now = clock.instant()
-        val maxDeadline = readStartedAt.plus(properties.ttl)
-        if (properties.ttl.isZero || maxDeadline <= now || sessions.isEmpty()) {
+        if (properties.ttl.isZero || sessions.isEmpty()) {
             return
         }
-        redisOperation(
-            Flux.fromIterable(sessions)
-                .flatMap { session ->
-                    val authority = fillAuthorities[session.sessionId] ?: return@flatMap Mono.empty()
-                    val deadline = minOf(maxDeadline, session.expiresAt.minus(SESSION_CLOCK_SKEW_ALLOWANCE))
-                    if (deadline <= now) {
-                        Mono.empty()
-                    } else {
-                        val payload = mapper.writeValueAsString(CachedSession(session, deadline))
-                        redis.execute(
-                            fillSessionScript,
-                            keys(session.sessionId),
-                            listOf(authority, deadline.toEpochMilli().toString(), payload),
-                        ).next()
-                    }
+        val fills = sessions.mapNotNull { session ->
+            val authority = fillAuthorities[session.sessionId] ?: return@mapNotNull null
+            val deadline = minOf(readStartedAt.plus(jitteredTtl()), session.expiresAt.minus(SESSION_CLOCK_SKEW_ALLOWANCE))
+            if (deadline <= now) {
+                null
+            } else {
+                Triple(session, authority, deadline)
+            }
+        }
+        if (fills.isEmpty()) {
+            return
+        }
+        validationOperation(
+            SessionCacheOperation.FILL,
+            Flux.fromIterable(fills)
+                .flatMap { (session, authority, deadline) ->
+                    scripts.fill(
+                        keys = SessionCacheKeys.of(session.sessionId),
+                        authority = authority,
+                        deadline = deadline,
+                        payload = codec.encode(CachedSession(session, deadline)),
+                    )
                 }
+                .doOnNext(metrics::filled)
                 .then(Mono.just(true)),
         )
     }
@@ -95,13 +114,12 @@ class SessionCache(
     fun fenceRevokedSessions(
         sessionIds: Collection<SessionId>,
     ) {
-        val ttlMillis = properties.revocationFenceTtl.toMillis().toString()
         val fences = Flux.fromIterable(sessionIds)
             .flatMap { sessionId ->
-                redis.execute(revokeSessionScript, keys(sessionId), listOf(ttlMillis)).next()
+                scripts.fence(SessionCacheKeys.of(sessionId), properties.revocationFenceTtl)
             }
             .filter {
-                it == 1L
+                it == FenceReply.CONFIRMED
             }
             .count()
             .doOnNext { count ->
@@ -110,6 +128,9 @@ class SessionCache(
                 }
             }
         bounded(fences)
+            .doOnError {
+                metrics.failed(SessionCacheOperation.FENCE)
+            }
             .onErrorMap { error ->
                 DependencyUnavailableException("Redis", error)
             }
@@ -122,35 +143,45 @@ class SessionCache(
         if (sessionIds.isEmpty()) {
             return
         }
-        redisOperation(
+        validationOperation(
+            SessionCacheOperation.EVICTION,
             Flux.fromIterable(sessionIds)
                 .flatMap {
-                    redis.unlink(key(it))
+                    redis.unlink(SessionCacheKeys.of(it).entry)
                 }.then(Mono.just(true)),
         )
     }
 
-    private fun <T : Any> redisOperation(
-        operation: Mono<T>,
-    ): T? = bounded(operation)
-        .onErrorResume { error ->
-            logger.debug("Session cache operation failed", error)
-            Mono.empty()
+    private fun jitteredTtl(): Duration {
+        val reduction = properties.ttl.toNanos() * properties.ttlJitter * random.nextDouble()
+        return properties.ttl.minusNanos(reduction.toLong())
+    }
+
+    private fun <T : Any> validationOperation(
+        operation: SessionCacheOperation,
+        work: Mono<T>,
+    ): T? {
+        if (!breaker.tryAcquire()) {
+            metrics.skipped(operation)
+            return null
         }
-        .block()
+        return runCatching {
+            bounded(work).block()
+        }
+            .onSuccess {
+                breaker.recordSuccess()
+            }
+            .onFailure { error ->
+                logger.debug("Session cache operation failed", error)
+                metrics.failed(operation)
+                if (breaker.recordFailure() == BreakerTransition.OPENED) {
+                    metrics.breakerOpened()
+                }
+            }
+            .getOrNull()
+    }
 
     private fun <T : Any> bounded(
         operation: Mono<T>,
     ): Mono<T> = operation.subscribeOn(Schedulers.boundedElastic()).timeout(properties.redisTimeout)
-
-    private fun key(
-        sessionId: SessionId,
-    ): String = "messenger:session-validation:v2:{${sessionId.value}}"
-
-    private fun keys(
-        sessionId: SessionId,
-    ): List<String> {
-        val entry = key(sessionId)
-        return listOf(entry, "$entry:revoked")
-    }
 }

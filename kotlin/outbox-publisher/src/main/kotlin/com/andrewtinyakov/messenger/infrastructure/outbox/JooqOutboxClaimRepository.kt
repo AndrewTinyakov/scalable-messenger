@@ -5,10 +5,12 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.Room
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowState
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowStates
+import org.jooq.CommonTableExpression
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.Record
+import org.jooq.Table
 import org.jooq.impl.DSL
 import org.jooq.impl.SQLDataType
 import org.springframework.stereotype.Repository
@@ -25,89 +27,10 @@ class JooqOutboxClaimRepository(
         leaseUntil: OffsetDateTime,
     ): List<ClaimedOutboxMessage> {
         val events = MESSENGER_OUTBOX_EVENTS
-        val heads = DSL.name("heads").asMaterialized(
-            db.select(events.ID, events.ROOM, events.ROOM_KIND, events.PUBLICATION_ORDER, events.CREATED_AT, PREVIOUS_LEASE_UNTIL)
-                .from(events)
-                .where(
-                    events.PUBLISHED_AT.isNull,
-                    available(events.LEASE_UNTIL, now),
-                    events.ROOM_KIND.eq(RoomKind.USER).or(nextGroupEvent(events.ROOM, events.PUBLICATION_ORDER)),
-                ).orderBy(events.CREATED_AT, events.ID)
-                .limit(limits.rooms)
-                .forUpdate()
-                .skipLocked(),
-        )
-        val headId = heads.field(events.ID)!!
-        val ranked = DSL.name("ranked").`as`(
-            db.select(
-                headId,
-                heads.field(events.ROOM)!!,
-                heads.field(events.ROOM_KIND)!!,
-                heads.field(events.PUBLICATION_ORDER)!!,
-                heads.field(PREVIOUS_LEASE_UNTIL)!!,
-                DSL.rowNumber().over().orderBy(heads.field(events.CREATED_AT)!!, headId).`as`(HEAD_RANK),
-                DSL.rowNumber().over().partitionBy(heads.field(events.ROOM)!!).orderBy(heads.field(events.CREATED_AT)!!, headId)
-                    .minus(1)
-                    .`as`(DEPTH),
-            ).from(heads),
-        )
-        val room = ranked.field(events.ROOM)!!
-        val order = ranked.field(events.PUBLICATION_ORDER)!!
-        val rank = ranked.field(HEAD_RANK)!!
-        val tail = MESSENGER_OUTBOX_EVENTS.`as`("tail")
-        val following = DSL.select(tail.ID, tail.LEASE_UNTIL, tail.PUBLICATION_ORDER)
-            .from(tail)
-            .where(
-                ranked.field(events.ROOM_KIND)!!.eq(RoomKind.GROUP),
-                tail.ROOM.eq(room),
-                tail.PUBLISHED_AT.isNull,
-                tail.PUBLICATION_ORDER.gt(order),
-            ).orderBy(tail.PUBLICATION_ORDER)
-            .limit(limits.roomRows - 1)
-            .asTable("following")
-        val followingLease = following.field(tail.LEASE_UNTIL)!!
-        val followingOrder = following.field(tail.PUBLICATION_ORDER)!!
-        val prefix = DSL.select(
-            following.field(tail.ID)!!,
-            followingLease.`as`(PREVIOUS_LEASE_UNTIL),
-            DSL.rowNumber().over().orderBy(followingOrder).`as`(DEPTH),
-            DSL.boolOr(followingLease.isNotNull.and(followingLease.ge(now))).over().orderBy(followingOrder).`as`(BLOCKED),
-        ).from(following)
-            .asTable("prefix")
-        val tails = DSL.lateral(
-            DSL.select(prefix.field(tail.ID)!!, prefix.field(PREVIOUS_LEASE_UNTIL)!!, prefix.field(DEPTH)!!)
-                .from(prefix)
-                .where(prefix.field(BLOCKED)!!.isFalse),
-        ).`as`("tail_rows")
-        val candidates = DSL.name("candidates").`as`(
-            db.select(
-                ranked.field(events.ID)!!,
-                ranked.field(PREVIOUS_LEASE_UNTIL)!!,
-                rank,
-                ranked.field(DEPTH)!!,
-                DSL.inline(true).`as`(ANCHOR),
-            ).from(ranked)
-                .where(ranked.field(DEPTH)!!.lt(limits.roomRows.toLong()))
-                .unionAll(
-                    db.select(
-                        tails.field(tail.ID)!!,
-                        tails.field(PREVIOUS_LEASE_UNTIL)!!,
-                        rank,
-                        tails.field(DEPTH)!!,
-                        DSL.inline(false),
-                    ).from(ranked)
-                        .crossJoin(tails),
-                ),
-        )
-        val position = DSL.field(DSL.name("position"), SQLDataType.BIGINT)
-        val picked = DSL.name("picked").`as`(
-            db.select(
-                candidates.field(events.ID)!!,
-                candidates.field(PREVIOUS_LEASE_UNTIL)!!,
-                candidates.field(ANCHOR)!!,
-                DSL.rowNumber().over().orderBy(candidates.field(DEPTH)!!, candidates.field(HEAD_RANK)!!).`as`(position),
-            ).from(candidates),
-        )
+        val heads = claimableHeads(now, limits.rooms)
+        val ranked = rankedHeads(heads)
+        val candidates = claimCandidates(ranked, groupTails(ranked, now, limits.roomRows), limits.roomRows)
+        val picked = pickedInClaimOrder(candidates)
         val previousLeaseUntil = picked.field(PREVIOUS_LEASE_UNTIL)!!
         val anchor = picked.field(ANCHOR)!!
         return db.with(heads, ranked, candidates, picked)
@@ -118,7 +41,7 @@ class JooqOutboxClaimRepository(
             .from(picked)
             .where(
                 events.ID.eq(picked.field(events.ID)!!),
-                picked.field(position)!!.le(limits.rows.toLong()),
+                picked.field(POSITION)!!.le(limits.rows.toLong()),
                 available(events.LEASE_UNTIL, now),
             )
             .returningResult(
@@ -135,12 +58,126 @@ class JooqOutboxClaimRepository(
             .fetch {
                 it.toModel(previousLeaseUntil, anchor)
             }
-            .partition(ClaimedOutboxMessage::anchor)
-            .let { (anchors, tails) ->
-                anchors.sortedWith(compareBy({ it.message.createdAt }, { it.message.id.value })) +
-                    tails.sortedBy {
-                        it.message.groupPublicationOrder
-                    }
+            .let(::inClaimOrder)
+    }
+
+    private fun claimableHeads(
+        now: OffsetDateTime,
+        rooms: Int,
+    ): CommonTableExpression<*> {
+        val events = MESSENGER_OUTBOX_EVENTS
+        return DSL.name("heads").asMaterialized(
+            db.select(events.ID, events.ROOM, events.ROOM_KIND, events.PUBLICATION_ORDER, events.CREATED_AT, PREVIOUS_LEASE_UNTIL)
+                .from(events)
+                .where(
+                    events.PUBLISHED_AT.isNull,
+                    available(events.LEASE_UNTIL, now),
+                    events.ROOM_KIND.eq(RoomKind.USER).or(nextGroupEvent(events.ROOM, events.PUBLICATION_ORDER)),
+                ).orderBy(events.CREATED_AT, events.ID)
+                .limit(rooms)
+                .forUpdate()
+                .skipLocked(),
+        )
+    }
+
+    private fun rankedHeads(
+        heads: CommonTableExpression<*>,
+    ): CommonTableExpression<*> {
+        val events = MESSENGER_OUTBOX_EVENTS
+        val headId = heads.field(events.ID)!!
+        return DSL.name("ranked").`as`(
+            db.select(
+                headId,
+                heads.field(events.ROOM)!!,
+                heads.field(events.ROOM_KIND)!!,
+                heads.field(events.PUBLICATION_ORDER)!!,
+                heads.field(PREVIOUS_LEASE_UNTIL)!!,
+                DSL.rowNumber().over().orderBy(heads.field(events.CREATED_AT)!!, headId).`as`(HEAD_RANK),
+                DSL.rowNumber().over().partitionBy(heads.field(events.ROOM)!!).orderBy(heads.field(events.CREATED_AT)!!, headId)
+                    .minus(1)
+                    .`as`(DEPTH),
+            ).from(heads),
+        )
+    }
+
+    private fun groupTails(
+        ranked: CommonTableExpression<*>,
+        now: OffsetDateTime,
+        roomRows: Int,
+    ): Table<*> {
+        val events = MESSENGER_OUTBOX_EVENTS
+        val following = DSL.select(TAIL.ID, TAIL.LEASE_UNTIL, TAIL.PUBLICATION_ORDER)
+            .from(TAIL)
+            .where(
+                ranked.field(events.ROOM_KIND)!!.eq(RoomKind.GROUP),
+                TAIL.ROOM.eq(ranked.field(events.ROOM)!!),
+                TAIL.PUBLISHED_AT.isNull,
+                TAIL.PUBLICATION_ORDER.gt(ranked.field(events.PUBLICATION_ORDER)!!),
+            ).orderBy(TAIL.PUBLICATION_ORDER)
+            .limit(roomRows - 1)
+            .asTable("following")
+        val followingLease = following.field(TAIL.LEASE_UNTIL)!!
+        val followingOrder = following.field(TAIL.PUBLICATION_ORDER)!!
+        val prefix = DSL.select(
+            following.field(TAIL.ID)!!,
+            followingLease.`as`(PREVIOUS_LEASE_UNTIL),
+            DSL.rowNumber().over().orderBy(followingOrder).`as`(DEPTH),
+            DSL.boolOr(followingLease.isNotNull.and(followingLease.ge(now))).over().orderBy(followingOrder).`as`(BLOCKED),
+        ).from(following)
+            .asTable("prefix")
+        return DSL.lateral(
+            DSL.select(prefix.field(TAIL.ID)!!, prefix.field(PREVIOUS_LEASE_UNTIL)!!, prefix.field(DEPTH)!!)
+                .from(prefix)
+                .where(prefix.field(BLOCKED)!!.isFalse),
+        ).`as`("tail_rows")
+    }
+
+    private fun claimCandidates(
+        ranked: CommonTableExpression<*>,
+        tails: Table<*>,
+        roomRows: Int,
+    ): CommonTableExpression<*> {
+        val rank = ranked.field(HEAD_RANK)!!
+        return DSL.name("candidates").`as`(
+            db.select(
+                ranked.field(MESSENGER_OUTBOX_EVENTS.ID)!!,
+                ranked.field(PREVIOUS_LEASE_UNTIL)!!,
+                rank,
+                ranked.field(DEPTH)!!,
+                DSL.inline(true).`as`(ANCHOR),
+            ).from(ranked)
+                .where(ranked.field(DEPTH)!!.lt(roomRows.toLong()))
+                .unionAll(
+                    db.select(
+                        tails.field(TAIL.ID)!!,
+                        tails.field(PREVIOUS_LEASE_UNTIL)!!,
+                        rank,
+                        tails.field(DEPTH)!!,
+                        DSL.inline(false),
+                    ).from(ranked)
+                        .crossJoin(tails),
+                ),
+        )
+    }
+
+    private fun pickedInClaimOrder(
+        candidates: CommonTableExpression<*>,
+    ): CommonTableExpression<*> = DSL.name("picked").`as`(
+        db.select(
+            candidates.field(MESSENGER_OUTBOX_EVENTS.ID)!!,
+            candidates.field(PREVIOUS_LEASE_UNTIL)!!,
+            candidates.field(ANCHOR)!!,
+            DSL.rowNumber().over().orderBy(candidates.field(DEPTH)!!, candidates.field(HEAD_RANK)!!).`as`(POSITION),
+        ).from(candidates),
+    )
+
+    private fun inClaimOrder(
+        rows: List<ClaimedOutboxMessage>,
+    ): List<ClaimedOutboxMessage> {
+        val (anchors, tails) = rows.partition(ClaimedOutboxMessage::anchor)
+        return anchors.sortedWith(compareBy({ it.message.createdAt }, { it.message.id.value })) +
+            tails.sortedBy {
+                it.message.groupPublicationOrder
             }
     }
 
@@ -244,6 +281,8 @@ class JooqOutboxClaimRepository(
         val DEPTH: Field<Long> = DSL.field(DSL.name("depth"), SQLDataType.BIGINT.notNull())
         val BLOCKED: Field<Boolean> = DSL.field(DSL.name("blocked"), SQLDataType.BOOLEAN.notNull())
         val ANCHOR: Field<Boolean?> = DSL.field(DSL.name("anchor"), SQLDataType.BOOLEAN)
+        val POSITION: Field<Long?> = DSL.field(DSL.name("position"), SQLDataType.BIGINT)
+        val TAIL = MESSENGER_OUTBOX_EVENTS.`as`("tail")
     }
 }
 

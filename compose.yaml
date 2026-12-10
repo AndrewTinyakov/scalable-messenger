@@ -152,6 +152,22 @@ services:
       - hba_file=/etc/postgresql/pg_hba.conf
       - -c
       - max_slot_wal_keep_size=${POSTGRES_MAX_SLOT_WAL_KEEP_SIZE:-4GB}
+      - -c
+      - fsync=on
+      - -c
+      - synchronous_commit=on
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}
+      - -c
+      - wal_buffers=${POSTGRES_WAL_BUFFERS:-64MB}
+      - -c
+      - commit_delay=${POSTGRES_COMMIT_DELAY_US:-500}
+      - -c
+      - commit_siblings=${POSTGRES_COMMIT_SIBLINGS:-5}
+      - -c
+      - max_wal_size=${POSTGRES_MAX_WAL_SIZE:-4GB}
     environment:
       POSTGRES_DB: messenger
       POSTGRES_USER: postgres
@@ -193,6 +209,13 @@ services:
     networks: [data]
     image: postgres:19-alpine
     entrypoint: [/usr/local/bin/replica-entrypoint.sh]
+    command:
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}
+      - -c
+      - max_wal_size=${POSTGRES_MAX_WAL_SIZE:-4GB}
     environment:
       PRIMARY_HOST: postgres
       REPLICA_SLOT: replica_1

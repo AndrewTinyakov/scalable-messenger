@@ -176,6 +176,23 @@ class SessionCacheIntegrationTests : MessengerIntegrationTest() {
     }
 
     @Test
+    fun `logout of an expired session succeeds while Redis cannot confirm a fence`() {
+        val session = register()
+        val sessionRow = SESSIONS.TOKEN_HASH.eq(session.session.sessionId.value)
+        db.update(SESSIONS).set(SESSIONS.EXPIRES_AT, OffsetDateTime.now(clock).minusSeconds(1)).where(sessionRow).execute()
+
+        redisCommand("CLIENT", "PAUSE", "8000", "WRITE")
+        try {
+            authentication.logout(session.token)
+        } finally {
+            redisCommand("CLIENT", "UNPAUSE")
+        }
+
+        assertFalse(db.fetchExists(SESSIONS, sessionRow))
+        assertFalse(redis.hasKey(fenceKey(session)))
+    }
+
+    @Test
     fun `a writer with caching off fences entries from writers with caching on without a drain`() {
         val session = register()
         assertTrue(authenticate(session))

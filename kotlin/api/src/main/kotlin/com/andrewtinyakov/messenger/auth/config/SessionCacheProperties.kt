@@ -16,7 +16,7 @@ data class SessionCacheProperties(
         require(ttl in Duration.ZERO..MAX_SESSION_CACHE_TTL) {
             "Session cache TTL must be between zero and ${MAX_SESSION_CACHE_TTL.toSeconds()} seconds"
         }
-        require(revocationFenceTtl >= MAX_SESSION_CACHE_TTL.plus(SESSION_CLOCK_SKEW_ALLOWANCE)) {
+        require(revocationFenceTtl >= MAX_SESSION_CACHE_TTL.plus(SESSION_CLOCK_SKEW_ALLOWANCE.multipliedBy(2))) {
             "Session revocation fence TTL must cover the maximum fill window and clock skew"
         }
         require(redisTimeout > Duration.ZERO) {

@@ -15,4 +15,20 @@ class AuthPropertiesTests {
             AuthProperties(sessionRenewalInterval = Duration.ofSeconds(-1))
         }
     }
+
+    @Test
+    fun `a revocation fence outlives the fill window, clock skew and a backward clock step`() {
+        SessionCacheProperties(
+            ttl = Duration.ofSeconds(3),
+            redisTimeout = Duration.ofMillis(250),
+            revocationFenceTtl = Duration.ofMillis(3500),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            SessionCacheProperties(
+                ttl = Duration.ofSeconds(3),
+                redisTimeout = Duration.ofMillis(250),
+                revocationFenceTtl = Duration.ofMillis(3499),
+            )
+        }
+    }
 }

@@ -14,7 +14,7 @@ A cache lookup after the deletion commits cannot authorize the deleted session. 
 
 The guarantee assumes one authoritative Redis primary per slot, `noeviction`, and exclusive application control of these keys. A primary must retain its acknowledged fences, or change its process or replication ID before serving restored cache state. Lookups and fills need permission to read these IDs through `INFO`.
 
-Redis must retain a fence through all preceding fill deadlines and keep those deadlines in the past once the fence expires. Set the fence lifetime with `MESSENGER_SESSION_CACHE_REVOCATION_FENCE_TTL`. It defaults to `60s` and has a minimum of `3.25s`. The minimum covers the longest fill window when the API's fill start time is at most 250 milliseconds ahead of Redis's time at the fence write.
+Redis must retain a fence through all preceding fill deadlines and keep those deadlines in the past once the fence expires. Set the fence lifetime with `MESSENGER_SESSION_CACHE_REVOCATION_FENCE_TTL`. It defaults to `60s` and has a minimum of `3.5s`. The minimum covers the longest fill window, a fill start time up to 250 milliseconds ahead of Redis's time at the fence write, and a backward Redis clock step of up to 250 milliseconds after the fence expires.
 
 Redis must be within 250 milliseconds of UTC for a cache entry to expire by the stored `expires_at`. When cleanup deletes an expired session, Redis must have reached the session's last possible fill deadline, `expires_at - 250ms`, and stay past it. Keeping each API and Redis clock within 125 milliseconds of UTC satisfies these bounds, including across a small backward clock step.
 

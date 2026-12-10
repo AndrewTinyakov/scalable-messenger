@@ -24,6 +24,7 @@ import com.andrewtinyakov.messenger.shared.id.newId
 import com.fasterxml.jackson.annotation.JsonInclude
 import io.lettuce.core.RedisClient
 import io.lettuce.core.pubsub.RedisPubSubAdapter
+import io.lettuce.core.resource.ClientResources
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -799,7 +800,7 @@ class RoomEventPublisherIntegrationTests {
                 PublicationHydrationMetrics(SimpleMeterRegistry()),
             ),
             chatRepository = chatRepository,
-            presenceRedis = PresenceRedis.of(RedisPresenceProperties(), redis),
+            presenceRedis = PresenceRedis.of(RedisPresenceProperties(), redis, mock(ClientResources::class.java)),
         )
             .also {
                 publishers.add(it)

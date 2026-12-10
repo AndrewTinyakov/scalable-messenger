@@ -38,6 +38,22 @@ Compare counts and timestamps at each boundary (broker confirmation, processor q
 
 Keep Redis on `noeviction` and size `maxmemory` below container memory with headroom. Room history can run out of entries or bytes before its time window, which pushes recovery to SQL. [Publisher settings](../kotlin/outbox-publisher/src/main/resources/application.yaml)
 
+## Redis
+
+The Messenger Redis dashboard covers cluster state, slots, roles, eviction policy, server and client command latency, memory, evictions, hit ratio, clients and replication. The session cache revocation guarantee assumes `noeviction`, one primary per slot and retained fences, so evictions, a policy other than `noeviction`, memory above 95 percent and a down replica link are critical alerts. [Session cache decision](adr/0008-session-validation-cache.md)
+
+The exporter reads `INFO`, cluster state and per-command latency statistics from each node. `redis_instance_info` carries `role` and `maxmemory_policy`. `redis_commands_latencies_usec_bucket` measures execution inside Redis and excludes the network.
+
+The API and outbox publishers record Lettuce command latency as `lettuce_command_completion_seconds` by `command` and `remote` node. Buckets run from 0.5 milliseconds to 2.5 seconds. The local address tag and first-response timer are dropped. Spring's Lettuce observation separately records `lettuce_seconds` by `db_operation` and `error`, which counts failed and timed-out commands. With `MESSENGER_SESSION_CACHE_TTL=0s`, the API sends Redis commands only for revocation fences, so its client series can be absent.
+
+API p99 against the session cache budget, for a window `$w`:
+
+```promql
+histogram_quantile(0.99, sum by (le, command) (rate(lettuce_command_completion_seconds_bucket{job="api"}[$w])))
+```
+
+Compare it with the server p99 for the same command. A slow client with a fast server points at the network, the client's event loop or API CPU.
+
 Outbox claim wait by room kind and basis, for a window `$w`:
 
 ```promql

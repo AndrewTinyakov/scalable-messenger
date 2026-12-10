@@ -54,6 +54,9 @@ messenger:
     batch-bytes: 33554432
     publish-timeout-ms: 1000
     listen-timeout: 5s
+    retry-delay: 2s
+    max-retry-delay: 30s
+    retry-jitter: 0.2
 management:
   metrics:
     distribution:

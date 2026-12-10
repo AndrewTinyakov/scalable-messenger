@@ -279,6 +279,7 @@ class OutboxPublicationServiceTests {
         val repository = MemoryOutbox(initial = listOf(first, failed, later, healthy))
         val attempted = ConcurrentLinkedQueue<OutboxMessage>()
         val metrics = SimpleMeterRegistry()
+        val now = Instant.parse("2026-01-01T00:00:00Z")
         val service = publicationService(
             outboxClaimRepository = repository,
             outboxEventPublisher = OutboxEventPublisher { message ->
@@ -288,11 +289,18 @@ class OutboxPublicationServiceTests {
                 }
             },
             metrics = metrics,
+            clock = Clock.fixed(now, ZoneOffset.UTC),
         )
 
         assertEquals(2, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
         assertEquals(listOf(failed, later), repository.remaining())
         assertFalse(attempted.contains(later))
+        val retries = repository.retries()
+        assertEquals(setOf(failed.id, later.id), retries.keys)
+        assertEquals(1, retries.values.toSet().size)
+        val retryAt = retries.getValue(failed.id).toInstant()
+        assertTrue(retryAt in now.plusMillis(1600)..now.plusMillis(2400), "retry at $retryAt")
+        assertPhase(metrics, "release", "success")
         assertEquals(2.0, metrics.get("messenger.outbox.publish").tag("result", "success").counter().count())
         assertEquals(1.0, metrics.get("messenger.outbox.publish").tag("result", "failure").counter().count())
         assertBatch(metrics, "failed")
@@ -322,22 +330,84 @@ class OutboxPublicationServiceTests {
     }
 
     @Test
-    fun `oversized UTF-8 payload keeps its room pending without reaching the transport`() {
-        val oversized = outboxEvent().copy(payload = "é".repeat(MAX_EVENT_BYTES / 2 + 1))
-        val later = outboxEvent(targetRoom = oversized.room)
+    fun `oversized UTF-8 payload is discarded without reaching the transport or blocking its group`() {
+        val first = outboxEvent().copy(groupPublicationOrder = 1)
+        val oversized = outboxEvent(targetRoom = first.room).copy(
+            payload = "é".repeat(MAX_EVENT_BYTES / 2 + 1),
+            groupPublicationOrder = 2,
+        )
+        val later = outboxEvent(targetRoom = first.room).copy(groupPublicationOrder = 3)
         val healthy = outboxEvent()
-        val repository = MemoryOutbox(initial = listOf(oversized, later, healthy))
+        val repository = MemoryOutbox(initial = listOf(first, oversized, later, healthy))
         val published = ConcurrentLinkedQueue<OutboxMessage>()
+        val metrics = SimpleMeterRegistry()
         val service = publicationService(
             outboxClaimRepository = repository,
             outboxEventPublisher = OutboxEventPublisher {
                 published.add(it)
             },
+            metrics = metrics,
         )
 
-        assertEquals(1, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
-        assertEquals(listOf(healthy), published.toList())
-        assertEquals(listOf(oversized, later), repository.remaining())
+        assertEquals(4, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+        assertEquals(
+            listOf(first, later),
+            published.filter {
+                it.room == first.room
+            },
+        )
+        assertTrue(published.contains(healthy))
+        assertFalse(published.contains(oversized))
+        assertTrue(repository.remaining().isEmpty())
+        assertTrue(repository.retries().isEmpty())
+        assertEquals(1.0, metrics.get("messenger.outbox.discarded").tag("reason", "oversized").counter().count())
+        assertEquals(0.0, metrics.get("messenger.outbox.publish").tag("result", "failure").counter().count())
+        assertBatch(metrics, "work")
+    }
+
+    @Test
+    fun `repeated failures back off from the retry delay up to its maximum`() {
+        val properties =
+            OutboxPublisherProperties(retryDelay = Duration.ofSeconds(2), maxRetryDelay = Duration.ofSeconds(10), retryJitter = 0.2)
+        val delays = listOf(0.0, 0.5, 1.0)
+            .map { random ->
+                val retry = PublicationRetry(properties) {
+                    random
+                }
+                listOf(1, 2, 3, 4, 100).map(retry::delay)
+            }
+
+        assertEquals(listOf(1600L, 3200L, 6400L, 8000L, 8000L), delays[0].map(Duration::toMillis))
+        assertEquals(listOf(2000L, 4000L, 8000L, 10000L, 10000L), delays[1].map(Duration::toMillis))
+        assertEquals(listOf(2400L, 4800L, 9600L, 12000L, 12000L), delays[2].map(Duration::toMillis))
+    }
+
+    @Test
+    fun `a failed early release leaves rows leased and keeps the room failure`() {
+        val failed = outboxEvent()
+        val storage = MemoryOutbox(listOf(failed))
+        val repository = object : OutboxClaimRepository by storage {
+            override fun release(
+                ids: Collection<EventId>,
+                owner: String,
+                leaseUntil: OffsetDateTime,
+            ): Int = throw IllegalStateException("Release failed")
+        }
+        val metrics = SimpleMeterRegistry()
+        val service = publicationService(
+            outboxClaimRepository = repository,
+            outboxEventPublisher = OutboxEventPublisher {
+                error("Publication failed")
+            },
+            metrics = metrics,
+        )
+
+        assertEquals(0, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+        assertEquals(listOf(failed), storage.remaining())
+        assertTrue(storage.retries().isEmpty())
+        assertPhase(metrics, "release", "failure")
+        assertBatch(metrics, "failed")
+        assertEquals(1.0, metrics.get("messenger.outbox.retained").tag("reason", "publish_failure").counter().count())
     }
 
     @Test

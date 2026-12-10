@@ -12,6 +12,7 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherPropert
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxBatchOutcome
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimResult
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxDiscardReason
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetrics
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxPublicationOutcome
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxRetentionReason
@@ -41,6 +42,7 @@ class OutboxPublicationService(
     private val owner = UUID.randomUUID().toString()
     private val logger = LoggerFactory.getLogger(javaClass)
     private var claims = 0L
+    private val retry = PublicationRetry(properties)
     private val completion = GroupCompletion { ids ->
         tx.executeWithoutResult {
             outboxClaimRepository.complete(ids, owner)
@@ -103,7 +105,7 @@ class OutboxPublicationService(
             checkNotNull(prepared[it.id])
         }
         RoomTask(preparedRows.size, room.ordered) {
-            publishClaimedRoom(preparedRows, deadline)
+            publishClaimedRoom(preparedRows, room.attempt, deadline)
         }
     }
 
@@ -264,15 +266,21 @@ class OutboxPublicationService(
 
     private fun publishClaimedRoom(
         rows: List<OutboxMessage>,
+        attempt: Int,
         deadline: Long,
     ): BatchPublication {
         val result = observePhase(OutboxStage.PUBLISH, { it.outcome }) {
             publishRoom(rows = rows, deadline = deadline)
         }
-        if (result.published.isNotEmpty()) {
-            completePublished(result.published)
+        val resolved = result.resolved
+        if (resolved.isNotEmpty()) {
+            completePublished(resolved)
         }
-        return BatchPublication(result.published.size, batchOutcome(result.outcome))
+        if (result.outcome == OutboxStageOutcome.FAILURE) {
+            val done = resolved.toSet()
+            releaseForRetry(rows.map(OutboxMessage::id).filterNot(done::contains), attempt)
+        }
+        return BatchPublication(resolved.size, batchOutcome(result.outcome))
     }
 
     private fun completePublished(
@@ -302,12 +310,40 @@ class OutboxPublicationService(
         OutboxStageOutcome.SUCCESS, OutboxStageOutcome.DEADLINE -> OutboxBatchOutcome.WORK
     }
 
+    private fun releaseForRetry(
+        ids: List<EventId>,
+        attempt: Int,
+    ) {
+        if (ids.isEmpty()) {
+            return
+        }
+        val retryAt = OffsetDateTime.now(clock).plus(retry.delay(attempt))
+        runCatching {
+            observePhase(OutboxStage.RELEASE) {
+                tx.executeWithoutResult {
+                    outboxClaimRepository.release(ids, owner, retryAt)
+                }
+            }
+        }
+            .onFailure { error ->
+                if (error !is Exception) {
+                    throw error
+                }
+                logger.warn("Outbox events {} stay leased until their lease expires after a failed early release", ids, error)
+            }
+    }
+
     private fun publishRoom(
         rows: List<OutboxMessage>,
         deadline: Long,
     ): RoomPublication {
         val published = ArrayList<EventId>(rows.size)
+        val discarded = ArrayList<EventId>()
         for (row in rows) {
+            if (!Thread.currentThread().isInterrupted && discardOversized(row)) {
+                discarded.add(row.id)
+                continue
+            }
             val stop = when {
                 Thread.currentThread().isInterrupted -> RoomPublicationStop.INTERRUPTED
                 deadline - System.nanoTime() < properties.publishTimeout.toNanos() -> RoomPublicationStop.DEADLINE
@@ -315,12 +351,30 @@ class OutboxPublicationService(
                 else -> null
             }
             if (stop != null) {
-                metrics.retained(stop.reason, rows.size - published.size)
-                return RoomPublication(published, stop.outcome)
+                metrics.retained(stop.reason, rows.size - published.size - discarded.size)
+                return RoomPublication(published, discarded, stop.outcome)
             }
             published.add(row.id)
         }
-        return RoomPublication(published, OutboxStageOutcome.SUCCESS)
+        return RoomPublication(published, discarded, OutboxStageOutcome.SUCCESS)
+    }
+
+    private fun discardOversized(
+        row: OutboxMessage,
+    ): Boolean {
+        val bytes = row.payload.toByteArray(StandardCharsets.UTF_8).size
+        if (bytes <= MAX_EVENT_BYTES) {
+            return false
+        }
+        metrics.discarded(OutboxDiscardReason.OVERSIZED)
+        logger.error(
+            "Outbox event {} for room {} is discarded because its {} bytes exceed the {} byte publication limit",
+            row.id,
+            row.room,
+            bytes,
+            MAX_EVENT_BYTES,
+        )
+        return true
     }
 
     private fun publishRow(
@@ -330,9 +384,6 @@ class OutboxPublicationService(
         var outcome = OutboxPublicationOutcome.FAILURE
         try {
             return runCatching {
-                require(row.payload.toByteArray(StandardCharsets.UTF_8).size <= MAX_EVENT_BYTES) {
-                    "Outbox event exceeds publication byte limit"
-                }
                 metrics.publicationAttempted(row, OffsetDateTime.now(clock))
                 outboxEventPublisher.publish(message = row)
                 outcome = OutboxPublicationOutcome.SUCCESS

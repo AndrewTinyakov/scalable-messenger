@@ -218,6 +218,24 @@ class JooqOutboxClaimRepository(
         }
     }
 
+    override fun release(
+        ids: Collection<EventId>,
+        owner: String,
+        leaseUntil: OffsetDateTime,
+    ): Int {
+        if (ids.isEmpty()) {
+            return 0
+        }
+        return db.update(MESSENGER_OUTBOX_EVENTS)
+            .set(MESSENGER_OUTBOX_EVENTS.LEASE_UNTIL, leaseUntil)
+            .where(
+                MESSENGER_OUTBOX_EVENTS.ID.`in`(ids.map(EventId::value)),
+                MESSENGER_OUTBOX_EVENTS.LEASE_OWNER.eq(owner),
+                MESSENGER_OUTBOX_EVENTS.PUBLISHED_AT.isNull,
+                MESSENGER_OUTBOX_EVENTS.LEASE_UNTIL.gt(leaseUntil),
+            ).execute()
+    }
+
     override fun backlog(): OutboxBacklog {
         val pending = DSL.count()
         val oldestCreatedAt = DSL.min(MESSENGER_OUTBOX_EVENTS.CREATED_AT)

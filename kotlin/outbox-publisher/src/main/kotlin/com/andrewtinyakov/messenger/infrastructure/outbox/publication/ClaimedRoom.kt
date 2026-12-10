@@ -12,6 +12,9 @@ data class ClaimedRoom(
             it.message
         }
 
+    val attempt: Int
+        get() = (anchors + tail).maxOf(ClaimedOutboxMessage::attempt)
+
     val ordered: Boolean
         get() = anchors.first().message.groupPublicationOrder != null
 }

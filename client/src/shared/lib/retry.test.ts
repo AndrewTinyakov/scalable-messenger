@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  queuedPollDelay,
   reconciliationRetryDelay,
   reconnectDelay,
   requestRetryDelay,
@@ -71,5 +72,16 @@ describe('send reconciliation retry delay', () => {
     expect(reconciliationRetryDelay(1, () => 1)).toBeCloseTo(36000)
     expect(reconciliationRetryDelay(2, () => 0.5)).toBeCloseTo(60000)
     expect(reconciliationRetryDelay(5, () => 0.5)).toBeCloseTo(120000)
+  })
+})
+
+describe('queued send poll delay', () => {
+  it('steps linearly from ten to thirty seconds and spreads twenty percent either side', () => {
+    expect(queuedPollDelay(0, () => 0.5)).toBeCloseTo(10000)
+    expect(queuedPollDelay(0, () => 0)).toBeCloseTo(8000)
+    expect(queuedPollDelay(0, () => 1)).toBeCloseTo(12000)
+    expect(queuedPollDelay(1, () => 0.5)).toBeCloseTo(20000)
+    expect(queuedPollDelay(2, () => 0.9)).toBeCloseTo(34800)
+    expect(queuedPollDelay(7, () => 0.5)).toBeCloseTo(30000)
   })
 })

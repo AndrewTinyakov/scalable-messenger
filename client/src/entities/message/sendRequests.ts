@@ -1,5 +1,5 @@
 import type { components } from '../../shared/api/generated/schema'
-import { reconciliationRetryDelay } from '../../shared/lib/retry'
+import { queuedPollDelay, reconciliationRetryDelay } from '../../shared/lib/retry'
 import { advanceSend, type ForwardSource, type PendingSend, type SendState } from './model'
 import {
   backOff,
@@ -62,9 +62,7 @@ const CONFIRMATION_CHECK_MS = 10000
 const CONFIRMATION_RECHECK_MS = 1000
 const CONFIRMATION_WINDOW_MS = 60000
 const CONFIRMATION_RESENDS = 3
-const QUEUED_POLL_STEP_MS = 10000
-const QUEUED_POLL_MAX_MS = 30000
-const QUEUED_POLL_JITTER = 0.2
+export const QUEUED_RECOVERY_MS = 120000
 const SEND_STATUS_BATCH_SIZE = 100
 const PENDING_CONFIRMATION = 'Confirmation is still pending. Try again to check and resend safely.'
 
@@ -98,6 +96,10 @@ interface Poll {
   outcome: 'done' | 'busy' | 'failed'
 }
 
+function isRecoverable(send: PendingSend): boolean {
+  return send.status === 'retryable' || (send.status === 'queued' && send.overdue === true)
+}
+
 export class SendRequests {
   resolved?: (saved: SavedSend[]) => void
   private sends: PendingSend[] = []
@@ -123,6 +125,7 @@ export class SendRequests {
   private readonly lanes = new Map<string, LaneState>()
   private readonly unverified = new Set<string>()
   private readonly backoffs = new Map<string, SendBackoff>()
+  private readonly queuedSince = new Map<string, number>()
   private pacer: Timer = { phase: 'idle' }
   private checker: Timer = { phase: 'idle' }
   private nextSendAt = 0
@@ -477,9 +480,12 @@ export class SendRequests {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return
     this.advance(requestId, 'queued')
-    const flight = this.flights.get(requestId)
-    if (flight?.phase === 'awaiting-answer')
-      this.flights.set(requestId, { phase: 'awaiting-result', checkAt: flight.checkAt })
+    if (!this.queuedSince.has(requestId)) this.queuedSince.set(requestId, this.adapters.now())
+    if (this.flights.get(requestId)?.phase === 'awaiting-answer')
+      this.flights.set(requestId, {
+        phase: 'awaiting-result',
+        checkAt: this.adapters.now() + this.queuedPollDelay(requestId),
+      })
     this.backoffs.delete(requestId)
     this.pump()
   }
@@ -561,7 +567,7 @@ export class SendRequests {
       !session ||
       this.ownership === 'starting' ||
       !send ||
-      send.status !== 'retryable' ||
+      !isRecoverable(send) ||
       !this.adapters.isConnected()
     )
       return undefined
@@ -582,7 +588,7 @@ export class SendRequests {
     const current = this.find(requestId)
     if (
       !current ||
-      current.status !== 'retryable' ||
+      !isRecoverable(current) ||
       generation !== this.generation ||
       !this.adapters.isConnected()
     )
@@ -591,8 +597,9 @@ export class SendRequests {
     this.cycles.delete(requestId)
     this.unverified.delete(requestId)
     this.backoffs.delete(requestId)
+    this.queuedSince.delete(requestId)
     this.lane(laneOf(current)).lastDispatchAt = 0
-    this.advance(requestId, 'sending', { reason: undefined })
+    this.advance(requestId, 'sending', { reason: undefined, overdue: undefined })
     this.pump()
     return undefined
   }
@@ -616,6 +623,7 @@ export class SendRequests {
       this.cycles.delete(send.requestId)
       this.unverified.delete(send.requestId)
       this.backoffs.delete(send.requestId)
+      this.queuedSince.delete(send.requestId)
     }
     this.pump()
   }
@@ -667,6 +675,7 @@ export class SendRequests {
         continue
       if (head.status === 'queued') {
         this.track(head.requestId, now)
+        if (!this.queuedSince.has(head.requestId)) this.queuedSince.set(head.requestId, now)
         this.flights.set(head.requestId, {
           phase: 'awaiting-result',
           checkAt: now + this.queuedPollDelay(head.requestId),
@@ -752,6 +761,8 @@ export class SendRequests {
       if (this.find(requestId)?.status === 'queued') {
         const cycle = this.cycles.get(requestId)
         if (cycle && outcome !== 'busy') cycle.queuedPolls += 1
+        if (later - (this.queuedSince.get(requestId) ?? later) >= QUEUED_RECOVERY_MS)
+          this.advance(requestId, 'queued', { overdue: true })
         this.flights.set(requestId, {
           phase: 'awaiting-result',
           checkAt:
@@ -870,11 +881,7 @@ export class SendRequests {
   }
 
   private queuedPollDelay(requestId: string): number {
-    const polls = this.cycles.get(requestId)?.queuedPolls ?? 0
-    const base = Math.min(QUEUED_POLL_STEP_MS * (polls + 1), QUEUED_POLL_MAX_MS)
-    const jitter =
-      1 - QUEUED_POLL_JITTER + (this.adapters.random ?? Math.random)() * 2 * QUEUED_POLL_JITTER
-    return base * jitter
+    return queuedPollDelay(this.cycles.get(requestId)?.queuedPolls ?? 0, this.adapters.random)
   }
 
   private expire(requestId: string): void {
@@ -888,6 +895,7 @@ export class SendRequests {
     this.cycles.delete(send.requestId)
     this.unverified.delete(send.requestId)
     this.backoffs.delete(send.requestId)
+    this.queuedSince.delete(send.requestId)
     this.pump()
   }
 

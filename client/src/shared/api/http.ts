@@ -113,6 +113,8 @@ const apiErrorCodes = {
 } satisfies Record<ApiErrorCode, true>
 
 export class ApiError extends Error {
+  readonly retryAt: number
+
   constructor(
     public status: number,
     message: string,
@@ -121,6 +123,7 @@ export class ApiError extends Error {
     public fieldErrors: ApiFieldError[] = [],
   ) {
     super(message)
+    this.retryAt = Number.isFinite(retryAfter) && retryAfter > 0 ? Date.now() + retryAfter : 0
   }
 
   fieldError(field: string): string | undefined {
@@ -140,6 +143,10 @@ function problemFieldErrors(value: unknown): ApiFieldError[] {
     (item): item is ApiFieldError =>
       isRecord(item) && typeof item.field === 'string' && typeof item.message === 'string',
   )
+}
+
+export function earliestRetryAt(cause: unknown): number {
+  return cause instanceof ApiError ? cause.retryAt : 0
 }
 
 export function isWaitingFailure(cause: unknown): boolean {

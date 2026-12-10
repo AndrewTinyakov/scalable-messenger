@@ -7,14 +7,12 @@ import com.andrewtinyakov.messenger.auth.monitoring.SessionLookupOutcome
 import com.andrewtinyakov.messenger.auth.repository.SessionRepository
 import com.andrewtinyakov.messenger.auth.repository.session.SessionCache
 import com.andrewtinyakov.messenger.auth.repository.session.SessionCacheLookup
+import com.andrewtinyakov.messenger.auth.repository.session.SessionReadFlights
 import org.springframework.dao.CannotAcquireLockException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Clock
 import java.time.OffsetDateTime
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
-import java.util.concurrent.ConcurrentHashMap
 
 @Service
 class SessionValidationService(
@@ -23,7 +21,7 @@ class SessionValidationService(
     private val metrics: SessionCacheMetrics,
     private val clock: Clock,
 ) {
-    private val primaryReads = ConcurrentHashMap<SessionId, CompletableFuture<AuthenticatedSession?>>()
+    private val readFlights = SessionReadFlights()
 
     fun findActive(
         sessionId: SessionId,
@@ -35,68 +33,51 @@ class SessionValidationService(
         if (sessionIds.isEmpty()) {
             return emptyList()
         }
-        val lookup = if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            null
-        } else {
-            cache.find(sessionIds)
-        }
-        val now = OffsetDateTime.now(clock)
-        if (lookup == null) {
-            return sessionRepository.findSessions(sessionIds, now).filterActive()
-        }
-        val cached = lookup.sessions
-        metrics.lookedUp(SessionLookupOutcome.HIT, cached.size)
-        val missing = sessionIds.distinct().filterNot(cached::containsKey)
+        val lookup = cacheLookup(sessionIds)
+            ?: return sessionRepository.findSessions(sessionIds, OffsetDateTime.now(clock)).filterActive()
+        metrics.lookedUp(SessionLookupOutcome.HIT, lookup.sessions.size)
+        val missing = sessionIds.distinct().filterNot(lookup.sessions::containsKey)
+        return (lookup.sessions.values + readMissing(missing, lookup)).filterActive()
+    }
+
+    private fun cacheLookup(
+        sessionIds: Collection<SessionId>,
+    ): SessionCacheLookup? = if (TransactionSynchronizationManager.isActualTransactionActive()) {
+        null
+    } else {
+        cache.find(sessionIds)
+    }
+
+    private fun readMissing(
+        missing: List<SessionId>,
+        lookup: SessionCacheLookup,
+    ): List<AuthenticatedSession> {
         if (missing.isEmpty()) {
-            return cached.values.toList()
+            return emptyList()
         }
         val (shareable, unshared) = missing.partition(lookup.fillAuthorities::containsKey)
-        val led = mutableMapOf<SessionId, CompletableFuture<AuthenticatedSession?>>()
-        val joined = mutableListOf<CompletableFuture<AuthenticatedSession?>>()
-        for (sessionId in shareable) {
-            val flight = CompletableFuture<AuthenticatedSession?>()
-            val existing = primaryReads.putIfAbsent(sessionId, flight)
-            if (existing == null) {
-                led[sessionId] = flight
-            } else {
-                joined += existing
-            }
+        val claim = readFlights.claim(shareable)
+        metrics.lookedUp(SessionLookupOutcome.MISS, unshared.size + claim.leading.size)
+        metrics.lookedUp(SessionLookupOutcome.COALESCED, claim.joinedCount)
+        val read = readFlights.lead(claim) {
+            readPrimary(unshared + claim.leading, lookup)
         }
-        val reads = unshared + led.keys
-        metrics.lookedUp(SessionLookupOutcome.MISS, reads.size)
-        metrics.lookedUp(SessionLookupOutcome.COALESCED, joined.size)
-        val sessions = runCatching {
-            readPrimary(reads, now, lookup)
-        }
-            .getOrElse { failure ->
-                led.forEach { (sessionId, flight) ->
-                    primaryReads.remove(sessionId, flight)
-                    flight.completeExceptionally(failure)
-                }
-                throw failure
-            }
-        val readSessions = sessions.associateBy(AuthenticatedSession::sessionId)
-        led.forEach { (sessionId, flight) ->
-            primaryReads.remove(sessionId, flight)
-            flight.complete(readSessions[sessionId])
-        }
-        val shared = joined.mapNotNull(::awaitRead)
-        return (cached.values + sessions + shared).filterActive()
+        return read + claim.awaitJoined()
     }
 
     private fun readPrimary(
         sessionIds: List<SessionId>,
-        now: OffsetDateTime,
         lookup: SessionCacheLookup,
     ): List<AuthenticatedSession> {
         if (sessionIds.isEmpty()) {
             return emptyList()
         }
+        val readStartedAt = OffsetDateTime.now(clock)
         return runCatching {
-            sessionRepository.findCacheableSessions(sessionIds, now)
+            sessionRepository.findCacheableSessions(sessionIds, readStartedAt)
         }
             .onSuccess {
-                cache.fill(it, readStartedAt = now.toInstant(), fillAuthorities = lookup.fillAuthorities)
+                cache.fill(it, readStartedAt = readStartedAt.toInstant(), fillAuthorities = lookup.fillAuthorities)
             }
             .getOrElse { failure ->
                 if (failure !is CannotAcquireLockException) {
@@ -105,19 +86,6 @@ class SessionValidationService(
                 sessionRepository.findSessions(sessionIds, OffsetDateTime.now(clock))
             }
     }
-
-    private fun awaitRead(
-        flight: CompletableFuture<AuthenticatedSession?>,
-    ): AuthenticatedSession? = runCatching {
-        flight.join()
-    }
-        .getOrElse { failure ->
-            throw if (failure is CompletionException) {
-                failure.cause ?: failure
-            } else {
-                failure
-            }
-        }
 
     private fun List<AuthenticatedSession>.filterActive(): List<AuthenticatedSession> {
         val now = clock.instant()

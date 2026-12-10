@@ -55,7 +55,7 @@ class MessageSendServiceTests
                     service.process(malformed)
                 }
                 assertThrows(IllegalArgumentException::class.java) {
-                    service.rejectExhausted(malformed)
+                    service.rejectDeadLettered(malformed)
                 }
             }
 
@@ -349,8 +349,8 @@ class MessageSendServiceTests
             val request = newId()
             val send = command(sender, request, "hello", chat = chat)
 
-            service.rejectExhausted(send)
-            service.rejectExhausted(send)
+            service.rejectDeadLettered(send)
+            service.rejectDeadLettered(send)
 
             assertEquals(
                 StoredSendRejectionReason.PROCESSING_FAILED,

@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.consume
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.dependencyCondition
 import com.andrewtinyakov.messenger.infrastructure.messaging.monitoring.CommandMetrics
 import com.andrewtinyakov.messenger.infrastructure.messaging.rabbit.CommandTopology
+import com.andrewtinyakov.messenger.infrastructure.messaging.rabbit.DeadLetterReason
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStage
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStageEvent
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStageRecorder
@@ -54,7 +55,13 @@ class SendMessageListener(
         }
         val deliveries = decodeDeliveries(messages, received, channel)
         val settled = mutableSetOf<Long>()
-        dependencyPause.runUntilAvailable(CommandKind.SEND, channel) {
+        dependencyPause.runUntilAvailable(
+            kind = CommandKind.SEND,
+            channel = channel,
+            progress = {
+                settled.size
+            },
+        ) {
             processDeliveries(
                 deliveries.filterNot {
                     it.deliveryTag in settled
@@ -260,33 +267,29 @@ class SendMessageListener(
     }
 
     @RabbitListener(queues = [CommandTopology.DEAD_QUEUE])
-    fun onExhaustedCommand(
+    fun onDeadLetteredCommand(
         message: Message,
         channel: Channel,
     ) = dependencyPause.runUntilAvailable(CommandKind.DEAD_LETTER, channel) {
         consumeMessage(message = message, channel = channel, logger = logger, metrics = metrics, kind = CommandKind.DEAD_LETTER) {
-            rejectExhausted(message)
+            rejectDeadLettered(message)
         }
     }
 
-    private fun rejectExhausted(
+    private fun rejectDeadLettered(
         message: Message,
     ) {
-        val deaths = message.messageProperties.headers["x-death"] as? List<*>
-        require(
-            deaths?.any {
-                (it as? Map<*, *>)?.get("reason")?.toString() == "delivery_limit"
-            } == true,
-        ) {
-            "Command did not exhaust its delivery limit"
+        val reason = DeadLetterReason.of(message.messageProperties)
+        require(message.body.size <= MAX_COMMAND_BYTES) {
+            "Command exceeds wire byte limit"
         }
-        if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) {
-            val envelope: SendMessageBatchCommandV1 = envelopeReader.readValue(message.body)
-            envelope.toCommands().forEach(messageSendService::rejectExhausted)
+        val commands = if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) {
+            envelopeReader.readValue<SendMessageBatchCommandV1>(message.body).toCommands()
         } else {
-            val command: SendMessageCommandV1 = reader.readValue(message.body)
-            messageSendService.rejectExhausted(command)
+            listOf(reader.readValue<SendMessageCommandV1>(message.body))
         }
+        logger.warn("Rejecting dead-lettered send commands: reason={}, commands={}", reason.wireValue, commands.size)
+        commands.forEach(messageSendService::rejectDeadLettered)
     }
 
     private val PendingDelivery.deliveryTag: Long

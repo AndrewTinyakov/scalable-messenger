@@ -404,12 +404,12 @@ groups:
           description: Configure a finite maxmemory budget and retain noeviction for shared admission state.
 
       - alert: MessengerRedisMemoryHigh
-        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8 and redis_memory_used_bytes / redis_memory_max_bytes <= 0.95 and redis_memory_max_bytes > 0
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8 and redis_memory_max_bytes > 0
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: Redis memory use is between 80 and 95 percent of its configured limit
+          summary: Redis memory use exceeds 80 percent of its configured limit
           description: Inspect stream retention, evictions, and memory growth on {{ $labels.instance }}.
 
       - alert: MessengerRedisMemoryCritical

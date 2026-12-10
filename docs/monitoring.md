@@ -40,7 +40,7 @@ Keep Redis on `noeviction` and size `maxmemory` below container memory with head
 
 ## Redis
 
-The Messenger Redis dashboard covers cluster state, slots, roles, eviction policy, server and client command latency, memory, evictions, hit ratio, clients and replication. The session cache revocation guarantee assumes `noeviction`, one primary per slot and retained fences, so evictions, a policy other than `noeviction`, memory above 95 percent and a down replica link are critical alerts. Memory between 80 and 95 percent is a warning. [Session cache decision](adr/0008-session-validation-cache.md)
+The Messenger Redis dashboard covers cluster state, slots, roles, eviction policy, server and client command latency, memory, evictions, hit ratio, clients and replication. The session cache revocation guarantee assumes `noeviction`, one primary per slot and retained fences, so evictions, a policy other than `noeviction`, memory above 95 percent and a down replica link are critical alerts. Memory above 80 percent is a warning that keeps firing while memory crosses 95 percent, and Alertmanager suppresses it on an instance whose critical memory alert is firing. [Session cache decision](adr/0008-session-validation-cache.md)
 
 The exporter reads `INFO`, cluster state and per-command latency statistics from each node. `redis_instance_info` carries `role` and `maxmemory_policy`. `redis_commands_latencies_usec_bucket` measures execution inside Redis and excludes the network.
 
@@ -73,7 +73,7 @@ The Session cache row on the Redis dashboard plots these series. `MessengerSessi
 
 ## Command processor dependency pauses
 
-When PostgreSQL or another dependency is unavailable, a command consumer pauses and holds its deliveries instead of spending their delivery attempts. `messenger_command_dependency_paused_consumers` is the number of consumers paused now, by `kind`. `messenger_command_dependency_pauses_total` counts pauses taken, and `messenger_command_dependency_outage_seconds` (`_count`, `_sum`, `_max`) times each hold from the first failure until processing resumes. `messenger_command_consumed_total{outcome="dependency_unavailable"}` counts commands that failed on the unavailable dependency and were held instead of retried.
+When PostgreSQL or another dependency is unavailable, a command consumer pauses and holds its deliveries instead of spending their delivery attempts. `messenger_command_dependency_paused_consumers` counts consumers holding deliveries through an outage, by `kind`. It stays raised across retries from the first outage pause until processing succeeds or the consumer exits. Saturation that persists past its configured limit counts as an outage here. `messenger_command_dependency_pauses_total` counts pauses taken, and `messenger_command_dependency_outage_seconds` (`_count`, `_sum`, `_max`) times each hold from the first failure until processing resumes. `messenger_command_consumed_total{outcome="dependency_unavailable"}` counts commands that failed on the unavailable dependency and were held instead of retried.
 
 The backend dashboard shows paused consumers next to the send transaction stages. `MessengerCommandConsumersPaused` is critical once any consumer stays paused for two minutes, because sends wait in their queues until the dependency recovers.
 

@@ -16,13 +16,14 @@ import java.util.concurrent.TimeUnit
 @Component
 class DependencyPause internal constructor(
     outage: DependencyOutageProperties,
-    saturation: DependencySaturationProperties,
+    private val saturation: DependencySaturationProperties,
     private val metrics: CommandMetrics,
     random: () -> Double,
     private val stopped: CountDownLatch = CountDownLatch(1),
     private val sleep: (Duration) -> Unit = {
         stopped.await(it.toNanos(), TimeUnit.NANOSECONDS)
     },
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val outageBackoff = ExponentialBackoff(
@@ -31,7 +32,6 @@ class DependencyPause internal constructor(
         spread = outage.jitter,
         random = random,
     )
-    private val saturationPause = saturation.pause
 
     @Autowired
     constructor(
@@ -56,51 +56,87 @@ class DependencyPause internal constructor(
     fun runUntilAvailable(
         kind: CommandKind,
         channel: Channel,
+        progress: () -> Int = {
+            0
+        },
         action: () -> Unit,
     ) {
+        val started = nanoTime()
         var outageFailures = 0
-        val started = System.nanoTime()
-        while (true) {
-            val failure = runCatching(action).exceptionOrNull() ?: break
-            if (failure !is CommandDependencyFailure || !channel.isOpen || stopping) {
-                throw failure
-            }
-            val delay = when (failure.condition) {
-                DependencyCondition.UNAVAILABLE -> {
-                    outageBackoff.delayAfter(++outageFailures)
-                        .also {
-                            logger.warn(
-                                "Command consumption paused while a dependency is unavailable: kind={}, attempt={}, delay={}",
-                                kind.metricValue,
-                                outageFailures,
-                                it,
-                                failure.cause,
-                            )
-                        }
+        var saturationStreak: SaturationStreak? = null
+        var outageHold: AutoCloseable? = null
+        try {
+            while (true) {
+                val progressBefore = progress()
+                val failure = runCatching(action).exceptionOrNull() ?: break
+                if (failure !is CommandDependencyFailure || !channel.isOpen || stopping) {
+                    throw failure
                 }
+                if (progress() > progressBefore) {
+                    saturationStreak = null
+                }
+                val condition = when (failure.condition) {
+                    DependencyCondition.UNAVAILABLE -> {
+                        DependencyCondition.UNAVAILABLE
+                    }
 
-                DependencyCondition.SATURATED -> {
-                    saturationPause
-                        .also {
-                            logger.debug(
-                                "Command consumption paused while a dependency is saturated: kind={}, delay={}",
-                                kind.metricValue,
-                                it,
-                            )
+                    DependencyCondition.SATURATED -> {
+                        val streak = (saturationStreak ?: SaturationStreak(since = nanoTime()))
+                            .let {
+                                it.copy(failures = it.failures + 1)
+                            }
+                        saturationStreak = streak
+                        if (streak.persists()) {
+                            DependencyCondition.UNAVAILABLE
+                        } else {
+                            DependencyCondition.SATURATED
                         }
+                    }
+                }
+                val delay = when (condition) {
+                    DependencyCondition.UNAVAILABLE -> {
+                        outageHold = outageHold ?: metrics.outageHeld(kind)
+                        outageBackoff.delayAfter(++outageFailures)
+                            .also {
+                                logger.warn(
+                                    "Command consumption paused while a dependency is unavailable: kind={}, reported={}, attempt={}, delay={}",
+                                    kind.metricValue,
+                                    failure.condition.metricValue,
+                                    outageFailures,
+                                    it,
+                                    failure.cause,
+                                )
+                            }
+                    }
+
+                    DependencyCondition.SATURATED -> {
+                        saturation.pause
+                            .also {
+                                logger.debug(
+                                    "Command consumption paused while a dependency is saturated: kind={}, delay={}",
+                                    kind.metricValue,
+                                    it,
+                                )
+                            }
+                    }
+                }
+                metrics.consumptionPaused(kind, condition) {
+                    sleep(delay)
+                }
+                if (stopping) {
+                    throw failure
                 }
             }
-            metrics.consumptionPaused(kind, failure.condition) {
-                sleep(delay)
+            if (outageFailures > 0) {
+                val outage = Duration.ofNanos(nanoTime() - started)
+                metrics.consumptionResumed(kind, outage)
+                logger.info("Command consumption resumed: kind={}, pauses={}, outage={}", kind.metricValue, outageFailures, outage)
             }
-            if (stopping) {
-                throw failure
-            }
-        }
-        if (outageFailures > 0) {
-            val outage = Duration.ofNanos(System.nanoTime() - started)
-            metrics.consumptionResumed(kind, outage)
-            logger.info("Command consumption resumed: kind={}, pauses={}, outage={}", kind.metricValue, outageFailures, outage)
+        } finally {
+            outageHold?.close()
         }
     }
+
+    private fun SaturationStreak.persists(): Boolean =
+        failures >= saturation.outageAfterFailures || Duration.ofNanos(nanoTime() - since) >= saturation.outageAfter
 }

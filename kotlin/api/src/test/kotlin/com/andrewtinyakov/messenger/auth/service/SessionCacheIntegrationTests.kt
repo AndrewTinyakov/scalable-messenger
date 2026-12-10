@@ -1,6 +1,5 @@
 package com.andrewtinyakov.messenger.auth.service
 
-import com.andrewtinyakov.messenger.ApiApplication
 import com.andrewtinyakov.messenger.auth.config.SessionCacheProperties
 import com.andrewtinyakov.messenger.auth.model.SessionCredentials
 import com.andrewtinyakov.messenger.auth.model.SessionId
@@ -12,13 +11,16 @@ import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionsRequest
 import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionsResponse
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSENGER_OUTBOX_EVENTS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.SESSIONS
+import com.andrewtinyakov.messenger.infrastructure.redis.RoomAddress
+import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.id.newId
+import com.andrewtinyakov.messenger.shared.integration.DependencyUnavailableException
 import com.andrewtinyakov.messenger.shared.web.ApiException
 import com.andrewtinyakov.messenger.ws.grpc.ChatAuthorizationGrpcService
 import com.andrewtinyakov.messenger.ws.grpc.RecordingObserver
 import jakarta.servlet.http.Cookie
-import org.jooq.DSLContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -28,21 +30,26 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.data.redis.core.RedisCallback
 import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.data.redis.core.script.RedisScript
 import org.springframework.http.HttpStatus
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import org.springframework.transaction.support.TransactionTemplate
+import reactor.core.publisher.Flux
 import tools.jackson.databind.ObjectMapper
 import java.net.ServerSocket
 import java.time.Clock
@@ -53,27 +60,18 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @EnabledIfEnvironmentVariable(named = "REDIS_TEST_URL", matches = ".+")
-@EnabledIfEnvironmentVariable(named = "SESSION_CACHE_TEST_DATABASE_URL", matches = ".+")
-@SpringBootTest(
-    classes = [ApiApplication::class],
+@TestPropertySource(
     properties = [
-        $$"spring.datasource.url=${SESSION_CACHE_TEST_DATABASE_URL}",
-        $$"spring.datasource.username=${SESSION_CACHE_TEST_DATABASE_USER:messenger}",
-        $$"spring.datasource.password=${SESSION_CACHE_TEST_DATABASE_PASSWORD:messenger}",
         $$"spring.data.redis.url=${REDIS_TEST_URL}",
         "messenger.auth.session-cache.ttl=3s",
         "messenger.auth.session-cache.redis-timeout=500ms",
-        "messenger.grpc.enabled=false",
         "messenger.scheduling.enabled=false",
-        "spring.rabbitmq.dynamic=false",
-        "spring.rabbitmq.listener.simple.auto-startup=false",
     ],
 )
-class SessionCacheIntegrationTests {
-    @Autowired private lateinit var db: DSLContext
-
+class SessionCacheIntegrationTests : MessengerIntegrationTest() {
     @Autowired private lateinit var authentication: AuthenticationService
 
     @Autowired private lateinit var management: SessionManagementService
@@ -90,13 +88,17 @@ class SessionCacheIntegrationTests {
 
     @Autowired private lateinit var redis: StringRedisTemplate
 
+    @Autowired private lateinit var cache: SessionCache
+
+    @Autowired private lateinit var cacheProperties: SessionCacheProperties
+
+    @Autowired private lateinit var redisConnectionFactory: ReactiveRedisConnectionFactory
+
     @Autowired private lateinit var mapper: ObjectMapper
 
     @Autowired private lateinit var clock: Clock
 
     @Autowired private lateinit var tx: TransactionTemplate
-
-    @Autowired private lateinit var termination: SessionTerminationService
 
     @MockitoSpyBean private lateinit var sessions: SessionRepository
 
@@ -136,21 +138,65 @@ class SessionCacheIntegrationTests {
     }
 
     @Test
-    fun `logout revokes a cache hit even while Redis is rejecting the invalidation`() {
+    fun `logout fences a cache hit before committing and rejects a restored entry`() {
         val session = register()
         assertTrue(authenticate(session))
         val cached = checkNotNull(redis.opsForValue().get(key(session)))
 
+        authentication.logout(session.token)
+
+        assertFalse(db.fetchExists(SESSIONS, SESSIONS.TOKEN_HASH.eq(session.session.sessionId.value)))
+        assertFalse(redis.hasKey(key(session)))
+        assertTrue(redis.getExpire(fenceKey(session), TimeUnit.SECONDS) > 3)
+        redis.opsForValue().set(key(session), cached, Duration.ofSeconds(30))
+        assertRevoked(session)
+    }
+
+    @Test
+    fun `logout rolls back when Redis cannot confirm the fence`() {
+        val session = register()
+        assertTrue(authenticate(session))
+        val sessionRow = SESSIONS.TOKEN_HASH.eq(session.session.sessionId.value)
+        val outboxRoom = MESSENGER_OUTBOX_EVENTS.ROOM.eq(RoomAddress.user(session.user.id))
+
         redisCommand("CLIENT", "PAUSE", "8000", "WRITE")
         try {
-            authentication.logout(session.token)
-            assertFalse(db.fetchExists(SESSIONS, SESSIONS.TOKEN_HASH.eq(session.session.sessionId.value)))
-            assertRevoked(session)
+            assertThrows(DependencyUnavailableException::class.java) {
+                authentication.logout(session.token)
+            }
+            assertTrue(db.fetchExists(SESSIONS, sessionRow))
+            assertFalse(db.fetchExists(MESSENGER_OUTBOX_EVENTS, outboxRoom))
         } finally {
             redisCommand("CLIENT", "UNPAUSE")
         }
-        redis.opsForValue().set(key(session), cached, Duration.ofSeconds(30))
-        assertEquals(cached, redis.opsForValue().get(key(session)))
+        assertTrue(authenticate(session))
+        authentication.logout(session.token)
+        assertRevoked(session)
+        assertEquals(1, db.fetchCount(MESSENGER_OUTBOX_EVENTS, outboxRoom))
+    }
+
+    @Test
+    fun `a writer with caching off fences entries from writers with caching on without a drain`() {
+        val session = register()
+        assertTrue(authenticate(session))
+        val disabledCache = SessionCache(
+            redis = ReactiveStringRedisTemplate(redisConnectionFactory),
+            mapper = mapper,
+            properties = cacheProperties.copy(ttl = Duration.ZERO),
+            clock = clock,
+        )
+        val termination = SessionTerminationService(disabledCache)
+        val sessionId = session.session.sessionId
+        val started = System.nanoTime()
+
+        tx.executeWithoutResult {
+            assertNotNull(sessions.deleteSession(sessionId))
+            termination.afterDeletion(listOf(sessionId))
+        }
+
+        assertTrue(Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(2))
+        assertTrue(redis.hasKey(fenceKey(session)))
+        assertFalse(redis.hasKey(key(session)))
         assertRevoked(session)
     }
 
@@ -190,16 +236,20 @@ class SessionCacheIntegrationTests {
     }
 
     @Test
-    fun `expired cleanup removes an expired row and unlinks its Redis key`() {
+    fun `expired cleanup removes the PostgreSQL row after the Redis entry expires`() {
         val session = register()
-        db.update(SESSIONS).set(SESSIONS.EXPIRES_AT, OffsetDateTime.now(clock).minusSeconds(1))
+        val expiry = OffsetDateTime.now(clock).plusSeconds(2)
+        db.update(SESSIONS).set(SESSIONS.EXPIRES_AT, expiry)
             .where(SESSIONS.TOKEN_HASH.eq(session.session.sessionId.value)).execute()
-        redis.opsForValue().set(key(session), "expired residue", Duration.ofSeconds(30))
+        assertTrue(authenticate(session))
+        assertTrue(redis.hasKey(key(session)))
 
+        waitUntil(expiry.toInstant())
         cleanup.deleteExpiredSessions()
 
         assertFalse(db.fetchExists(SESSIONS, SESSIONS.TOKEN_HASH.eq(session.session.sessionId.value)))
         assertFalse(redis.hasKey(key(session)))
+        assertFalse(redis.hasKey(fenceKey(session)))
         assertRevoked(session)
     }
 
@@ -218,22 +268,68 @@ class SessionCacheIntegrationTests {
             result
         }.`when`(sessions).findCacheableSessions(any<Collection<SessionId>>() ?: emptyList(), any<OffsetDateTime>() ?: OffsetDateTime.MIN)
 
-        Executors.newVirtualThreadPerTaskExecutor()
-            .use { executor ->
-                val earlier = executor.submit<ValidateSessionResponse> {
-                    validate(session)
-                }
-                try {
-                    assertTrue(fetched.await(5, TimeUnit.SECONDS))
-                    authentication.logout(session.token)
-                } finally {
-                    resume.countDown()
-                }
-                assertEquals(session.session.sessionId.value, earlier.get(5, TimeUnit.SECONDS).sessionId)
-            }
-
+        val earlier = concurrently {
+            validate(session)
+        }
+        try {
+            assertTrue(fetched.await(5, TimeUnit.SECONDS))
+            authentication.logout(session.token)
+            assertTrue(redis.hasKey(fenceKey(session)))
+        } finally {
+            resume.countDown()
+        }
+        assertEquals(session.session.sessionId.value, earlier.get(5, TimeUnit.SECONDS).sessionId)
         assertFalse(redis.hasKey(key(session)))
         assertRevoked(session)
+    }
+
+    @Test
+    fun `Redis rejects a fill submitted before the deadline and delivered after it`() {
+        val session = register().session
+        val authorities = checkNotNull(cache.find(listOf(session.sessionId))).fillAuthorities
+        assertTrue(authorities.containsKey(session.sessionId))
+        val started = clock.instant()
+        val deadline = started.plus(cacheProperties.ttl)
+        val scriptReply = AtomicReference<Any>()
+        val delayedRedis = object : ReactiveStringRedisTemplate(redisConnectionFactory) {
+            override fun <T : Any> execute(
+                script: RedisScript<T>,
+                keys: List<String>,
+                args: List<*>,
+            ): Flux<T> = Flux.defer {
+                check(clock.instant() < deadline)
+                waitUntil(deadline.plusMillis(100))
+                super.execute(script, keys, args).doOnNext(scriptReply::set)
+            }
+        }
+        val delayedCache = SessionCache(
+            redis = delayedRedis,
+            mapper = mapper,
+            properties = cacheProperties.copy(redisTimeout = Duration.ofSeconds(5)),
+            clock = clock,
+        )
+
+        delayedCache.fill(listOf(session), readStartedAt = started, fillAuthorities = authorities)
+
+        assertEquals(0L, scriptReply.get())
+        assertFalse(redis.hasKey(key(session.sessionId)))
+    }
+
+    @Test
+    fun `Redis ignores entries and fills issued by a previous primary`() {
+        val session = register()
+        val id = session.session.sessionId
+        val oldAuthority = "${"0".repeat(40)}:${"0".repeat(40)}"
+        cache.fill(listOf(session.session), readStartedAt = clock.instant(), fillAuthorities = mapOf(id to oldAuthority))
+        assertFalse(redis.hasKey(key(session)))
+
+        assertTrue(authenticate(session))
+        val cached = checkNotNull(redis.opsForValue().get(key(session)))
+        val oldEntry = oldAuthority + "\n" + cached.substringAfter('\n')
+        redis.opsForValue().set(key(session), oldEntry, Duration.ofSeconds(3))
+        clearInvocations(sessions)
+        assertTrue(authenticate(session))
+        verify(sessions).findCacheableSessions(eq(listOf(id)) ?: emptyList(), any<OffsetDateTime>() ?: OffsetDateTime.MIN)
     }
 
     @Test
@@ -256,25 +352,6 @@ class SessionCacheIntegrationTests {
     }
 
     @Test
-    fun `an interrupted drain rolls back the deletion`() {
-        val session = register()
-        val sessionId = session.session.sessionId
-        Executors.newVirtualThreadPerTaskExecutor()
-            .use { executor ->
-                executor.submit {
-                    assertThrows(IllegalStateException::class.java) {
-                        tx.executeWithoutResult {
-                            assertNotNull(sessions.deleteSession(sessionId))
-                            termination.afterDeletion(listOf(sessionId), mayBeActive = true)
-                            Thread.currentThread().interrupt()
-                        }
-                    }
-                }.get(5, TimeUnit.SECONDS)
-            }
-        assertTrue(db.fetchExists(SESSIONS, SESSIONS.TOKEN_HASH.eq(sessionId.value)))
-    }
-
-    @Test
     fun `an unreachable Redis falls back to PostgreSQL for valid and invalid sessions`() {
         val session = register()
         val port = ServerSocket(0)
@@ -287,7 +364,7 @@ class SessionCacheIntegrationTests {
             val cache = SessionCache(
                 redis = ReactiveStringRedisTemplate(factory),
                 mapper = mapper,
-                properties = SessionCacheProperties(ttl = Duration.ofSeconds(3), redisTimeout = Duration.ofMillis(100)),
+                properties = cacheProperties.copy(redisTimeout = Duration.ofMillis(100)),
                 clock = clock,
             )
             val validation = SessionValidationService(sessionRepository = sessions, cache = cache, clock = clock)
@@ -377,7 +454,15 @@ class SessionCacheIntegrationTests {
 
     private fun key(
         session: SessionCredentials,
-    ): String = "messenger:session-validation:v1:${session.session.sessionId.value}"
+    ): String = key(session.session.sessionId)
+
+    private fun key(
+        sessionId: SessionId,
+    ): String = "messenger:session-validation:v2:{${sessionId.value}}"
+
+    private fun fenceKey(
+        session: SessionCredentials,
+    ): String = "${key(session)}:revoked"
 
     private fun redisCommand(
         command: String,

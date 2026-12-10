@@ -70,7 +70,7 @@ class PasswordChangeService(
                 ?: unauthorized(ApiErrorCode.UNAUTHORIZED, "Session expired or invalid")
             val others = sessionRepository.deleteOtherUserSessions(userId = user.id, keptSessionId = currentSessionId)
             val revoked = others + currentSessionId
-            sessionTermination.afterDeletion(revoked, mayBeActive = true)
+            sessionTermination.afterDeletion(revoked)
             sessionOutbox.enqueueRevoked(userId = user.id, sessionIds = revoked)
             PasswordChange(
                 credentials = sessionIssuanceService.issue(

@@ -1,7 +1,8 @@
 # Messenger terms
 
 - **User** is an account. A **session** is that account's authenticated access from one device.
-- **Session revocation** ends a session before it expires. A revoked session can no longer authorize requests.
+- **Session revocation** ends a session before it expires. Validations that start after revocation commits reject the session.
+- **Session revocation fence** prevents cached validation results from surviving a session's revocation.
 - **Chat** is an ordered, durable history shared by its members. A **room** is a live delivery audience for one account or a group.
 - **Direct draft** is a conversation addressed to a recipient before its direct chat exists.
 - **Send request** is one send intent. Its request ID identifies retries, the message ID identifies the saved message, and event IDs identify publications.
@@ -52,7 +53,7 @@
 - **Active connection** is a connection whose client is in use. **Online** means the user has at least one active connection on any device.
 - **Last seen** is the most recent time a user was online.
 - **Presence visibility** is the level at which a viewer may observe another account's presence.
-- **Gateway authorization** checks sessions, group membership and presence visibility against the SQL primary through gRPC.
+- **Gateway authorization** uses gRPC to check sessions, group membership and presence visibility. Session validation may use the Redis cache backed by the SQL primary.
 - **Presence watch** is a connection's set of subjects whose presence it requests.
 - **Group roster** is the group member list used to compute online counts. Each session must be authorized before it can use the roster.
 - **Group online count** is the number of online group members whose presence the viewer may see.

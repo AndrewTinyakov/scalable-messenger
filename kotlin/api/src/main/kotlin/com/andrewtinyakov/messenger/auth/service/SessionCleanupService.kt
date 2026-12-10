@@ -11,7 +11,6 @@ import java.time.OffsetDateTime
 @Service
 class SessionCleanupService(
     private val sessionRepository: SessionRepository,
-    private val sessionTermination: SessionTerminationService,
     private val properties: AuthProperties,
     private val clock: Clock,
     private val tx: TransactionTemplate,
@@ -38,8 +37,6 @@ class SessionCleanupService(
         now: OffsetDateTime,
         batchSize: Int,
     ): Int = tx.execute {
-        val deleted = sessionRepository.deleteExpired(now, batchSize)
-        sessionTermination.afterDeletion(deleted, mayBeActive = false)
-        deleted.size
+        sessionRepository.deleteExpired(now, batchSize)
     }
 }

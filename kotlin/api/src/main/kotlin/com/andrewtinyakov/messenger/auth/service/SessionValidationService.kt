@@ -26,15 +26,16 @@ class SessionValidationService(
         if (sessionIds.isEmpty()) {
             return emptyList()
         }
-        val cached = if (TransactionSynchronizationManager.isActualTransactionActive()) {
+        val lookup = if (TransactionSynchronizationManager.isActualTransactionActive()) {
             null
         } else {
             cache.find(sessionIds)
         }
         val now = OffsetDateTime.now(clock)
-        if (cached == null) {
+        if (lookup == null) {
             return sessionRepository.findSessions(sessionIds, now).filterActive()
         }
+        val cached = lookup.sessions
         val missing = sessionIds.filterNot(cached::containsKey)
         if (missing.isEmpty()) {
             return cached.values.toList()
@@ -43,7 +44,7 @@ class SessionValidationService(
             sessionRepository.findCacheableSessions(missing, now)
         }
             .onSuccess {
-                cache.fill(it, readStartedAt = now.toInstant())
+                cache.fill(it, readStartedAt = now.toInstant(), fillAuthorities = lookup.fillAuthorities)
             }
             .getOrElse { failure ->
                 if (failure !is CannotAcquireLockException) {

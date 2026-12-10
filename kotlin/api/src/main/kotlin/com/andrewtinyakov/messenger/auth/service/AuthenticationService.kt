@@ -129,11 +129,10 @@ class AuthenticationService(
         val sessionId = token.sessionId()
         tx.executeWithoutResult {
             val session = sessionRepository.deleteSession(sessionId = sessionId) ?: return@executeWithoutResult
-            val active = session.expiresAt > clock.instant()
-            if (active) {
+            if (session.expiresAt > clock.instant()) {
                 requireExpectedIdentity(expectedIdentity = expectedIdentity, session = session)
             }
-            sessionTermination.afterDeletion(listOf(sessionId), mayBeActive = active)
+            sessionTermination.afterDeletion(listOf(sessionId))
             sessionOutbox.enqueueRevoked(userId = session.userId, sessionIds = listOf(sessionId))
         }
     }

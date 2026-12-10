@@ -139,7 +139,7 @@ class JooqSessionRepository(
     override fun deleteExpired(
         now: OffsetDateTime,
         limit: Int,
-    ): List<SessionId> =
+    ): Int =
         db.deleteFrom(SESSIONS)
             .where(
                 SESSIONS.TOKEN_HASH.`in`(
@@ -152,10 +152,7 @@ class JooqSessionRepository(
                         .skipLocked(),
                 ),
             )
-            .returning(SESSIONS.TOKEN_HASH)
-            .fetch {
-                SessionId(it.tokenHash!!.trim())
-            }
+            .execute()
 
     private fun SessionsRecord.toModel(): AuthenticatedSession = AuthenticatedSession(
         userId = UserId(userId!!),

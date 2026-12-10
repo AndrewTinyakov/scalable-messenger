@@ -63,5 +63,5 @@ interface SessionRepository {
     fun deleteExpired(
         now: OffsetDateTime,
         limit: Int,
-    ): List<SessionId>
+    ): Int
 }

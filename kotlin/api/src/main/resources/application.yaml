@@ -101,7 +101,8 @@ messenger:
     cookie-secure: ${SESSION_COOKIE_SECURE:true}
     session-cache:
       ttl: ${MESSENGER_SESSION_CACHE_TTL:0s}
-      redis-timeout: ${MESSENGER_SESSION_CACHE_REDIS_TIMEOUT:40ms}
+      redis-timeout: ${MESSENGER_SESSION_CACHE_REDIS_TIMEOUT:250ms}
+      revocation-fence-ttl: ${MESSENGER_SESSION_CACHE_REVOCATION_FENCE_TTL:60s}
     password:
       id-for-encode: pbkdf2-sha256-600000
       pbkdf2:

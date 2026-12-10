@@ -75,7 +75,7 @@ type Hub struct {
 
 	authEpoch        uint64
 	visibilityChecks *authorizationPool[map[string]grpcauth.Visibility]
-	rosterChecks     *authorizationPool[grpcauth.OnlineCountRoster]
+	rosterChecks     *authorizationPool[rosterAuthorization]
 }
 
 func NewHub(ctx context.Context, store Store, auth Authorizer, config Config, logger *slog.Logger, metrics *monitoring.PresenceMetrics) *Hub {
@@ -84,7 +84,7 @@ func NewHub(ctx context.Context, store Store, auth Authorizer, config Config, lo
 		subjects: make(map[string]*subject), buckets: make(map[int]*bucket), watches: make(map[Watcher]*watch),
 		pending: make(map[*watch]struct{}), hot: make(map[*subject]struct{}), slots: make(chan struct{}, max(1, config.Background)),
 		visibilityChecks: newAuthorizationPool[map[string]grpcauth.Visibility](ctx, config.Timeout, 0, 1, metrics, monitoring.PresenceVisibilityCheck),
-		rosterChecks:     newAuthorizationPool[grpcauth.OnlineCountRoster](ctx, config.Timeout, rosterBatchWindow, grpcauth.OnlineCountBatchSize, metrics, monitoring.PresenceOnlineRoster),
+		rosterChecks:     newAuthorizationPool[rosterAuthorization](ctx, config.Timeout, rosterBatchWindow, grpcauth.OnlineCountBatchSize, metrics, monitoring.PresenceOnlineRoster),
 	}
 }
 

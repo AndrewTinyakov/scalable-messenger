@@ -204,10 +204,20 @@ func TestOnlineRosterCallsInAnEightWorkerBurst(t *testing.T) {
 
 type restrictedRosterAuth struct {
 	fakeAuth
-	legacy bool
+	legacy          bool
+	legacyCalls     chan string
+	legacyReplyHold <-chan struct{}
 }
 
 func (a *restrictedRosterAuth) OnlineCountMembers(ctx context.Context, session, chatID string, limit int) (int, []string, error) {
+	if a.legacyCalls != nil {
+		a.legacyCalls <- session
+		select {
+		case <-a.legacyReplyHold:
+		case <-ctx.Done():
+			return 0, nil, ctx.Err()
+		}
+	}
 	if session == "denied" {
 		return 0, nil, grpcauth.ErrUnauthorized
 	}
@@ -250,4 +260,73 @@ func TestOnlineRosterChecksEachViewer(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestLegacyOnlineRosterCoalescesWithinAuthorizationCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		releaseReplies := sync.OnceFunc(func() { close(release) })
+		auth := &restrictedRosterAuth{
+			fakeAuth:        fakeAuth{members: map[string][]string{"group": {user(1)}}},
+			legacy:          true,
+			legacyCalls:     make(chan string, maxPresenceAuthorizationItems+3),
+			legacyReplyHold: release,
+		}
+		hub := startHub(t, newFakeStore(), auth, testConfig())
+		defer releaseReplies()
+
+		sessions := []string{"allowed", "allowed", "denied"}
+		for i := range maxPresenceAuthorizationItems - 2 {
+			sessions = append(sessions, fmt.Sprintf("session-%d", i))
+		}
+		results := make(chan error, len(sessions)+1)
+		watch := func(session string, results chan<- error) {
+			w := &sessionWatcher{fakeWatcher: newFakeWatcher(), session: session}
+			results <- hub.WatchOnlineCount(t.Context(), w, "group")
+		}
+		for _, session := range sessions {
+			go watch(session, results)
+		}
+		time.Sleep(rosterBatchWindow)
+		synctest.Wait()
+		go watch("allowed", results)
+		overflow := make(chan error, 1)
+		go watch("overflow", overflow)
+		synctest.Wait()
+
+		select {
+		case err := <-overflow:
+			if !errors.Is(err, errPresenceAuthorizationCapacity) {
+				t.Errorf("overflow watch returned %v, want capacity error", err)
+			}
+		default:
+			t.Error("pool admitted a new session while legacy roster calls were in flight")
+		}
+		if got := len(auth.legacyCalls); got != maxPresenceAuthorizationItems {
+			t.Errorf("in-flight legacy calls = %d, want %d", got, maxPresenceAuthorizationItems)
+		}
+		calls := make(map[string]int)
+		for len(auth.legacyCalls) > 0 {
+			calls[<-auth.legacyCalls]++
+		}
+		for session, count := range calls {
+			if count != 1 {
+				t.Errorf("legacy calls for %q = %d, want 1", session, count)
+			}
+		}
+
+		releaseReplies()
+		denials := 0
+		for range len(sessions) + 1 {
+			switch err := <-results; {
+			case errors.Is(err, grpcauth.ErrUnauthorized):
+				denials++
+			case err != nil:
+				t.Errorf("watch returned %v", err)
+			}
+		}
+		if denials != 1 {
+			t.Errorf("denied watches = %d, want 1", denials)
+		}
+	})
 }

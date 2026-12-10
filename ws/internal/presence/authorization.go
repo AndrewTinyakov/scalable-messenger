@@ -5,12 +5,18 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"messenger/ws/internal/grpcauth"
 )
 
 const rosterBatchWindow = 2 * time.Millisecond
+
+type rosterAuthorization struct {
+	grpcauth.OnlineCountRoster
+	err error
+}
 
 func (h *Hub) presenceVisibility(ctx context.Context, session string, ids []string, epoch uint64, background bool) (map[string]grpcauth.Visibility, error) {
 	subjects := slices.Clone(ids)
@@ -26,18 +32,47 @@ func (h *Hub) presenceVisibility(ctx context.Context, session string, ids []stri
 func (h *Hub) onlineCountMembers(ctx context.Context, session, chatID string, epoch uint64, background bool) (int, []string, error) {
 	key := authorizationKey{authorizationScope: authorizationScope{key: chatID, epoch: epoch, background: background}, session: session}
 	limit := h.config.MaxCountGroup
-	roster, err := h.rosterChecks.call(ctx, key, func(ctx context.Context, sessions []string) (map[string]grpcauth.OnlineCountRoster, error) {
-		if len(sessions) > 1 {
-			return h.auth.BatchOnlineCountMembers(ctx, sessions, chatID, limit)
-		}
-		total, members, err := h.auth.OnlineCountMembers(ctx, sessions[0], chatID, limit)
-		return map[string]grpcauth.OnlineCountRoster{sessions[0]: {Total: total, Members: members}}, err
+	result, err := h.rosterChecks.call(ctx, key, func(ctx context.Context, sessions []string) (map[string]rosterAuthorization, error) {
+		return h.fetchOnlineRosters(ctx, sessions, chatID, limit)
 	})
-	if errors.Is(err, grpcauth.ErrOnlineCountBatchUnsupported) {
-		return h.auth.OnlineCountMembers(ctx, session, chatID, limit)
+	if err != nil {
+		return 0, nil, err
 	}
-	if err == nil && roster.Total == 0 {
-		err = grpcauth.ErrUnauthorized
+	if result.err == nil && result.Total == 0 {
+		return 0, nil, grpcauth.ErrUnauthorized
 	}
-	return roster.Total, roster.Members, err
+	return result.Total, result.Members, result.err
+}
+
+func (h *Hub) fetchOnlineRosters(ctx context.Context, sessions []string, chatID string, limit int) (map[string]rosterAuthorization, error) {
+	if len(sessions) == 1 {
+		session := sessions[0]
+		return map[string]rosterAuthorization{session: h.fetchOnlineRoster(ctx, session, chatID, limit)}, nil
+	}
+	rosters, err := h.auth.BatchOnlineCountMembers(ctx, sessions, chatID, limit)
+	results := make(map[string]rosterAuthorization, len(sessions))
+	if !errors.Is(err, grpcauth.ErrOnlineCountBatchUnsupported) {
+		for session, roster := range rosters {
+			results[session] = rosterAuthorization{OnlineCountRoster: roster}
+		}
+		return results, err
+	}
+
+	legacy := make([]rosterAuthorization, len(sessions))
+	var lookups sync.WaitGroup
+	for i, session := range sessions {
+		lookups.Go(func() {
+			legacy[i] = h.fetchOnlineRoster(ctx, session, chatID, limit)
+		})
+	}
+	lookups.Wait()
+	for i, session := range sessions {
+		results[session] = legacy[i]
+	}
+	return results, nil
+}
+
+func (h *Hub) fetchOnlineRoster(ctx context.Context, session, chatID string, limit int) rosterAuthorization {
+	total, members, err := h.auth.OnlineCountMembers(ctx, session, chatID, limit)
+	return rosterAuthorization{OnlineCountRoster: grpcauth.OnlineCountRoster{Total: total, Members: members}, err: err}
 }

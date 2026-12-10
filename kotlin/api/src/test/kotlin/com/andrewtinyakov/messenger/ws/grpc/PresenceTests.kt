@@ -25,6 +25,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.Chat
 import com.andrewtinyakov.messenger.message.model.RequestId
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.id.newId
+import com.google.protobuf.TextFormat
 import io.grpc.Status
 import io.grpc.stub.StreamObserver
 import org.jooq.ExecuteContext
@@ -34,11 +35,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.support.TransactionTemplate
+import java.nio.file.Path
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.readText
 
 class PresenceTests
     @Autowired
@@ -337,6 +340,45 @@ class PresenceTests
                     batchOnlineCount(chat.id, allowed)
                 },
             )
+        }
+
+        @Test
+        fun `batch roster matches the shared fixture for a member and an outsider`() {
+            val fixture = Path.of("../../contracts/fixtures/grpc/batch-online-count-members")
+            val request = TextFormat.parse(fixture.resolve("request.textproto").readText(), BatchOnlineCountMembersRequest::class.java)
+            val expected = TextFormat.parse(fixture.resolve("response.textproto").readText(), BatchOnlineCountMembersResponse::class.java)
+            val (outsiderSession, memberSession) = request.sessionIdsList
+            val outsiderId = newId()
+            val memberId = expected.roster.memberIdsList.single()
+
+            tx.executeWithoutResult {
+                db.insertInto(USERS, USERS.ID, USERS.USERNAME, USERS.PASSWORD_HASH)
+                    .values(outsiderId, "roster-fixture-outsider", "x")
+                    .values(memberId, "roster-fixture-member", "x").execute()
+                val expiry = OffsetDateTime.now().plusHours(1)
+                db.insertInto(SESSIONS, SESSIONS.TOKEN_HASH, SESSIONS.USER_ID, SESSIONS.DEVICE_ID, SESSIONS.EXPIRES_AT)
+                    .values(outsiderSession, outsiderId, "roster-fixture-device", expiry)
+                    .values(memberSession, memberId, "roster-fixture-device", expiry).execute()
+                db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.NAME, CHATS.OWNER_ID, CHATS.MEMBER_COUNT)
+                    .values(request.chatId, ChatKind.GROUP, "Roster fixture", memberId, 1).execute()
+                db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
+                    .values(request.chatId, memberId).execute()
+            }
+
+            try {
+                val observer = RecordingObserver<BatchOnlineCountMembersResponse>()
+                val response = withSingleQuery {
+                    authorization.batchOnlineCountMembers(request, observer)
+                    observer.require()
+                }
+                assertEquals(expected, response)
+            } finally {
+                tx.executeWithoutResult {
+                    db.deleteFrom(CHATS).where(CHATS.ID.eq(request.chatId)).execute()
+                    db.deleteFrom(SESSIONS).where(SESSIONS.TOKEN_HASH.`in`(request.sessionIdsList)).execute()
+                    db.deleteFrom(USERS).where(USERS.ID.`in`(outsiderId, memberId)).execute()
+                }
+            }
         }
 
         @Test

@@ -545,6 +545,7 @@ func TestReplacementAuthorizesOnlyAddedChannels(t *testing.T) {
 
 func TestDependencyFailureRetriesWithBackoff(t *testing.T) {
 	h := newHarness(t, testConfig())
+	h.engine.random = func() float64 { return 0.5 }
 	sink := &fakeSink{user: "u"}
 	h.watch(sink, channelName(1))
 	h.ready(channelName(1))
@@ -557,6 +558,31 @@ func TestDependencyFailureRetriesWithBackoff(t *testing.T) {
 	h.advance(2 * time.Second)
 	if requests := h.runtime.takeRequests(); len(requests) != 1 {
 		t.Fatalf("retry requests = %+v", requests)
+	}
+}
+
+func TestDependencyFailureRetryIsJittered(t *testing.T) {
+	for _, c := range []struct {
+		sample float64
+		retry  time.Duration
+	}{{0, 800 * time.Millisecond}, {1, 1200 * time.Millisecond}} {
+		config := testConfig()
+		config.SweepInterval = config.Tick
+		h := newHarness(t, config)
+		h.engine.random = func() float64 { return c.sample }
+		sink := &fakeSink{user: "u"}
+		h.watch(sink, channelName(1))
+		h.ready(channelName(1))
+		request := h.runtime.takeRequests()[0]
+		h.engine.CompleteAuthorization(request.ID, nil, errors.New("unavailable"), h.now)
+		h.advance(c.retry - h.engine.config.Tick)
+		if len(h.runtime.requests) != 0 {
+			t.Fatalf("sample %v retried before %s", c.sample, c.retry)
+		}
+		h.advance(h.engine.config.Tick)
+		if requests := h.runtime.takeRequests(); len(requests) != 1 {
+			t.Fatalf("sample %v retry requests at %s = %+v", c.sample, c.retry, requests)
+		}
 	}
 }
 

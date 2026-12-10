@@ -299,6 +299,68 @@ func TestPublisherTransportCancellation(t *testing.T) {
 		assertPublishMetricCount(t, registry, "messenger_ws_publish_confirmation_seconds", "unknown", 1)
 		assertPublishMetricCount(t, registry, "messenger_ws_publish_confirmation_seconds", "confirmed", 0)
 	})
+	t.Run("a failed reconnect fails fast until its cool-down elapses", func(t *testing.T) {
+		proxyURL, faults := brokerProxy(t, brokerURL)
+		publisher, err := New([]string{proxyURL}, 1, 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer publisher.Close()
+		clock := newManualClock()
+		publisher.reconnect.now, publisher.reconnect.source = clock.now, midpoint
+		registry := prometheus.NewRegistry()
+		publisher.SetMetrics(monitoring.New(registry))
+		if err := publisher.Publish(context.Background(), command); err != nil {
+			t.Fatal(err)
+		}
+		faults.refuseNew.Store(true)
+		faults.severAll()
+		var dialFailure error
+		for attempt := 0; attempt < 3 && dialFailure == nil; attempt++ {
+			err := publisher.Publish(context.Background(), command)
+			if err == nil || errors.Is(err, ErrReconnectDeferred) {
+				t.Fatalf("publish after severing = %v, want a lost transport or a dial failure", err)
+			}
+			if !errors.Is(err, ErrUnknownOutcome) {
+				dialFailure = err
+			}
+		}
+		if dialFailure == nil {
+			t.Fatal("severed transport never led to a failed dial")
+		}
+		dials := faults.accepted.Load()
+		for range 5 {
+			started := time.Now()
+			if err := publisher.Publish(context.Background(), command); !errors.Is(err, ErrReconnectDeferred) {
+				t.Fatalf("publish during cool-down = %v", err)
+			}
+			if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+				t.Fatalf("deferred publish took %s", elapsed)
+			}
+		}
+		if faults.accepted.Load() != dials {
+			t.Fatalf("dialled %d times during cool-down", faults.accepted.Load()-dials)
+		}
+		clock.advance(250 * time.Millisecond)
+		if err := publisher.Publish(context.Background(), command); err == nil || errors.Is(err, ErrReconnectDeferred) {
+			t.Fatalf("publish after the first cool-down = %v, want a dial failure", err)
+		}
+		clock.advance(250 * time.Millisecond)
+		if err := publisher.Publish(context.Background(), command); !errors.Is(err, ErrReconnectDeferred) {
+			t.Fatalf("second cool-down did not double: %v", err)
+		}
+		faults.refuseNew.Store(false)
+		clock.advance(250 * time.Millisecond)
+		if err := publisher.Publish(context.Background(), command); err != nil {
+			t.Fatalf("publish after recovery = %v", err)
+		}
+		if err := publisher.reconnect.admit(); err != nil {
+			t.Fatalf("cool-down not reset after a successful dial: %v", err)
+		}
+		if deferred := brokerEventCount(t, registry, brokerConnectDeferred); deferred != 6 {
+			t.Fatalf("deferred reconnect events = %v", deferred)
+		}
+	})
 	t.Run("cancelled callers retain their outstanding publication budget", func(t *testing.T) {
 		proxyURL, faults := brokerProxy(t, brokerURL)
 		publisher, err := New([]string{proxyURL}, 1, 2*time.Second)
@@ -418,4 +480,23 @@ func assertPublishMetricCount(t *testing.T, registry *prometheus.Registry, name,
 		t.Fatalf("%s{result=%q} count = %d, want %d", name, result, count, expected)
 	}
 	return time.Duration(seconds * float64(time.Second))
+}
+
+func brokerEventCount(t *testing.T, registry *prometheus.Registry, event brokerEvent) float64 {
+	t.Helper()
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != "messenger_ws_broker_events_total" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			if len(metric.Label) == 1 && metric.Label[0].GetValue() == string(event) {
+				return metric.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
 }

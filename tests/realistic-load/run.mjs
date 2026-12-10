@@ -251,6 +251,7 @@ export class Run {
     const saved = await this.send(device, due, null, {
       recipientId: peer.userId, body: messageText(action.bytes, action.textSeed),
     }, this.expected(null, action.actor, action.peer), startedDisconnected, preWrite);
+    if (!saved) return saved;
     this.roster.set(saved.chatId, { kind: 'DIRECT', members: [action.actor, action.peer] });
     if (!current()) return saved;
     await device.refreshDirectory();
@@ -521,7 +522,7 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
     !metrics.counts.lagExceeded && !correctness.missing && !correctness.pending &&
     !correctness.duplicates && !correctness.durableMismatches && !correctness.durableUnverified && !correctness.recipientsMissing && !correctness.readPropagationMissing;
   return {
-    format: 'messenger-realistic-load-report-v2', driverRevision: 10, profile: plan.profile.name, seed: plan.seed, shard,
+    format: 'messenger-realistic-load-report-v2', driverRevision: 11, profile: plan.profile.name, seed: plan.seed, shard,
     users: plan.population.length, durationMs: plan.profile.durationMs,
     population: Object.fromEntries(plan.profile.personas.map(persona =>
       [persona.name, plan.population.filter(user => user.persona === persona.name).length])),

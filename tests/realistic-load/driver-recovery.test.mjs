@@ -457,7 +457,7 @@ test('a socket closed by the peer invalidates a waiting read and reconnects like
   assert.deepEqual(Object.keys(metrics.failures), []);
 });
 
-function queuedFixture(t, statuses, { queue = true } = {}) {
+function queuedFixture(t, statuses, { queue = true, durationMs, dispatched = false, random = 0.5 } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   syncBuiltinESMExports();
   t.after(() => {
@@ -474,7 +474,9 @@ function queuedFixture(t, statuses, { queue = true } = {}) {
     return { results: body.requestIds.map(requestId => ({ requestId, result: status === 'SAVED'
       ? { status, chatId: ids[0], messageId: ulid(), sequence: '1' } : { status } })) };
   });
-  device.random = () => 0.5;
+  if (durationMs !== undefined) state.plan.profile.durationMs = durationMs;
+  device.random = () => random;
+  device.refreshFeatures = async () => {};
   const frames = [];
   const lost = new AbortController();
   device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, signal: lost.signal, close: async () => {}, send(frame) {
@@ -482,24 +484,39 @@ function queuedFixture(t, statuses, { queue = true } = {}) {
     if (queue) queueMicrotask(() => device.onFrame({ type: 'queued', requestId: frame.requestId }));
   } };
   const advance = async ms => {
+    const settle = async () => {
+      for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
+    };
+    await settle();
     for (let elapsed = 0; elapsed < ms; elapsed += 500) {
       t.mock.timers.tick(500);
-      for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
+      await settle();
     }
   };
-  const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'exact text' }, []);
+  const sending = dispatched
+    ? state.dispatch(action('send', 0, { id: 1, persona: 'regular', bytes: 32, textSeed: 1 }), performance.now())
+    : state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'exact text' }, []);
   sending.catch(() => {});
   return { state, device, metrics, frames, polls, lost, advance, sending };
 }
 
-test('a queued send whose status is UNKNOWN is polled with growing intervals instead of resent', async t => {
+test('a queued send is polled after a jittered first delay and growing intervals instead of resent', async t => {
   const { device, metrics, frames, polls, advance, sending } = queuedFixture(t, poll => poll < 3 ? 'UNKNOWN' : 'SAVED');
-  await advance(40000);
+  await advance(61000);
   assert.ok(await sending);
   assert.equal(frames.length, 1);
-  assert.deepEqual(polls, [8000, 18000, 38000]);
-  assert.equal(metrics.counts['send.queuedPolls'], 2);
+  assert.deepEqual(polls, [10000, 30000, 60000]);
+  assert.equal(metrics.counts['send.queuedPolls'], 3);
+  assert.equal(metrics.counts['send.confirmationTimeouts'], undefined);
   assert.equal(metrics.counts['send.retries'], undefined);
+  await device.close();
+});
+
+test('the first queued poll follows the jittered delay from the queued frame', async t => {
+  const { device, polls, advance, sending } = queuedFixture(t, () => 'SAVED', { random: 0 });
+  await advance(8500);
+  assert.ok(await sending);
+  assert.deepEqual(polls, [8000]);
   await device.close();
 });
 
@@ -514,26 +531,41 @@ test('an unqueued send whose status is UNKNOWN is still resent', async t => {
   await device.close();
 });
 
-test('a queued send interrupted by a lost socket is polled after reconnect instead of resent', async t => {
+test('a queued send keeps polling without a resend when its socket is lost', async t => {
   const { device, metrics, frames, polls, lost, advance, sending } = queuedFixture(t, poll => poll < 2 ? 'UNKNOWN' : 'SAVED');
   await advance(500);
   lost.abort();
-  await advance(11000);
+  await advance(31000);
   assert.ok(await sending);
   assert.equal(frames.length, 1);
-  assert.equal(polls.length, 2);
-  assert.ok(polls[0] < 8000);
-  assert.equal(polls[1] - polls[0], 10000);
-  assert.equal(metrics.counts['send.queuedPolls'], 1);
+  assert.deepEqual(polls, [10000, 30000]);
+  assert.equal(metrics.counts['send.queuedPolls'], 2);
   await device.close();
 });
 
-test('a queued send stays pending without a resend when the confirmation window ends', async t => {
-  const { device, metrics, frames, polls, advance, sending } = queuedFixture(t, () => 'UNKNOWN');
-  await advance(70000);
-  await assert.rejects(sending, { code: 'sendPending' });
-  assert.equal(frames.length, 1);
-  assert.deepEqual(polls, [8000, 18000, 38000]);
-  assert.equal(metrics.counts['send.queuedPolls'], 2);
+test('a queued send saved after the confirmation window counts as a success with one wire attempt', async t => {
+  const { state, device, metrics, frames, polls, advance, sending } =
+    queuedFixture(t, poll => poll < 4 ? 'UNKNOWN' : 'SAVED', { durationMs: 600000, dispatched: true });
+  await advance(91000);
+  assert.ok(await sending);
+  assert.equal(frames.filter(frame => frame.type === 'send').length, 1);
+  assert.deepEqual(polls, [10000, 30000, 60000, 90000]);
+  assert.equal(metrics.counts['send.wireAttempts'], 1);
+  assert.equal(metrics.counts['completed.send'], 1);
+  assert.equal(state.failedActions, 0);
+  assert.deepEqual(Object.keys(metrics.failures), []);
+  await device.close();
+});
+
+test('a queued send still unresolved when traffic ends is reported apart from failures', async t => {
+  const { state, device, metrics, frames, polls, advance, sending } =
+    queuedFixture(t, () => 'UNKNOWN', { durationMs: 70000, dispatched: true });
+  await advance(91000);
+  assert.equal(await sending, null);
+  assert.equal(frames.filter(frame => frame.type === 'send').length, 1);
+  assert.deepEqual(polls, [10000, 30000, 60000]);
+  assert.equal(metrics.counts['send.queuedUnresolvedAtCutoff'], 1);
+  assert.equal(state.failedActions, 0);
+  assert.deepEqual(Object.keys(metrics.failures), []);
   await device.close();
 });

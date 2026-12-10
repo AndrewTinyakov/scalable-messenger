@@ -96,18 +96,20 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   device.pendingSends.add(record);
   const pending = () => !record.saved && !record.rejected && !signal.aborted;
   const windowEnd = sent + (state.sendWindowMs ?? SEND_CONFIRMATION_WINDOW_MS);
+  const trafficEnd = state.started + (state.plan.profile.durationMs ?? Infinity);
+  const queuedCutoff = Math.max(windowEnd, trafficEnd);
   const random = device.random ?? Math.random;
   let failures = 0;
   let resends = 0;
   let statusFailures = 0;
-  const reconcile = async () => {
+  const reconcile = async (deadline = windowEnd) => {
     for (;;) {
       try {
         return await device.reconcile(record);
       } catch (error) {
         if (signal.aborted) preWrite?.finish('noWrite', 'socketClosed');
         const wait = transientStatusFailure(error) ? statusBackoff(++statusFailures, random) : Infinity;
-        if (signal.aborted || performance.now() + wait >= windowEnd) throw error;
+        if (signal.aborted || performance.now() + wait >= deadline) throw error;
         state.metrics.count('send.statusBackoffs');
         await delay(wait, undefined, { signal });
       }
@@ -116,7 +118,10 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   const pollQueued = async () => {
     for (let polls = 0; pending(); polls++) {
       const wait = queuedPollDelay(polls, random);
-      if (performance.now() + wait >= windowEnd) return;
+      if (performance.now() + wait >= queuedCutoff) {
+        state.metrics.count('send.queuedUnresolvedAtCutoff');
+        return;
+      }
       const wake = new AbortController();
       record.wake = wake;
       const interrupted = AbortSignal.any([signal, wake.signal]);
@@ -129,13 +134,22 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
       }
       if (!pending()) return;
       state.metrics.count('send.queuedPolls');
-      if (await reconcile() !== 'UNKNOWN') return;
+      const result = await reconcile(queuedCutoff).catch(error => {
+        if (signal.aborted || !transientStatusFailure(error)) throw error;
+        state.metrics.count('send.queuedUnresolvedAtCutoff');
+        return null;
+      });
+      if (result !== 'UNKNOWN') return;
     }
   };
   for (let attempt = 1; pending(); attempt++) {
     record.transient = false;
     await sendAttempt(socket, record, frame, signal, state.metrics, attempt, preWrite);
     if (!pending()) break;
+    if (record.queued) {
+      await pollQueued();
+      break;
+    }
     let backoff = 0;
     if (record.transient) {
       backoff = sendBackoff(++failures, random);
@@ -177,6 +191,7 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
     socket = device.requireSocket();
   }
   if (signal.aborted) preWrite?.finish('noWrite', 'socketClosed');
-  if (!record.saved) throw new Fault(record.rejected ?? 'sendPending');
-  return record.saved;
+  if (record.saved) return record.saved;
+  if (record.queued && !record.rejected && !signal.aborted) return null;
+  throw new Fault(record.rejected ?? 'sendPending');
 }

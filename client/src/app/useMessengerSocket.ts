@@ -13,7 +13,7 @@ import {
 } from '../shared/api/socket'
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
-import { retryDelay, settleDelay } from '../shared/lib/reconnect'
+import { retryDelay, settleDelay } from '../shared/lib/retry'
 import type { RemovalPosition } from './membershipChecks'
 import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 

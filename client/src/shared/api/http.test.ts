@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, retryWait } from './http'
+import { api, ApiError } from './http'
 
 const session = {
   user: { id: '01ARZ3NDEKTSV4RRFFQ69G5FAV', username: 'alice' },
@@ -558,17 +558,6 @@ describe('HTTP transport', () => {
 })
 
 describe('silent HTTP recovery', () => {
-  it('adds up to half again above the larger of Retry-After and the exponential wait', () => {
-    expect(retryWait(0, 1000, () => 0)).toBe(1000)
-    expect(retryWait(0, 1000, () => 0.5)).toBe(1250)
-    expect(retryWait(0, 1000, () => 1)).toBe(1500)
-    expect(retryWait(2, 1000, () => 0)).toBe(2000)
-    expect(retryWait(2, 1000, () => 1)).toBe(3000)
-    expect(retryWait(1, 0, () => 0.5)).toBe(1250)
-    expect(retryWait(6, 0, () => 1)).toBe(30000)
-    expect(retryWait(0, 25000, () => 1)).toBe(30000)
-  })
-
   it('waits for Retry-After on history and summary 429s and retries network and 503 errors', async () => {
     vi.useFakeTimers()
     try {
@@ -643,21 +632,19 @@ it('cancels a ticket fetch with its owner signal', async () => {
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 
-it('caps a huge Retry-After and cancels the retry wait', async () => {
+it('surfaces a Retry-After beyond the silent retry cap without retrying early', async () => {
   vi.useFakeTimers()
   try {
-    const fetch = vi.fn<typeof globalThis.fetch>(
-      async () => new Response(null, { status: 429, headers: { 'Retry-After': '999999999999' } }),
-    )
-    vi.stubGlobal('fetch', fetch)
-    const outcome = authenticated.chats().catch((error: unknown) => error)
-    await vi.advanceTimersByTimeAsync(29999)
-    expect(fetch).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(fetch).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(60000)
-    expect(await outcome).toMatchObject({ status: 429 })
-    expect(fetch).toHaveBeenCalledTimes(4)
+    for (const retryAfter of ['31', '999999999999']) {
+      const fetch = vi.fn<typeof globalThis.fetch>(
+        async () => new Response(null, { status: 429, headers: { 'Retry-After': retryAfter } }),
+      )
+      vi.stubGlobal('fetch', fetch)
+      const outcome = authenticated.chats().catch((error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await outcome).toMatchObject({ status: 429 })
+      expect(fetch).toHaveBeenCalledTimes(1)
+    }
   } finally {
     vi.useRealTimers()
   }

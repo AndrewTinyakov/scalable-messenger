@@ -25,7 +25,7 @@ This starts two streaming standbys and points each API instance at its own repli
 
 A request that waits longer than `MESSENGER_API_DB_CONNECTION_TIMEOUT_MS` (default 3000) to acquire a primary connection fails with a retryable 503, so clients back off instead of queueing. A replica-routed read gives up on its replica pool after `MESSENGER_API_REPLICA_DB_CONNECTION_TIMEOUT_MS` (default 500) and falls back to the primary.
 
-PostgreSQL memory and WAL settings come from `POSTGRES_SHARED_BUFFERS` (default 1GB), `POSTGRES_EFFECTIVE_CACHE_SIZE` (4GB), `POSTGRES_WAL_BUFFERS` (64MB), `POSTGRES_COMMIT_DELAY_US` (500), `POSTGRES_COMMIT_SIBLINGS` (5) and `POSTGRES_MAX_WAL_SIZE` (4GB). Size `shared_buffers` to about a quarter of the database host's memory, and calibrate `commit_delay` to half the single 8 kB flush time that `pg_test_fsync` reports on the data volume. Recreate PostgreSQL and its replicas after changing them. [WAL tuning rationale](adr/0005-replica-reads.md)
+PostgreSQL memory and WAL settings come from `POSTGRES_SHARED_BUFFERS` (default 1GB), `POSTGRES_EFFECTIVE_CACHE_SIZE` (4GB), `POSTGRES_WAL_BUFFERS` (64MB) and `POSTGRES_MAX_WAL_SIZE` (4GB). Size `shared_buffers` to about a quarter of the database host's memory. Recreate PostgreSQL and its replicas after changing them. [WAL tuning rationale](adr/0005-replica-reads.md)
 
 ## Measuring capacity
 

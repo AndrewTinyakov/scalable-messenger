@@ -145,8 +145,8 @@ test('PostgreSQL keeps durable commits and exposes WAL contention tunables with 
   assert.equal(primary.get('shared_buffers'), '${POSTGRES_SHARED_BUFFERS:-1GB}')
   assert.equal(primary.get('effective_cache_size'), '${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}')
   assert.equal(primary.get('wal_buffers'), '${POSTGRES_WAL_BUFFERS:-64MB}')
-  assert.equal(primary.get('commit_delay'), '${POSTGRES_COMMIT_DELAY_US:-500}')
-  assert.equal(primary.get('commit_siblings'), '${POSTGRES_COMMIT_SIBLINGS:-5}')
+  assert.equal(primary.has('commit_delay'), false)
+  assert.equal(primary.has('commit_siblings'), false)
   assert.equal(primary.get('max_wal_size'), '${POSTGRES_MAX_WAL_SIZE:-4GB}')
   for (const replica of ['postgres-replica-1', 'postgres-replica-2']) {
     const settings = postgresSettings(replica)

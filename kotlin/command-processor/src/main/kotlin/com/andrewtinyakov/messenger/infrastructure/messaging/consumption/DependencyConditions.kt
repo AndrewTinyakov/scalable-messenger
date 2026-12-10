@@ -13,21 +13,36 @@ import java.sql.SQLTransientConnectionException
 private const val MAX_FAILURES = 64
 private const val CONNECTION_EXCEPTION_CLASS = "08"
 private const val INSUFFICIENT_RESOURCES_CLASS = "53"
+private const val PROTOCOL_VIOLATION_STATE = "08P01"
+private const val BOUNCER_QUERY_WAIT_TIMEOUT = "query_wait_timeout"
 private val SERVER_UNAVAILABLE_STATES = setOf("57P01", "57P02", "57P03")
 
-internal fun Throwable.isDependencyOutage(): Boolean {
+internal fun Throwable.dependencyCondition(): DependencyCondition? {
+    (this as? CommandDependencyFailure)?.let {
+        return it.condition
+    }
     val causes = failureGraph()
     val sqlFailures = causes.filterIsInstance<SQLException>()
     if (sqlFailures.isNotEmpty()) {
-        return sqlFailures.any {
-            it.signalsUnavailableServer()
+        return when {
+            sqlFailures.any {
+                it.signalsUnavailableServer()
+            } -> DependencyCondition.UNAVAILABLE
+
+            sqlFailures.any {
+                it.signalsSaturation()
+            } -> DependencyCondition.SATURATED
+
+            else -> null
         }
     }
-    return causes.any {
-        it is CannotCreateTransactionException ||
-            it is DataAccessResourceFailureException ||
-            it is TransientDataAccessResourceException ||
-            it is RecoverableDataAccessException
+    return DependencyCondition.UNAVAILABLE.takeIf {
+        causes.any {
+            it is CannotCreateTransactionException ||
+                it is DataAccessResourceFailureException ||
+                it is TransientDataAccessResourceException ||
+                it is RecoverableDataAccessException
+        }
     }
 }
 
@@ -51,7 +66,19 @@ private fun Throwable.failureGraph(): List<Throwable> {
     return seen
 }
 
+private fun SQLException.signalsSaturation(): Boolean =
+    isPoolAcquisitionTimeout() || isBouncerWaitTimeout()
+
+private fun SQLException.isPoolAcquisitionTimeout(): Boolean =
+    this is SQLTransientConnectionException && sqlState == null && cause == null
+
+private fun SQLException.isBouncerWaitTimeout(): Boolean =
+    sqlState == PROTOCOL_VIOLATION_STATE && message?.contains(BOUNCER_QUERY_WAIT_TIMEOUT) == true
+
 private fun SQLException.signalsUnavailableServer(): Boolean {
+    if (signalsSaturation()) {
+        return false
+    }
     if (this is SQLTransientConnectionException || this is SQLNonTransientConnectionException || this is SQLRecoverableException) {
         return true
     }

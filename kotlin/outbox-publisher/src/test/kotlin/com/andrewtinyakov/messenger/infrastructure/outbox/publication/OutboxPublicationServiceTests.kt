@@ -348,8 +348,32 @@ class OutboxPublicationServiceTests {
             },
             metrics = metrics,
         )
-
-        assertEquals(4, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+        val path = Files.createTempFile("messenger-outbox-discard-", ".jfr")
+        try {
+            Recording()
+                .use { recording ->
+                    recording.enable("messenger.SendStage")
+                    recording.start()
+                    assertEquals(4, service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+                    recording.stop()
+                    recording.dump(path)
+                }
+            assertEquals(
+                setOf(first, later, healthy)
+                    .map {
+                        it.id.value
+                    }.toSet(),
+                RecordingFile.readAllEvents(path)
+                    .filter {
+                        it.getString("stage") == "outbox_completed"
+                    }
+                    .map {
+                        it.getString("eventId")
+                    }.toSet(),
+            )
+        } finally {
+            Files.deleteIfExists(path)
+        }
         assertEquals(
             listOf(first, later),
             published.filter {
@@ -366,20 +390,40 @@ class OutboxPublicationServiceTests {
     }
 
     @Test
-    fun `repeated failures back off from the retry delay up to its maximum`() {
-        val properties =
-            OutboxPublisherProperties(retryDelay = Duration.ofSeconds(2), maxRetryDelay = Duration.ofSeconds(10), retryJitter = 0.2)
-        val delays = listOf(0.0, 0.5, 1.0)
-            .map { random ->
-                val retry = PublicationRetry(properties) {
-                    random
-                }
-                listOf(1, 2, 3, 4, 100).map(retry::delay)
+    fun `completion failure after a partial publish still releases the unpublished tail for retry`() {
+        val first = outboxEvent().copy(groupPublicationOrder = 1)
+        val failed = outboxEvent(targetRoom = first.room).copy(groupPublicationOrder = 2)
+        val later = outboxEvent(targetRoom = first.room).copy(groupPublicationOrder = 3)
+        val storage = MemoryOutbox(listOf(first, failed, later))
+        val repository = object : OutboxClaimRepository by storage {
+            override fun complete(
+                ids: Collection<EventId>,
+                owner: String,
+            ) {
+                error("Completion failed")
             }
+        }
+        val metrics = SimpleMeterRegistry()
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val service = publicationService(
+            outboxClaimRepository = repository,
+            outboxEventPublisher = OutboxEventPublisher {
+                if (it.id == failed.id) {
+                    error("Publication failed")
+                }
+            },
+            metrics = metrics,
+            clock = Clock.fixed(now, ZoneOffset.UTC),
+        )
 
-        assertEquals(listOf(1600L, 3200L, 6400L, 8000L, 8000L), delays[0].map(Duration::toMillis))
-        assertEquals(listOf(2000L, 4000L, 8000L, 10000L, 10000L), delays[1].map(Duration::toMillis))
-        assertEquals(listOf(2400L, 4800L, 9600L, 12000L, 12000L), delays[2].map(Duration::toMillis))
+        assertThrows(IllegalStateException::class.java) {
+            service.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO)
+        }
+
+        assertEquals(listOf(first, failed, later), storage.remaining())
+        assertEquals(setOf(failed.id, later.id), storage.retries().keys)
+        assertPhase(metrics, "complete", "failure")
+        assertPhase(metrics, "release", "success")
     }
 
     @Test

@@ -175,7 +175,7 @@ func (p *authorizationPool[T]) run(batch *authorizationBatch[T], fetch func(cont
 	if batch.err = batch.ctx.Err(); batch.err == nil {
 		batch.results, batch.err = fetch(batch.ctx, sessions)
 	}
-	if batch.err == nil {
+	if batch.err == nil && batch.results == nil {
 		batch.err = batch.ctx.Err()
 	}
 	p.mu.Lock()

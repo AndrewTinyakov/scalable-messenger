@@ -207,9 +207,14 @@ type restrictedRosterAuth struct {
 	legacy          bool
 	legacyCalls     chan string
 	legacyReplyHold <-chan struct{}
+	stalled         string
 }
 
 func (a *restrictedRosterAuth) OnlineCountMembers(ctx context.Context, session, chatID string, limit int) (int, []string, error) {
+	if session == a.stalled {
+		<-ctx.Done()
+		return 0, nil, ctx.Err()
+	}
 	if a.legacyCalls != nil {
 		a.legacyCalls <- session
 		select {
@@ -260,6 +265,33 @@ func TestOnlineRosterChecksEachViewer(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestLegacyOnlineRosterDeliversFinishedLookupsWhenAnotherSessionTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		auth := &restrictedRosterAuth{
+			fakeAuth: fakeAuth{members: map[string][]string{"group": {user(1)}}},
+			legacy:   true,
+			stalled:  "stalled",
+		}
+		hub := startHub(t, newFakeStore(), auth, testConfig())
+		allowed := newFakeWatcher()
+		stalled := &sessionWatcher{fakeWatcher: newFakeWatcher(), session: "stalled"}
+		allowedDone := make(chan error, 1)
+		stalledDone := make(chan error, 1)
+		go func() { allowedDone <- hub.WatchOnlineCount(t.Context(), allowed, "group") }()
+		go func() { stalledDone <- hub.WatchOnlineCount(t.Context(), stalled, "group") }()
+
+		if err := <-allowedDone; err != nil {
+			t.Fatalf("finished session got %v", err)
+		}
+		if event := allowed.next(t); event.Members != 1 {
+			t.Fatalf("finished session got %+v", event)
+		}
+		if err := <-stalledDone; !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("stalled session got %v, want deadline exceeded", err)
+		}
+	})
 }
 
 func TestLegacyOnlineRosterCoalescesWithinAuthorizationCapacity(t *testing.T) {

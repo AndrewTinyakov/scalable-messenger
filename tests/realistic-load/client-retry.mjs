@@ -7,6 +7,8 @@ const HTTP_RETRY_CAP_MS = 30000;
 const RECONNECT_FIRST_CEILING_MS = 2000;
 const RECONNECT_CEILING_MS = 30000;
 const SETTLE_MAX_MS = 1000;
+const QUEUED_POLL_STEP_MS = 10000;
+const QUEUED_POLL_MAX_MS = 30000;
 
 export function seededRandom(...parts) {
   let state = createHash('sha256').update(parts.join('/')).digest().readUInt32BE();
@@ -51,4 +53,8 @@ export function settleDelay(random) {
 
 export function statusBackoff(failures, random) {
   return Math.min(30000 * 2 ** (failures - 1), 120000) * (0.8 + random() * 0.4);
+}
+
+export function queuedPollDelay(polls, random) {
+  return Math.min(QUEUED_POLL_STEP_MS * (polls + 1), QUEUED_POLL_MAX_MS) * (0.8 + random() * 0.4);
 }

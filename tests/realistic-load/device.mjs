@@ -1185,6 +1185,7 @@ export class Device {
     }
     if (type === 'queued') {
       const record = this.state.sends?.get(frame.requestId);
+      if (record?.device === this) record.queued = true;
       if (record?.device === this && record.timing) sendTiming(record, 'queued');
     }
     if (type === 'latest') {

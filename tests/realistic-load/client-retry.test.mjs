@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { httpRetryDelay, reconnectDelay, seededRandom, sendBackoff, settleDelay, statusBackoff } from './client-retry.mjs';
+import { httpRetryDelay, queuedPollDelay, reconnectDelay, seededRandom, sendBackoff, settleDelay, statusBackoff } from './client-retry.mjs';
 import { Http, Measurements } from './transport.mjs';
 
 const fixed = value => () => value;
@@ -49,6 +49,15 @@ test('status backoff starts at thirty seconds with twenty percent jitter and cap
   near(statusBackoff(1, fixed(1)), 36000);
   near(statusBackoff(2, fixed(0.5)), 60000);
   near(statusBackoff(5, fixed(0.5)), 120000);
+});
+
+test('queued polls wait ten, twenty, then thirty seconds with twenty percent jitter', () => {
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} != ${expected}`);
+  near(queuedPollDelay(0, fixed(0.5)), 10000);
+  near(queuedPollDelay(1, fixed(0.5)), 20000);
+  near(queuedPollDelay(2, fixed(0.5)), 30000);
+  near(queuedPollDelay(9, fixed(0)), 24000);
+  near(queuedPollDelay(9, fixed(1)), 36000);
 });
 
 test('HTTP retries chat summaries like the client and never retries other POSTs', { timeout: 8000 }, async t => {

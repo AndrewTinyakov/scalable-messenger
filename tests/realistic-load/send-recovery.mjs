@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ulid } from '../support/fixtures.mjs';
 import { sendTiming } from './send-timings.mjs';
 import { check, Fault } from './transport.mjs';
-import { SEND_CONFIRMATION_RESENDS, SEND_CONFIRMATION_WINDOW_MS, sendBackoff, statusBackoff } from './client-retry.mjs';
+import { queuedPollDelay, SEND_CONFIRMATION_RESENDS, SEND_CONFIRMATION_WINDOW_MS, sendBackoff, statusBackoff } from './client-retry.mjs';
 
 const CONFIRMATION_MS = 8000;
 
@@ -100,6 +100,38 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   let failures = 0;
   let resends = 0;
   let statusFailures = 0;
+  const reconcile = async () => {
+    for (;;) {
+      try {
+        return await device.reconcile(record);
+      } catch (error) {
+        if (signal.aborted) preWrite?.finish('noWrite', 'socketClosed');
+        const wait = transientStatusFailure(error) ? statusBackoff(++statusFailures, random) : Infinity;
+        if (signal.aborted || performance.now() + wait >= windowEnd) throw error;
+        state.metrics.count('send.statusBackoffs');
+        await delay(wait, undefined, { signal });
+      }
+    }
+  };
+  const pollQueued = async () => {
+    for (let polls = 0; pending(); polls++) {
+      const wait = queuedPollDelay(polls, random);
+      if (performance.now() + wait >= windowEnd) return;
+      const wake = new AbortController();
+      record.wake = wake;
+      const interrupted = AbortSignal.any([signal, wake.signal]);
+      try {
+        await delay(wait, undefined, { signal: interrupted });
+      } catch (error) {
+        if (!interrupted.aborted) throw error;
+      } finally {
+        record.wake = null;
+      }
+      if (!pending()) return;
+      state.metrics.count('send.queuedPolls');
+      if (await reconcile() !== 'UNKNOWN') return;
+    }
+  };
   for (let attempt = 1; pending(); attempt++) {
     record.transient = false;
     await sendAttempt(socket, record, frame, signal, state.metrics, attempt, preWrite);
@@ -113,20 +145,13 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
       }
       state.metrics.count('send.transientBackoffs');
     } else {
-      let result;
-      for (;;) {
-        try {
-          result = await device.reconcile(record);
-          break;
-        } catch (error) {
-          if (signal.aborted) preWrite?.finish('noWrite', 'socketClosed');
-          const wait = transientStatusFailure(error) ? statusBackoff(++statusFailures, random) : Infinity;
-          if (signal.aborted || performance.now() + wait >= windowEnd) throw error;
-          state.metrics.count('send.statusBackoffs');
-          await delay(wait, undefined, { signal });
-        }
+      const result = await reconcile();
+      if (!pending() || result !== 'UNKNOWN') break;
+      if (record.queued) {
+        await pollQueued();
+        break;
       }
-      if (!pending() || result !== 'UNKNOWN' || resends >= SEND_CONFIRMATION_RESENDS) break;
+      if (resends >= SEND_CONFIRMATION_RESENDS) break;
       resends++;
     }
     const recovery = AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.ceil(windowEnd - performance.now())))]);

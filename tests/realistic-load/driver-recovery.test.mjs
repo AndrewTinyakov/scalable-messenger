@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { on, once } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
 import WebSocket, { WebSocketServer } from 'ws';
 import { ulid } from '../support/fixtures.mjs';
@@ -454,4 +455,85 @@ test('a socket closed by the peer invalidates a waiting read and reconnects like
   while (!restored) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(metrics.counts['socket.reconnects'], 1);
   assert.deepEqual(Object.keys(metrics.failures), []);
+});
+
+function queuedFixture(t, statuses, { queue = true } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.timers.reset();
+    syncBuiltinESMExports();
+  });
+  t.mock.method(performance, 'now', () => Date.now());
+  const polls = [];
+  const started = Date.now();
+  const { state, device, ids, metrics } = fixture(async (_, path, method, body) => {
+    assert.equal(path, '/sends/status');
+    polls.push(Date.now() - started);
+    const status = statuses(polls.length);
+    return { results: body.requestIds.map(requestId => ({ requestId, result: status === 'SAVED'
+      ? { status, chatId: ids[0], messageId: ulid(), sequence: '1' } : { status } })) };
+  });
+  device.random = () => 0.5;
+  const frames = [];
+  const lost = new AbortController();
+  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, signal: lost.signal, close: async () => {}, send(frame) {
+    frames.push(frame);
+    if (queue) queueMicrotask(() => device.onFrame({ type: 'queued', requestId: frame.requestId }));
+  } };
+  const advance = async ms => {
+    for (let elapsed = 0; elapsed < ms; elapsed += 500) {
+      t.mock.timers.tick(500);
+      for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'exact text' }, []);
+  sending.catch(() => {});
+  return { state, device, metrics, frames, polls, lost, advance, sending };
+}
+
+test('a queued send whose status is UNKNOWN is polled with growing intervals instead of resent', async t => {
+  const { device, metrics, frames, polls, advance, sending } = queuedFixture(t, poll => poll < 3 ? 'UNKNOWN' : 'SAVED');
+  await advance(40000);
+  assert.ok(await sending);
+  assert.equal(frames.length, 1);
+  assert.deepEqual(polls, [8000, 18000, 38000]);
+  assert.equal(metrics.counts['send.queuedPolls'], 2);
+  assert.equal(metrics.counts['send.retries'], undefined);
+  await device.close();
+});
+
+test('an unqueued send whose status is UNKNOWN is still resent', async t => {
+  const { device, metrics, frames, polls, advance, state } = queuedFixture(t, () => 'UNKNOWN', { queue: false });
+  await advance(8500);
+  assert.equal(frames.length, 2);
+  assert.ok(frames.every(frame => frame === frames[0]));
+  assert.deepEqual(polls, [8000]);
+  assert.equal(metrics.counts['send.queuedPolls'], undefined);
+  state.http.controller.abort();
+  await device.close();
+});
+
+test('a queued send interrupted by a lost socket is polled after reconnect instead of resent', async t => {
+  const { device, metrics, frames, polls, lost, advance, sending } = queuedFixture(t, poll => poll < 2 ? 'UNKNOWN' : 'SAVED');
+  await advance(500);
+  lost.abort();
+  await advance(11000);
+  assert.ok(await sending);
+  assert.equal(frames.length, 1);
+  assert.equal(polls.length, 2);
+  assert.ok(polls[0] < 8000);
+  assert.equal(polls[1] - polls[0], 10000);
+  assert.equal(metrics.counts['send.queuedPolls'], 1);
+  await device.close();
+});
+
+test('a queued send stays pending without a resend when the confirmation window ends', async t => {
+  const { device, metrics, frames, polls, advance, sending } = queuedFixture(t, () => 'UNKNOWN');
+  await advance(70000);
+  await assert.rejects(sending, { code: 'sendPending' });
+  assert.equal(frames.length, 1);
+  assert.deepEqual(polls, [8000, 18000, 38000]);
+  assert.equal(metrics.counts['send.queuedPolls'], 2);
+  await device.close();
 });

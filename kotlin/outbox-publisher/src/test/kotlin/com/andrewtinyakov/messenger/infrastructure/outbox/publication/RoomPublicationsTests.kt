@@ -242,6 +242,34 @@ class RoomPublicationsTests {
     }
 
     @Test
+    fun `a claim whose heads fill the room limit within fewer rooms claims again without a wakeup`() {
+        val busy = "user:busy-${newId()}"
+        val first = List(2) {
+            outboxEvent(busy)
+        }
+        val others = List(3) {
+            outboxEvent("user:other-${newId()}")
+        }
+        val storage = MemoryOutbox(first + others)
+        val done = CountDownLatch(first.size + others.size)
+        val properties = OutboxPublisherProperties(pollInterval = Duration.ofSeconds(10), concurrency = 3)
+        val worker = OutboxPublicationWorker(
+            { throw SQLException("listen unavailable") },
+            service(storage, properties) {
+                done.countDown()
+            },
+            properties,
+        )
+        worker.start()
+        try {
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+        } finally {
+            worker.stop()
+        }
+        assertTrue(storage.remaining().isEmpty())
+    }
+
+    @Test
     fun `a row budget below the refill threshold keeps draining`() {
         val rows = List(6) {
             outboxEvent("user:test-${newId()}")

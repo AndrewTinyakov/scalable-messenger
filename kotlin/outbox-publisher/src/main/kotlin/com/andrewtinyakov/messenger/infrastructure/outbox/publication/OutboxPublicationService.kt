@@ -59,12 +59,10 @@ class OutboxPublicationService(
         val started = runCatching {
             val deadline = workDeadline()
             val claimed = claimRooms(trigger, idleWait, reservation)
-            publications.claimed(
-                reservation,
-                claimed.sumOf {
-                    it.anchors.size
-                },
-            )
+            val heads = claimed.sumOf {
+                it.anchors.size
+            }
+            publications.claimed(reservation, heads)
             val rooms = claimed.map(ClaimedRoom::messages)
             if (rooms.isEmpty()) {
                 publications.cancel(reservation)
@@ -74,7 +72,7 @@ class OutboxPublicationService(
             val prepared = hydrate(rooms)
             ClaimStart(
                 rows = rooms.sumOf(List<OutboxMessage>::size),
-                filled = filled(reservation, rooms),
+                filled = filled(reservation, heads, rooms),
                 published = publications.start(
                     reservation,
                     claimed.map { room ->
@@ -113,9 +111,10 @@ class OutboxPublicationService(
 
     private fun filled(
         reservation: RoomReservation,
+        heads: Int,
         rooms: List<List<OutboxMessage>>,
     ): Boolean =
-        rooms.size >= reservation.rooms ||
+        heads >= reservation.rooms ||
             rooms.sumOf(List<OutboxMessage>::size) >= reservation.rows ||
             rooms.any {
                 it.size >= properties.roomBatchSize

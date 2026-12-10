@@ -263,31 +263,56 @@ test('app closure and run termination cancel an initial send before it can regis
   }
 });
 
-test('raw gateway failures survive recovery, retries are bounded, and incomplete status never authorizes a resend', { timeout: 4000 }, async () => {
-  for (const outcome of ['UNKNOWN', 'SAVED', 'REJECTED', 'incomplete']) {
+test('transient gateway errors resend the same frame after client backoff without a status poll', { timeout: 6000 }, async () => {
+  for (const outcome of ['saved', 'windowExpired']) {
     const messageId = ulid();
     const requests = [];
     const { state, device, ids, metrics } = fixture(async (_, path, method, body) => {
-      assert.equal(path, '/sends/status');
-      requests.push(body.requestIds);
-      if (outcome === 'incomplete') return { results: [] };
-      return { results: [{ requestId: body.requestIds[0], result: { status: outcome, chatId: ids[0], messageId, sequence: '1' } }] };
+      requests.push(path);
+      return body;
     });
+    device.random = () => 0;
+    state.sendWindowMs = 2500;
     const frames = [];
+    const sentAt = [];
     device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send(frame) {
       frames.push(frame);
-      device.onFrame({ type: 'error', requestId: frame.requestId, code: 'DEPENDENCY_UNAVAILABLE' });
+      sentAt.push(performance.now());
+      if (outcome === 'saved' && frames.length === 2) {
+        state.saved(state.sends.get(frame.requestId), { chatId: ids[0], messageId, sequence: '1' }, true);
+      } else device.onFrame({ type: 'error', requestId: frame.requestId, code: 'DEPENDENCY_UNAVAILABLE' });
     } };
     const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'exact text' }, []);
-    if (outcome === 'SAVED') assert.equal((await sending).id, messageId);
-    else await assert.rejects(sending, { code: { UNKNOWN: 'sendPending', REJECTED: 'rejectedByStatus', incomplete: 'invalidSendStatuses' }[outcome] });
-    const attempts = outcome === 'UNKNOWN' ? 2 : 1;
-    assert.equal(frames.length, attempts);
-    assert.ok(frames.every(frame => frame === frames[0]));
-    assert.deepEqual(requests, Array.from({ length: attempts }, () => [frames[0].requestId]));
-    assert.equal(metrics.failures['socket.server/DEPENDENCY_UNAVAILABLE'], attempts);
+    if (outcome === 'saved') assert.equal((await sending).id, messageId, outcome);
+    else await assert.rejects(sending, { code: 'sendPending' });
+    assert.equal(frames.length, 2, outcome);
+    assert.ok(frames.every(frame => frame === frames[0]), outcome);
+    assert.ok(sentAt[1] - sentAt[0] >= 990, outcome);
+    assert.deepEqual(requests, [], outcome);
+    assert.equal(metrics.counts['send.transientBackoffs'], 1, outcome);
+    assert.equal(metrics.counts['send.windowExpired'], outcome === 'saved' ? undefined : 1, outcome);
+    assert.equal(metrics.failures['socket.server/DEPENDENCY_UNAVAILABLE'], outcome === 'saved' ? 1 : 2, outcome);
     await device.close();
   }
+});
+
+test('an UNKNOWN status after a refused write authorizes at most three resends', { timeout: 4000 }, async () => {
+  const requests = [];
+  const { state, device, ids, metrics } = fixture(async (_, path, method, body) => {
+    assert.equal(path, '/sends/status');
+    requests.push(body.requestIds);
+    return { results: [{ requestId: body.requestIds[0], result: { status: 'UNKNOWN' } }] };
+  });
+  const frames = [];
+  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send(frame) {
+    frames.push(frame);
+    throw new Fault('writerCapacity');
+  } };
+  await assert.rejects(state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'exact text' }, []), { code: 'sendPending' });
+  assert.equal(frames.length, 4);
+  assert.equal(requests.length, 4);
+  assert.equal(metrics.failures['send.write/writerCapacity'], 4);
+  await device.close();
 });
 
 test('a planned read keeps its original navigation and connection through the history wait', async () => {
@@ -363,9 +388,10 @@ test('an UNKNOWN status started before the retry cannot settle the later attempt
     return { results: [{ requestId, result: { status: 'UNKNOWN' } }] };
   });
   let attempts = 0;
-  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send(frame) {
+  device.socket = { opened: true, ws: { readyState: WebSocket.OPEN }, close: async () => {}, send() {
     if (++attempts === 2) retried.resolve();
-    device.onFrame({ type: 'error', requestId: frame.requestId, code: 'DEPENDENCY_UNAVAILABLE' });
+    else this.ws.readyState = WebSocket.CLOSED;
+    throw new Fault('writerCapacity');
   } };
   const sending = state.send(device, performance.now(), ids[0], { chatId: ids[0], body: 'fixture' }, []);
   await firstStarted.promise;
@@ -374,6 +400,8 @@ test('an UNKNOWN status started before the retry cannot settle the later attempt
   await originalStatus;
   const staleStatus = device.reconcile();
   assert.equal(requests, 2);
+  device.socket.ws.readyState = WebSocket.OPEN;
+  for (const ready of device.connectionWaiters) ready();
   await retried.promise;
   stale.resolve();
   await staleStatus;
@@ -383,7 +411,7 @@ test('an UNKNOWN status started before the retry cannot settle the later attempt
   await device.close();
 });
 
-test('a socket closed by the peer invalidates a read still waiting for history', { timeout: 3000 }, async t => {
+test('a socket closed by the peer invalidates a waiting read and reconnects like the client', { timeout: 3000 }, async t => {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   const signal = AbortSignal.timeout(2500);
   await once(server, 'listening', { signal });
@@ -409,12 +437,21 @@ test('a socket closed by the peer invalidates a read still waiting for history',
   view.messages = [{ senderId: ulid(), sequence: '1' }];
   const read = state.perform(action('read', 0), performance.now());
   const connection = device.connection;
+  device.random = () => 0;
+  let restored = 0;
+  device.restoreAfterReconnect = async () => { restored++; };
   const closed = once(device.socket.ws, 'close', { signal });
+  const reconnected = once(server, 'connection', { signal });
   peer.close(1011);
   await closed;
   assert.equal(device.connection, connection);
   ready.resolve();
   await read;
   assert.deepEqual(posted, []);
-  assert.equal(metrics.failures['socket.close/unexpectedClose'], 1);
+  await reconnected;
+  while (!device.connected) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(metrics.counts['socket.unexpectedCloses'], 1);
+  while (!restored) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(metrics.counts['socket.reconnects'], 1);
+  assert.deepEqual(Object.keys(metrics.failures), []);
 });

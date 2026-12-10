@@ -5,7 +5,7 @@ import test from 'node:test';
 import { WebSocketServer } from 'ws';
 import { ulid } from '../support/fixtures.mjs';
 import { Run, run } from './run.mjs';
-import { Fault, Http, Measurements } from './transport.mjs';
+import { Http, Measurements } from './transport.mjs';
 
 const sessionPath = '/v1/auth/session';
 const ticketPath = '/v1/auth/ws-ticket';
@@ -23,8 +23,6 @@ async function fixture(t, unauthorized) {
   const firstSend = Promise.withResolvers();
   const subscription = Promise.withResolvers();
   const attempts = [];
-  const refusal = Promise.withResolvers();
-  const retry = Promise.withResolvers();
   const holds = new Map();
   const statuses = new Map([
     [sessionPath, { userId: credentials.userId, deviceId: credentials.deviceId }],
@@ -61,22 +59,15 @@ async function fixture(t, unauthorized) {
   await once(server, 'listening');
   const host = '127.0.0.1:' + server.address().port;
   const metrics = new Measurements();
-  const count = metrics.count.bind(metrics);
-  metrics.count = (name, ...args) => {
-    count(name, ...args);
-    if (name.startsWith('http.capacityRetries.')) retry.resolve(name);
-  };
   const http = new Http({ api: 'http://' + host, ws: 'ws://' + host, origin: 'http://' + host,
     ticketRate: 10, authRate: 1, sidebarRepair: 'historical' }, metrics);
   const attempt = http.attempt.bind(http);
-  http.attempt = async (session, path, ...args) => {
+  http.attempt = (session, path, ...args) => {
     attempts.push('/v1' + path);
-    try {
-      return await attempt(session, path, ...args);
-    } catch (error) {
-      if (error instanceof Fault && error.code === 'httpCapacity') refusal.resolve('/v1' + path);
-      throw error;
-    }
+    return attempt(session, path, ...args);
+  };
+  const queued = async (length = 1) => {
+    while (http.queue.length < length) await new Promise(resolve => setTimeout(resolve, 2));
   };
   const action = (type, id = 1) => ({ type, id, at: 0, actor: 0, device: 0, chat: null, persona: 'fixture' });
   const plan = { chats: [], actions: [action('appOpen')], sessions: [], population: [{ persona: 'fixture' }],
@@ -108,55 +99,52 @@ async function fixture(t, unauthorized) {
     await new Promise(resolve => server.close(resolve));
     await Promise.all(state.background);
   });
-  return { attempts, requests, upgrades, frames, firstSend: firstSend.promise, subscription: subscription.promise, refusal: refusal.promise, retry: retry.promise,
+  return { attempts, requests, upgrades, frames, firstSend: firstSend.promise, subscription: subscription.promise, queued,
     http, metrics, device, dispatch, hold, fillHttp, selectChat, chatId, chatState, messages, plan, manifest };
 }
 
 const offered = number => ['messenger', 'messenger-command-errors.v1', 'messenger-ticket.fixture-ticket-' + number];
 
-test('app open restores its session after one local HTTP refusal', { timeout: 8000 }, async t => {
-  const { attempts, requests, upgrades, refusal, http, metrics, plan, manifest, fillHttp } = await fixture(t);
+test('app open waits for a local HTTP slot instead of failing', { timeout: 8000 }, async t => {
+  const { attempts, requests, upgrades, queued, http, metrics, plan, manifest, fillHttp } = await fixture(t);
   http.inflightLimit = 1;
   const release = fillHttp();
   const running = run(plan, manifest, http, metrics);
-  assert.equal(await refusal, sessionPath);
-  http.inflightLimit = 256;
+  await queued();
   await release();
   const report = await running;
-  assert.deepEqual(attempts, ['/v1/hold', sessionPath, sessionPath, directoryPath, ticketPath]);
+  assert.deepEqual(attempts, ['/v1/hold', sessionPath, directoryPath, ticketPath]);
   assert.deepEqual(requests, ['/v1/hold', sessionPath, directoryPath, ticketPath]);
   assert.deepEqual(upgrades, [offered(1)]);
   assert.equal(report.passed, true);
-  assert.equal(report.metrics.counts['http.capacityRetries.session'], 1);
-  assert.equal(report.schedule.offered, 1);
+  assert.ok(report.metrics.counts['http.queued'] >= 1);
   assert.equal(report.metrics.counts['completed.appOpen'], 1);
   assert.deepEqual(Object.keys(report.metrics.failures), []);
+  assert.deepEqual(Object.keys(report.metrics.generatorSaturation), []);
 });
 
-test('app open retries only a refused ticket while its original directory request runs', { timeout: 8000 }, async t => {
-  const { attempts, requests, upgrades, refusal, http, metrics, device, dispatch, hold } = await fixture(t);
+test('queued requests take slots in arrival order', { timeout: 8000 }, async t => {
+  const { requests, upgrades, queued, http, metrics, device, dispatch, hold } = await fixture(t);
   http.inflightLimit = 1;
   const release = hold(directoryPath);
   const opening = dispatch('appOpen');
-  assert.equal(await refusal, ticketPath);
+  await queued();
   await release();
   await opening;
   assert.equal(device.connected, true);
-  assert.deepEqual(attempts, [sessionPath, directoryPath, ticketPath, ticketPath]);
   assert.deepEqual(requests, [sessionPath, directoryPath, ticketPath]);
   assert.deepEqual(upgrades, [offered(1)]);
-  assert.equal(http.tickets.report().admitted, 2);
-  assert.equal(metrics.counts['http.capacityRetries.ticket'], 1);
+  assert.equal(http.tickets.report().admitted, 1);
   assert.equal(metrics.counts['completed.appOpen'], 1);
   assert.deepEqual(Object.keys(metrics.failures), []);
 });
 
 test('app open subscribes to a group before releasing a waiting send', { timeout: 4000 }, async t => {
-  const { subscription, refusal, http, device, dispatch, hold, selectChat, chatId, frames, firstSend } = await fixture(t);
+  const { subscription, queued, http, device, dispatch, hold, selectChat, chatId, frames, firstSend } = await fixture(t);
   http.inflightLimit = 1;
   const release = hold(directoryPath);
   const opening = dispatch('appOpen');
-  assert.equal(await refusal, ticketPath);
+  await queued();
   selectChat('GROUP');
   device.subscribe(device.selected);
   const sending = device.waitForConnection(AbortSignal.timeout(2000)).then(() => {
@@ -173,29 +161,25 @@ test('app open subscribes to a group before releasing a waiting send', { timeout
   });
 });
 
-test('reconnect paces its fresh ticket again and restores the original subscription and catch-up', { timeout: 8000 }, async t => {
-  const { attempts, requests, upgrades, subscription, refusal, retry, http, metrics, device, dispatch, fillHttp, selectChat, chatId, chatState, messages } = await fixture(t);
+test('reconnect queues its fresh ticket and restores the original subscription and catch-up', { timeout: 8000 }, async t => {
+  const { requests, upgrades, subscription, queued, http, metrics, device, dispatch, fillHttp, selectChat, chatId, chatState, messages } = await fixture(t);
   await dispatch('appOpen');
   selectChat();
   await dispatch('disconnect');
   http.inflightLimit = 1;
   const release = fillHttp();
   const reconnecting = dispatch('reconnect');
-  assert.equal(await refusal, ticketPath);
-  assert.equal(await Promise.race([retry, reconnecting.then(() => null)]), 'http.capacityRetries.ticket');
-  http.inflightLimit = 256;
+  await queued();
   await release();
   await reconnecting;
   assert.equal(device.connected, true);
   assert.deepEqual(upgrades, [offered(1), offered(2)]);
-  assert.equal(attempts.filter(path => path === ticketPath).length, 3);
   assert.deepEqual(requests.slice(0, 5), [sessionPath, directoryPath, ticketPath, '/v1/hold', ticketPath]);
   assert.deepEqual(requests.slice(5).sort(), [messages, chatState].sort());
   assert.deepEqual(await subscription, {
     version: 1, type: 'subscribe_many', subscriptions: [{ chatId, kind: 'DIRECT', lastAppliedSequence: '0' }],
   });
-  assert.equal(http.tickets.report().admitted, 3);
-  assert.equal(metrics.counts['offered.reconnect'], 1);
+  assert.equal(http.tickets.report().admitted, 2);
   assert.equal(metrics.counts['completed.reconnect'], 1);
   assert.deepEqual(Object.keys(metrics.failures), []);
 });
@@ -222,20 +206,21 @@ test('a superseded connect cancels its queued ticket before spending admission',
   assert.equal(http.tickets.report().cancelled, 1);
 });
 
-test('persistent HTTP capacity fails the report after exactly one recovery attempt', { timeout: 8000 }, async t => {
+test('a slot wait past its bound reports generator saturation apart from server failures', { timeout: 8000 }, async t => {
   const { attempts, requests, http, metrics, plan, manifest, fillHttp } = await fixture(t);
   http.inflightLimit = 1;
+  http.queueWaitMs = 50;
   const release = fillHttp();
   const report = await run(plan, manifest, http, metrics);
   await release();
-  assert.deepEqual(attempts, ['/v1/hold', sessionPath, sessionPath]);
+  assert.deepEqual(attempts, ['/v1/hold', sessionPath]);
   assert.deepEqual(requests, ['/v1/hold']);
   assert.equal(report.passed, false);
-  assert.equal(report.driverRevision, 9);
-  assert.equal(report.schedule.offered, 1);
-  assert.equal(report.metrics.failures['action.appOpen/httpCapacity'], 1);
+  assert.equal(report.driverRevision, 10);
+  assert.equal(report.metrics.generatorSaturation['action.appOpen/generatorSaturated'], 1);
+  assert.deepEqual(Object.keys(report.metrics.failures), []);
   assert.equal(report.metrics.counts['completed.appOpen'], undefined);
-  assert.deepEqual(report.failedActionSamples, [{ id: 1, type: 'appOpen', code: 'httpCapacity' }]);
+  assert.deepEqual(report.failedActionSamples, [{ id: 1, type: 'appOpen', code: 'generatorSaturated' }]);
 });
 
 for (const path of [sessionPath, ticketPath]) {
@@ -249,86 +234,34 @@ for (const path of [sessionPath, ticketPath]) {
   });
 }
 
-test('app close cancels a refused session before a directory request or upgrade', { timeout: 8000 }, async t => {
-  const { attempts, upgrades, retry, http, metrics, device, dispatch, fillHttp } = await fixture(t);
+test('app close cancels a queued session request before a directory request or upgrade', { timeout: 8000 }, async t => {
+  const { attempts, upgrades, queued, http, metrics, device, dispatch, fillHttp } = await fixture(t);
   http.inflightLimit = 1;
   const release = fillHttp();
   const opening = dispatch('appOpen');
-  assert.equal(await retry, 'http.capacityRetries.session');
+  await queued();
   await dispatch('appClose', 2);
   await opening;
   await release();
   assert.equal(device.phase, 'closed');
+  assert.equal(http.queue.length, 0);
   assert.deepEqual(attempts, ['/v1/hold', sessionPath]);
   assert.deepEqual(upgrades, []);
   assert.equal(metrics.failures['action.appOpen/socketClosed'], 1);
 });
 
-test('disconnect cancels the refused ticket of a superseded connection revision', { timeout: 8000 }, async t => {
-  const { attempts, upgrades, retry, http, metrics, device, dispatch, fillHttp } = await fixture(t);
+test('disconnect cancels the queued ticket of a superseded connection revision', { timeout: 8000 }, async t => {
+  const { attempts, upgrades, queued, http, metrics, device, dispatch, fillHttp } = await fixture(t);
   http.inflightLimit = 1;
   const release = fillHttp();
   const stale = dispatch('reconnect');
-  assert.equal(await retry, 'http.capacityRetries.ticket');
+  await queued();
   const disconnected = dispatch('disconnect', 2);
-  http.inflightLimit = 256;
   const replacement = dispatch('reconnect', 3);
-  await Promise.all([stale, disconnected, replacement, release()]);
+  await Promise.all([stale, disconnected, release(), replacement]);
   assert.equal(device.connected, true);
   assert.deepEqual(attempts, ['/v1/hold', ticketPath, ticketPath]);
   assert.deepEqual(upgrades, [offered(1)]);
   assert.equal(metrics.failures['action.reconnect/socketClosed'], 1);
   assert.equal(metrics.counts['completed.reconnect'], 1);
-});
-
-test('logout cancels a refused ticket before the logout HTTP response arrives', { timeout: 8000 }, async t => {
-  const { attempts, upgrades, retry, http, metrics, device, dispatch, fillHttp, hold } = await fixture(t);
-  http.inflightLimit = 1;
-  const release = fillHttp();
-  const stale = dispatch('reconnect');
-  assert.equal(await retry, 'http.capacityRetries.ticket');
-  const confirmLogout = hold(logoutPath);
-  http.inflightLimit = 256;
-  const logout = dispatch('logout', 2);
-  await stale;
-  await confirmLogout();
-  await logout;
-  await release();
-  assert.equal(device.phase, 'closed');
-  assert.equal(device.credentials.cookie, undefined);
-  assert.deepEqual(attempts, ['/v1/hold', ticketPath, logoutPath]);
-  assert.deepEqual(upgrades, []);
-  assert.equal(metrics.failures['action.reconnect/socketClosed'], 1);
-  assert.equal(metrics.counts['completed.logout'], 1);
-});
-
-test('foreground still reports capacity refusals in directory and session refresh', { timeout: 8000 }, async t => {
-  const { attempts, requests, http, metrics, dispatch, fillHttp } = await fixture(t);
-  http.inflightLimit = 1;
-  const release = fillHttp();
-  await dispatch('foreground');
-  await release();
-  assert.equal(attempts.filter(path => path === sessionPath).length, 1);
-  assert.equal(attempts.filter(path => path === directoryPath).length, 1);
-  assert.deepEqual(requests, ['/v1/hold']);
-  assert.equal(metrics.failures['action.foreground/httpCapacity'], 1);
-  assert.equal(metrics.counts['http.capacityRetries.session'], undefined);
-});
-
-test('a catch-up refusal stays visible without repeating the connection or history request', { timeout: 8000 }, async t => {
-  const { attempts, requests, upgrades, refusal, http, metrics, dispatch, hold, selectChat, chatState, messages } = await fixture(t);
-  await dispatch('appOpen');
-  selectChat();
-  await dispatch('disconnect');
-  http.inflightLimit = 1;
-  const release = hold(chatState);
-  const reconnecting = dispatch('reconnect');
-  assert.equal(await refusal, messages);
-  await release();
-  await reconnecting;
-  assert.deepEqual(upgrades, [offered(1), offered(2)]);
-  assert.deepEqual(attempts, [sessionPath, directoryPath, ticketPath, ticketPath, chatState, messages]);
-  assert.deepEqual(requests, [sessionPath, directoryPath, ticketPath, ticketPath, chatState]);
-  assert.equal(metrics.failures['action.reconnect/httpCapacity'], 1);
-  assert.equal(metrics.counts['completed.reconnect'], undefined);
 });

@@ -1,11 +1,12 @@
 import timers from 'node:timers/promises';
 import { MAX_PRESENCE_TARGETS, validDateTime } from '../features-load/presence.mjs';
 import { ulid } from '../support/fixtures.mjs';
-import { retryableSendErrors } from './send-recovery.mjs';
+import { retryableSendErrors, transientSendErrors } from './send-recovery.mjs';
 import { checkSendStatuses, sendTiming } from './send-timings.mjs';
 import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
 import { FrameType } from '../support/generated/socket-vocabulary.mjs';
 import { SidebarRepairs } from './sidebar-repairs.mjs';
+import { assignRandom, reconnectDelay, seededRandom, settleDelay } from './client-retry.mjs';
 
 const LINGER_MS = 120_000;
 const LINGER_MAX = 3;
@@ -110,8 +111,9 @@ export class Device {
   rosterRevision = 0;
   dirtyRosters = new WeakSet();
 
-  constructor(state, credentials, actor, watchPace = { nextAt: 0 }) {
+  constructor(state, credentials, actor, watchPace = { nextAt: 0 }, index = 0) {
     Object.assign(this, { state, credentials, actor, watchPace });
+    this.random = assignRandom(credentials, seededRandom(state.plan?.seed ?? 0, actor, index));
     if (state.http?.options?.sidebarRepair !== 'historical') this.sidebarRepairs = new SidebarRepairs(this);
   }
 
@@ -602,7 +604,7 @@ export class Device {
     return next;
   }
 
-  connect(revision = this.connectionRevision, capacitySignal = this.connectionRecovery.signal) {
+  connect(revision = this.connectionRevision, capacitySignal = this.connectionRecovery.signal, settle) {
     return this.connectionChange(async () => {
       capacitySignal.throwIfAborted();
       check(revision === this.connectionRevision, 'socketClosed');
@@ -622,7 +624,7 @@ export class Device {
       }
       const socket = new Socket(this.state.http, this.credentials, frame => {
         if (this.socket === socket && revision === this.connectionRevision) this.onFrame(frame);
-      });
+      }, () => this.lost(socket, revision));
       this.socket = socket;
       const opening = this.openingConnection = { revision, phase: 'connectionChange' };
       const advance = phase => {
@@ -632,6 +634,8 @@ export class Device {
       try {
         await socket.open(capacitySignal, advance);
         capacitySignal.throwIfAborted();
+        const settling = settle?.() ?? 0;
+        if (settling > 0) await timers.setTimeout(settling, undefined, { signal: capacitySignal });
         check(revision === this.connectionRevision, 'socketClosed');
         if (!this.foreground) this.send({ type: 'activity', active: false, visible: false });
         this.subscribe(this.selected);
@@ -647,6 +651,46 @@ export class Device {
         this.openingConnection = null;
       }
     });
+  }
+
+  lost(socket, revision) {
+    if (this.socket !== socket || revision !== this.connectionRevision || this.state.acceptingEvents === false) return;
+    const recovery = AbortSignal.any([this.connectionRecovery.signal, this.state.signal]);
+    const current = () => !recovery.aborted && revision === this.connectionRevision;
+    this.backgroundTask('socket.reconnect', async () => {
+      const started = performance.now();
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await timers.setTimeout(reconnectDelay(attempt, this.random), undefined, { signal: recovery });
+        } catch (error) {
+          if (recovery.aborted) return;
+          throw error;
+        }
+        if (!current() || this.connected) return;
+        this.state.metrics.count('socket.reconnectAttempts');
+        try {
+          await this.connect(revision, this.connectionRecovery.signal, () =>
+            [...this.pendingSends].some(record => !record.saved && !record.rejected) ? 0 : settleDelay(this.random));
+          break;
+        } catch (error) {
+          if (!current()) return;
+          if (error instanceof Fault && /^http40[13]$/.test(error.code)) throw error;
+        }
+      }
+      this.state.metrics.count('socket.reconnects');
+      this.state.metrics.observe('socket.reconnect', performance.now() - started);
+      await this.restoreAfterReconnect();
+    });
+  }
+
+  restoreAfterReconnect() {
+    const chat = this.selected;
+    this.refreshPresence();
+    this.backgroundTask('sidebar.initial', async () => {
+      await timers.setTimeout(250, undefined, { signal: this.state.signal });
+      this.sidebar();
+    });
+    return join([chat && this.catchUp(chat.id), this.refreshFeatures(chat, true), this.reconcile()]);
   }
 
   cancelConnectionRecovery() {
@@ -1243,7 +1287,10 @@ export class Device {
         const outcome = statusCodes.has(code) || rejections.has(code) ? code : 'sendRejected';
         if (record.timing) sendTiming(record, type === 'error' ? 'gatewayError' : 'sendRejected', { code: outcome });
         if (type === 'error' && retryableSendErrors.has(code)) {
-          if (code !== 'PUBLISH_UNKNOWN') record.wake?.abort();
+          if (transientSendErrors.has(code) && record.wake) {
+            record.transient = true;
+            record.wake.abort();
+          }
         } else record.finish(null, outcome);
       }
     }

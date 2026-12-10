@@ -6,11 +6,13 @@ import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.Command
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandKind
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandProcessingOutcome
 import io.micrometer.core.instrument.Counter
+import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import org.springframework.stereotype.Component
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @Component
 class CommandMetrics(
@@ -47,6 +49,29 @@ class CommandMetrics(
             }
         }
     }
+    private val pauses = CommandKind.entries.associateWith { kind ->
+        Counter.builder("messenger.command.dependency.pauses")
+            .description("Consumer pauses taken instead of rejecting commands while a dependency is unavailable.")
+            .tags("kind", kind.metricValue)
+            .register(registry)
+    }
+    private val pausedConsumers = CommandKind.entries.associateWith { kind ->
+        AtomicInteger()
+            .also { paused ->
+                Gauge.builder("messenger.command.dependency.paused.consumers", paused) {
+                    it.get().toDouble()
+                }
+                    .description("Consumers currently paused while a dependency is unavailable.")
+                    .tags("kind", kind.metricValue)
+                    .register(registry)
+            }
+    }
+    private val outages = CommandKind.entries.associateWith { kind ->
+        Timer.builder("messenger.command.dependency.outage")
+            .description("Time a consumer held its deliveries from the first dependency failure until processing resumed.")
+            .tags("kind", kind.metricValue)
+            .register(registry)
+    }
 
     fun commandDequeued(
         queuedFor: Duration,
@@ -72,4 +97,23 @@ class CommandMetrics(
         operation: CommandAcknowledgementOperation,
         result: CommandAcknowledgementResult,
     ) = acknowledgements.getValue(kind).getValue(operation).getValue(result).increment()
+
+    internal fun consumptionPaused(
+        kind: CommandKind,
+        pause: () -> Unit,
+    ) {
+        pauses.getValue(kind).increment()
+        val paused = pausedConsumers.getValue(kind)
+        paused.incrementAndGet()
+        try {
+            pause()
+        } finally {
+            paused.decrementAndGet()
+        }
+    }
+
+    internal fun consumptionResumed(
+        kind: CommandKind,
+        outage: Duration,
+    ) = outages.getValue(kind).record(outage)
 }

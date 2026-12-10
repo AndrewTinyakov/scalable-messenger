@@ -894,13 +894,231 @@
       ]
     },
     {
+      "id": 33,
+      "title": "Session cache",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 61,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 34,
+      "title": "Session validations by cache outcome",
+      "description": "Session validations the API served from Redis (hit), from its own PostgreSQL read (miss) or from another validation's in-flight PostgreSQL read (coalesced). Joined then read PostgreSQL counts coalesced validations that stopped waiting for the shared read.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 62,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(messenger_auth_session_cache_lookups_total{job=\"api\"}[$__rate_interval]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "sum(rate(messenger_auth_session_cache_join_timeouts_total{job=\"api\"}[$__rate_interval]))",
+          "legendFormat": "joined then read PostgreSQL",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "title": "Session cache fills by outcome",
+      "description": "Fills Redis accepted or rejected. Redis rejects a fill after a revocation fence, a primary change, a passed deadline or an existing entry.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 62,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(messenger_auth_session_cache_fills_total{job=\"api\"}[$__rate_interval]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "title": "Session cache Redis failures by operation",
+      "description": "Session cache Redis operations that failed or exceeded MESSENGER_SESSION_CACHE_REDIS_TIMEOUT. Lookup and fill failures fall back to PostgreSQL; fence failures roll back the revocation.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 70,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (operation) (rate(messenger_auth_session_cache_redis_failures_total{job=\"api\"}[$__rate_interval])) > 0",
+          "legendFormat": "{{operation}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 37,
+      "title": "Session cache circuit breaker",
+      "description": "Breaker openings and operations skipped while open, per interval. Skipped validations read PostgreSQL. Revocation fences never consult the breaker.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 70,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (instance) (increase(messenger_auth_session_cache_breaker_opened_total{job=\"api\"}[$__rate_interval])) > 0",
+          "legendFormat": "opened {{instance}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "sum by (operation) (increase(messenger_auth_session_cache_breaker_skipped_total{job=\"api\"}[$__rate_interval])) > 0",
+          "legendFormat": "skipped {{operation}}",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
       "id": 19,
       "title": "Memory and keys",
       "type": "row",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 78,
         "w": 24,
         "h": 1
       }
@@ -916,7 +1134,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 79,
         "w": 12,
         "h": 8
       },
@@ -964,7 +1182,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 62,
+        "y": 79,
         "w": 12,
         "h": 8
       },
@@ -1019,7 +1237,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 70,
+        "y": 87,
         "w": 12,
         "h": 8
       },
@@ -1074,7 +1292,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 70,
+        "y": 87,
         "w": 12,
         "h": 8
       },
@@ -1129,7 +1347,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 78,
+        "y": 95,
         "w": 24,
         "h": 8
       },
@@ -1173,7 +1391,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 86,
+        "y": 103,
         "w": 24,
         "h": 1
       }
@@ -1189,7 +1407,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 87,
+        "y": 104,
         "w": 12,
         "h": 8
       },
@@ -1244,7 +1462,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 87,
+        "y": 104,
         "w": 12,
         "h": 8
       },
@@ -1288,7 +1506,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 95,
+        "y": 112,
         "w": 24,
         "h": 1
       }
@@ -1304,7 +1522,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 96,
+        "y": 113,
         "w": 12,
         "h": 8
       },
@@ -1352,7 +1570,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 96,
+        "y": 113,
         "w": 12,
         "h": 8
       },
@@ -1400,7 +1618,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 104,
+        "y": 121,
         "w": 12,
         "h": 8
       },
@@ -1448,7 +1666,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 104,
+        "y": 121,
         "w": 12,
         "h": 8
       },

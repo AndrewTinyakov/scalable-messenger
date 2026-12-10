@@ -973,6 +973,60 @@
       ]
     },
     {
+      "id": 54,
+      "title": "Consumers paused for an unavailable dependency",
+      "description": "Command consumers holding deliveries while PostgreSQL or another dependency is unavailable, and pauses taken per interval. Held commands keep their delivery attempts; the dependency_unavailable outcome on Command outcomes counts them.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 51,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (kind) (messenger_command_dependency_paused_consumers)",
+          "legendFormat": "paused {{kind}}",
+          "refId": "A",
+          "instant": false
+        },
+        {
+          "expr": "sum by (kind) (increase(messenger_command_dependency_pauses_total[$__rate_interval])) > 0",
+          "legendFormat": "pauses {{kind}}",
+          "refId": "B",
+          "instant": false
+        }
+      ]
+    },
+    {
       "id": 17,
       "title": "Outbox publication and sampling",
       "type": "row",

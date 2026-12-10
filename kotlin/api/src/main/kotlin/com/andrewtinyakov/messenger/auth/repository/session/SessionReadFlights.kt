@@ -12,14 +12,14 @@ internal class SessionReadFlights {
         sessionIds: Collection<SessionId>,
     ): SessionReadClaim {
         val led = mutableMapOf<SessionId, CompletableFuture<AuthenticatedSession?>>()
-        val joined = mutableListOf<CompletableFuture<AuthenticatedSession?>>()
+        val joined = mutableMapOf<SessionId, CompletableFuture<AuthenticatedSession?>>()
         sessionIds.forEach { sessionId ->
             val flight = CompletableFuture<AuthenticatedSession?>()
             val existing = inFlight.putIfAbsent(sessionId, flight)
             if (existing == null) {
                 led[sessionId] = flight
             } else {
-                joined += existing
+                joined[sessionId] = existing
             }
         }
         return SessionReadClaim(led, joined)

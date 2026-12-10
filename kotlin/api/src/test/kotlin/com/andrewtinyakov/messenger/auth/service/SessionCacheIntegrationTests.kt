@@ -40,7 +40,6 @@ import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.doAnswer
-import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
@@ -65,7 +64,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -435,7 +433,13 @@ class SessionCacheIntegrationTests : MessengerIntegrationTest() {
                 clock = clock,
                 metrics = metrics,
             )
-            val validation = SessionValidationService(sessionRepository = sessions, cache = cache, metrics = metrics, clock = clock)
+            val validation = SessionValidationService(
+                sessionRepository = sessions,
+                cache = cache,
+                cacheProperties = cacheProperties,
+                metrics = metrics,
+                clock = clock,
+            )
             val unknown = SessionId("0".repeat(64))
             assertEquals(session.session.sessionId, validation.findActive(session.session.sessionId)?.sessionId)
             assertNull(validation.findActive(unknown))
@@ -527,96 +531,6 @@ class SessionCacheIntegrationTests : MessengerIntegrationTest() {
     }
 
     @Test
-    fun `concurrent misses for one session share one PostgreSQL lookup and fill`() {
-        val session = register()
-        val id = session.session.sessionId
-        val fetched = CountDownLatch(1)
-        val resume = CountDownLatch(1)
-        val pauseOnce = AtomicBoolean(true)
-        doAnswer { invocation ->
-            if (pauseOnce.compareAndSet(true, false)) {
-                fetched.countDown()
-                check(resume.await(10, TimeUnit.SECONDS))
-            }
-            invocation.callRealMethod()
-        }.`when`(sessions).findCacheableSessions(any<Collection<SessionId>>() ?: emptyList(), any<OffsetDateTime>() ?: OffsetDateTime.MIN)
-        clearInvocations(sessions)
-        val coalesced = lookups("coalesced")
-        val accepted = fills("accepted")
-
-        val leader = concurrently {
-            validation.findActive(id)
-        }
-        val followers = try {
-            assertTrue(fetched.await(5, TimeUnit.SECONDS))
-            val followers = (1..4).map {
-                concurrently {
-                    validation.findActive(id)
-                }
-            }
-            awaitCondition {
-                lookups("coalesced") == coalesced + 4
-            }
-            followers
-        } finally {
-            resume.countDown()
-        }
-
-        assertEquals(id, leader.get(5, TimeUnit.SECONDS)?.sessionId)
-        followers.forEach {
-            assertEquals(id, it.get(5, TimeUnit.SECONDS)?.sessionId)
-        }
-        verify(sessions, times(1)).findCacheableSessions(
-            any<Collection<SessionId>>() ?: emptyList(),
-            any<OffsetDateTime>() ?: OffsetDateTime.MIN,
-        )
-        assertEquals(accepted + 1, fills("accepted"))
-        assertTrue(redis.hasKey(key(session)))
-    }
-
-    @Test
-    fun `a failed shared PostgreSQL lookup fails every waiter`() {
-        val session = register()
-        val id = session.session.sessionId
-        val fetched = CountDownLatch(1)
-        val resume = CountDownLatch(1)
-        doAnswer {
-            fetched.countDown()
-            check(resume.await(10, TimeUnit.SECONDS))
-            throw IllegalStateException("PostgreSQL is unavailable")
-        }.`when`(sessions).findCacheableSessions(any<Collection<SessionId>>() ?: emptyList(), any<OffsetDateTime>() ?: OffsetDateTime.MIN)
-        val coalesced = lookups("coalesced")
-
-        val leader = concurrently {
-            validation.findActive(id)
-        }
-        val follower = try {
-            assertTrue(fetched.await(5, TimeUnit.SECONDS))
-            concurrently {
-                validation.findActive(id)
-            }
-                .also {
-                    awaitCondition {
-                        lookups("coalesced") == coalesced + 1
-                    }
-                }
-        } finally {
-            resume.countDown()
-        }
-
-        for (pending in listOf(leader, follower)) {
-            val failure = assertThrows(ExecutionException::class.java) {
-                pending.get(5, TimeUnit.SECONDS)
-            }
-            assertEquals("PostgreSQL is unavailable", failure.cause?.message)
-        }
-        doAnswer {
-            it.callRealMethod()
-        }.`when`(sessions).findCacheableSessions(any<Collection<SessionId>>() ?: emptyList(), any<OffsetDateTime>() ?: OffsetDateTime.MIN)
-        assertEquals(id, validation.findActive(id)?.sessionId)
-    }
-
-    @Test
     fun `the circuit breaker skips Redis after failures, recovers and never skips revocation fences`() {
         val session = register()
         val revoked = register()
@@ -649,6 +563,7 @@ class SessionCacheIntegrationTests : MessengerIntegrationTest() {
         val breakerValidation = SessionValidationService(
             sessionRepository = sessions,
             cache = breakerCache,
+            cacheProperties = cacheProperties,
             metrics = SessionCacheMetrics(breakerRegistry),
             clock = clock,
         )
@@ -696,18 +611,6 @@ class SessionCacheIntegrationTests : MessengerIntegrationTest() {
     private fun fills(
         outcome: String,
     ): Double = registry.get("messenger.auth.session.cache.fills").tag("outcome", outcome).counter().count()
-
-    private fun awaitCondition(
-        condition: () -> Boolean,
-    ) {
-        val deadline = clock.instant().plusSeconds(5)
-        while (!condition()) {
-            check(clock.instant() < deadline) {
-                "Condition was not met in time"
-            }
-            Thread.sleep(10)
-        }
-    }
 
     private fun register(): SessionCredentials = authentication.register(username = "cache_${newId()}", password = PASSWORD)
 

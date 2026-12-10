@@ -1,5 +1,6 @@
 package com.andrewtinyakov.messenger.auth.service
 
+import com.andrewtinyakov.messenger.auth.config.SessionCacheProperties
 import com.andrewtinyakov.messenger.auth.model.AuthenticatedSession
 import com.andrewtinyakov.messenger.auth.model.SessionId
 import com.andrewtinyakov.messenger.auth.monitoring.SessionCacheMetrics
@@ -18,6 +19,7 @@ import java.time.OffsetDateTime
 class SessionValidationService(
     private val sessionRepository: SessionRepository,
     private val cache: SessionCache,
+    private val cacheProperties: SessionCacheProperties,
     private val metrics: SessionCacheMetrics,
     private val clock: Clock,
 ) {
@@ -62,7 +64,18 @@ class SessionValidationService(
         val read = readFlights.lead(claim) {
             readPrimary(unshared + claim.leading, lookup)
         }
-        return read + claim.awaitJoined()
+        val joined = claim.awaitJoined(cacheProperties.joinTimeout)
+        return read + joined.sessions + readUnanswered(joined.unanswered)
+    }
+
+    private fun readUnanswered(
+        sessionIds: List<SessionId>,
+    ): List<AuthenticatedSession> {
+        if (sessionIds.isEmpty()) {
+            return emptyList()
+        }
+        metrics.joinTimedOut(sessionIds.size)
+        return sessionRepository.findSessions(sessionIds, OffsetDateTime.now(clock))
     }
 
     private fun readPrimary(

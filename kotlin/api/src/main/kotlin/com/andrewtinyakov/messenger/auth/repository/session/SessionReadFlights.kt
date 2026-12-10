@@ -2,24 +2,32 @@ package com.andrewtinyakov.messenger.auth.repository.session
 
 import com.andrewtinyakov.messenger.auth.model.AuthenticatedSession
 import com.andrewtinyakov.messenger.auth.model.SessionId
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 
-internal class SessionReadFlights {
-    private val inFlight = ConcurrentHashMap<SessionId, CompletableFuture<AuthenticatedSession?>>()
+internal class SessionReadFlights(
+    private val joinWindow: Duration,
+) {
+    private val inFlight = ConcurrentHashMap<SessionReadKey, SessionReadFlight>()
 
     fun claim(
-        sessionIds: Collection<SessionId>,
+        authorities: Map<SessionId, RedisAuthority>,
     ): SessionReadClaim {
-        val led = mutableMapOf<SessionId, CompletableFuture<AuthenticatedSession?>>()
+        val led = mutableMapOf<SessionReadKey, SessionReadFlight>()
         val joined = mutableMapOf<SessionId, CompletableFuture<AuthenticatedSession?>>()
-        sessionIds.forEach { sessionId ->
-            val flight = CompletableFuture<AuthenticatedSession?>()
-            val existing = inFlight.putIfAbsent(sessionId, flight)
-            if (existing == null) {
-                led[sessionId] = flight
+        authorities.forEach { (sessionId, authority) ->
+            val key = SessionReadKey(sessionId, authority)
+            val candidate = SessionReadFlight()
+            val flight = inFlight.merge(key, candidate) { existing, _ ->
+                existing.takeIf {
+                    it.startedWithin(joinWindow)
+                } ?: candidate
+            }
+            if (flight === candidate) {
+                led[key] = candidate
             } else {
-                joined[sessionId] = existing
+                joined[sessionId] = checkNotNull(flight).result
             }
         }
         return SessionReadClaim(led, joined)
@@ -31,13 +39,13 @@ internal class SessionReadFlights {
     ): List<AuthenticatedSession> = runCatching(read)
         .onSuccess { sessions ->
             val byId = sessions.associateBy(AuthenticatedSession::sessionId)
-            settle(claim) { sessionId, flight ->
-                flight.complete(byId[sessionId])
+            settle(claim) { sessionId, result ->
+                result.complete(byId[sessionId])
             }
         }
         .onFailure { failure ->
-            settle(claim) { _, flight ->
-                flight.completeExceptionally(failure)
+            settle(claim) { _, result ->
+                result.completeExceptionally(failure)
             }
         }
         .getOrThrow()
@@ -46,9 +54,9 @@ internal class SessionReadFlights {
         claim: SessionReadClaim,
         finish: (SessionId, CompletableFuture<AuthenticatedSession?>) -> Unit,
     ) {
-        claim.led.forEach { (sessionId, flight) ->
-            inFlight.remove(sessionId, flight)
-            finish(sessionId, flight)
+        claim.led.forEach { (key, flight) ->
+            inFlight.remove(key, flight)
+            finish(key.sessionId, flight.result)
         }
     }
 }

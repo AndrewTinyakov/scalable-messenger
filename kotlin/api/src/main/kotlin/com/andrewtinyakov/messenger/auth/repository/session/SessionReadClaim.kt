@@ -9,11 +9,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 internal class SessionReadClaim(
-    val led: Map<SessionId, CompletableFuture<AuthenticatedSession?>>,
+    val led: Map<SessionReadKey, SessionReadFlight>,
     private val joined: Map<SessionId, CompletableFuture<AuthenticatedSession?>>,
 ) {
-    val leading: Set<SessionId>
-        get() = led.keys
+    val leading: List<SessionId>
+        get() = led.keys.map(SessionReadKey::sessionId)
 
     val joinedCount: Int
         get() = joined.size

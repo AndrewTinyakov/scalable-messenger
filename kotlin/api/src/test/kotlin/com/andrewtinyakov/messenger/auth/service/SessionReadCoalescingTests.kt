@@ -5,10 +5,21 @@ import com.andrewtinyakov.messenger.auth.model.SessionCredentials
 import com.andrewtinyakov.messenger.auth.model.SessionId
 import com.andrewtinyakov.messenger.auth.monitoring.SessionCacheMetrics
 import com.andrewtinyakov.messenger.auth.repository.SessionRepository
+import com.andrewtinyakov.messenger.auth.repository.session.RedisAuthority
 import com.andrewtinyakov.messenger.auth.repository.session.SessionCache
 import com.andrewtinyakov.messenger.auth.repository.session.SessionCacheKeys
+import com.andrewtinyakov.messenger.auth.repository.session.SessionCacheLookup
+import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionRequest
+import com.andrewtinyakov.messenger.generated.grpc.ValidateSessionResponse
+import com.andrewtinyakov.messenger.infrastructure.database.ApiRoutingDataSource
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.id.newId
+import com.andrewtinyakov.messenger.ws.grpc.ChatAuthorizationGrpcService
+import com.andrewtinyakov.messenger.ws.grpc.RecordingObserver
+import com.andrewtinyakov.messenger.ws.repository.ChannelAuthorizationRepository
+import com.andrewtinyakov.messenger.ws.repository.GroupAuthorizationRepository
+import com.andrewtinyakov.messenger.ws.repository.PresenceRepository
+import io.grpc.Context
 import io.micrometer.core.instrument.MeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -20,6 +31,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.spy
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
@@ -29,8 +41,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import java.time.Clock
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -59,6 +73,14 @@ class SessionReadCoalescingTests : MessengerIntegrationTest() {
     @Autowired private lateinit var metrics: SessionCacheMetrics
 
     @Autowired private lateinit var registry: MeterRegistry
+
+    @Autowired private lateinit var groupAuthorizations: GroupAuthorizationRepository
+
+    @Autowired private lateinit var presence: PresenceRepository
+
+    @Autowired private lateinit var channelAuthorizations: ChannelAuthorizationRepository
+
+    @Autowired private lateinit var database: ApiRoutingDataSource
 
     @MockitoSpyBean private lateinit var sessions: SessionRepository
 
@@ -211,6 +233,157 @@ class SessionReadCoalescingTests : MessengerIntegrationTest() {
         assertEquals(accepted + 1, fills("accepted"))
     }
 
+    @Test
+    fun `a validation under a promoted Redis primary never joins a read begun under the previous primary`() {
+        val session = register()
+        val id = session.session.sessionId
+        val promotableCache = spy(cache)
+        val promotableValidation = validationWith(cacheProperties, promotableCache)
+        val paused = pauseFirstCacheableRead(afterRead = true)
+        val coalesced = lookups("coalesced")
+
+        val earlier = concurrently {
+            promotableValidation.findActive(id)
+        }
+        val later = try {
+            assertTrue(paused.reached.await(5, TimeUnit.SECONDS))
+            authentication.logout(session.token)
+            missUnder(promotableCache, RedisAuthority("promoted:replica"))
+            concurrently {
+                promotableValidation.findActive(id)
+            }
+                .also {
+                    awaitSettledOrJoined(it, coalesced)
+                }
+        } finally {
+            paused.resume.countDown()
+        }
+
+        assertNull(later.get(5, TimeUnit.SECONDS))
+        assertEquals(coalesced, lookups("coalesced"))
+        assertEquals(id, earlier.get(5, TimeUnit.SECONDS)?.sessionId)
+        assertFalse(redis.hasKey(key(id)))
+    }
+
+    @Test
+    fun `a validation never joins a read older than the shortest revocation fence lifetime`() {
+        val session = register()
+        val id = session.session.sessionId
+        val shortProperties = cacheProperties.copy(ttl = Duration.ofSeconds(1), revocationFenceTtl = Duration.ofMillis(1500))
+        val shortValidation = validationWith(shortProperties)
+        val paused = pauseFirstCacheableRead(afterRead = true)
+        val coalesced = lookups("coalesced")
+
+        val earlier = concurrently {
+            shortValidation.findActive(id)
+        }
+        val later = try {
+            assertTrue(paused.reached.await(5, TimeUnit.SECONDS))
+            authentication.logout(session.token)
+            Thread.sleep(shortProperties.readFlightJoinWindow.plusMillis(100))
+            redis.delete(fenceKey(id))
+            concurrently {
+                shortValidation.findActive(id)
+            }
+                .also {
+                    awaitSettledOrJoined(it, coalesced)
+                    redis.opsForValue().set(fenceKey(id), "1", cacheProperties.revocationFenceTtl)
+                }
+        } finally {
+            paused.resume.countDown()
+        }
+
+        assertNull(later.get(5, TimeUnit.SECONDS))
+        assertEquals(coalesced, lookups("coalesced"))
+        assertEquals(id, earlier.get(5, TimeUnit.SECONDS)?.sessionId)
+        assertFalse(redis.hasKey(key(id)))
+    }
+
+    @Test
+    fun `a gRPC validation stops waiting for a shared read in time to answer before the caller's deadline`() {
+        val session = register()
+        val id = session.session.sessionId
+        val paused = pauseFirstCacheableRead(afterRead = false)
+        val coalesced = lookups("coalesced")
+        val joinTimeouts = joinTimeouts()
+        val patientValidation = validationWith(
+            cacheProperties.copy(joinTimeout = Duration.ofSeconds(10), joinFallbackReserve = Duration.ofMillis(300)),
+        )
+        val grpc = ChatAuthorizationGrpcService(
+            sessionValidation = patientValidation,
+            clock = clock,
+            groupAuthorizationRepository = groupAuthorizations,
+            presenceRepository = presence,
+            channelAuthorizationRepository = channelAuthorizations,
+            database = database,
+        )
+        val deadlines = Executors.newSingleThreadScheduledExecutor()
+
+        val leader = concurrently {
+            patientValidation.findActive(id)
+        }
+        try {
+            assertTrue(paused.reached.await(5, TimeUnit.SECONDS))
+            val startedAt = System.nanoTime()
+            val response = concurrently {
+                Context.current().withDeadlineAfter(GRPC_DEADLINE.toMillis(), TimeUnit.MILLISECONDS, deadlines)
+                    .call {
+                        RecordingObserver<ValidateSessionResponse>()
+                            .also {
+                                grpc.validateSession(ValidateSessionRequest.newBuilder().setSessionId(id.value).build(), it)
+                            }
+                    }
+            }.get(5, TimeUnit.SECONDS)
+            val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
+
+            assertEquals(id.value, response.require().sessionId)
+            assertTrue(elapsed < GRPC_DEADLINE, "gRPC validation took $elapsed")
+            assertEquals(coalesced + 1, lookups("coalesced"))
+            assertEquals(joinTimeouts + 1, joinTimeouts())
+            assertFalse(leader.isDone)
+        } finally {
+            paused.resume.countDown()
+            deadlines.shutdownNow()
+        }
+
+        assertEquals(id, leader.get(5, TimeUnit.SECONDS)?.sessionId)
+    }
+
+    private fun validationWith(
+        properties: SessionCacheProperties,
+        validationCache: SessionCache = cache,
+    ) = SessionValidationService(
+        sessionRepository = sessions,
+        cache = validationCache,
+        cacheProperties = properties,
+        metrics = metrics,
+        clock = clock,
+    )
+
+    private fun missUnder(
+        promotableCache: SessionCache,
+        authority: RedisAuthority,
+    ) {
+        doAnswer { invocation ->
+            val sessionIds = invocation.getArgument<Collection<SessionId>>(0)
+            SessionCacheLookup(
+                sessions = emptyMap(),
+                fillAuthorities = sessionIds.associateWith {
+                    authority
+                },
+            )
+        }.`when`(promotableCache).find(anySessionIds())
+    }
+
+    private fun awaitSettledOrJoined(
+        validation: CompletableFuture<*>,
+        coalesced: Double,
+    ) {
+        awaitCondition {
+            validation.isDone || lookups("coalesced") > coalesced
+        }
+    }
+
     private fun pauseFirstCacheableRead(
         afterRead: Boolean,
     ): PausedRead {
@@ -282,5 +455,6 @@ class SessionReadCoalescingTests : MessengerIntegrationTest() {
 
     private companion object {
         const val PASSWORD = "an original password"
+        val GRPC_DEADLINE: Duration = Duration.ofSeconds(1)
     }
 }

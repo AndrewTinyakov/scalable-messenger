@@ -105,7 +105,8 @@ messenger:
       ttl-jitter: ${MESSENGER_SESSION_CACHE_TTL_JITTER:0.2}
       redis-timeout: ${MESSENGER_SESSION_CACHE_REDIS_TIMEOUT:250ms}
       revocation-fence-ttl: ${MESSENGER_SESSION_CACHE_REVOCATION_FENCE_TTL:60s}
-      join-timeout: ${MESSENGER_SESSION_CACHE_JOIN_TIMEOUT:4s}
+      join-timeout: ${MESSENGER_SESSION_CACHE_JOIN_TIMEOUT:1500ms}
+      join-fallback-reserve: ${MESSENGER_SESSION_CACHE_JOIN_FALLBACK_RESERVE:1s}
       circuit-breaker:
         failure-threshold: ${MESSENGER_SESSION_CACHE_BREAKER_FAILURE_THRESHOLD:5}
         cool-down: ${MESSENGER_SESSION_CACHE_BREAKER_COOL_DOWN:5s}

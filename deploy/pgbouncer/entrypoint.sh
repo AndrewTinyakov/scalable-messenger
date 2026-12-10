@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-config=/run/pgbouncer
+config=${PGBOUNCER_CONFIG_DIR:-/run/pgbouncer}
 umask 077
 
 role_pool=${PGBOUNCER_POOL_SIZE:-20}
@@ -33,11 +33,12 @@ quote() {
 
 cat > "$config/pgbouncer.ini" <<INI
 [databases]
-messenger = host=${PGBOUNCER_SERVER_HOST:-postgres} port=5432 dbname=messenger
-messenger_grpc = host=${PGBOUNCER_SERVER_HOST:-postgres} port=5432 dbname=messenger max_db_connections=$grpc_pool
+messenger = host=${PGBOUNCER_SERVER_HOST:-postgres} port=5432 dbname=messenger pool_size=$api_pool
+messenger_grpc = host=${PGBOUNCER_SERVER_HOST:-postgres} port=5432 dbname=messenger pool_size=$grpc_pool max_db_connections=$grpc_pool
 
 [users]
-messenger_api = pool_size=$api_pool
+messenger_command = pool_size=$role_pool
+messenger_publisher = pool_size=$role_pool
 
 [pgbouncer]
 listen_addr = 0.0.0.0

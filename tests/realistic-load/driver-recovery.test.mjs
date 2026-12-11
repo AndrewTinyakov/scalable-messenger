@@ -625,3 +625,19 @@ test('a planned app close during a queued status retry leaves the send for verif
   assert.deepEqual(Object.keys(metrics.failures), []);
   await device.close();
 });
+
+test('a send acknowledged as queued during a status retry and then closed is left for verification', async t => {
+  const { state, device, metrics, advance, sending } = queuedFixture(t, poll => {
+    if (poll === 1) throw new Fault('http503');
+    return 'UNKNOWN';
+  }, { queue: false, durationMs: 600000, dispatched: true });
+  await advance(9000);
+  const record = [...state.sends.values()][0];
+  device.onFrame({ type: 'queued', requestId: record.requestId });
+  device.sendLifetime.abort();
+  await advance(1000);
+  assert.equal(await sending, null);
+  assert.equal(state.failedActions, 0);
+  assert.deepEqual(Object.keys(metrics.failures), []);
+  await device.close();
+});

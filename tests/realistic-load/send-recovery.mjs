@@ -112,6 +112,7 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
         if (signal.aborted || performance.now() + wait >= deadline) throw error;
         state.metrics.count('send.statusBackoffs');
         await delay(wait, undefined, { signal });
+        if (performance.now() >= deadline) throw error;
       }
     }
   };
@@ -167,7 +168,13 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
       }
       state.metrics.count('send.transientBackoffs');
     } else {
-      const result = await reconcile();
+      let result;
+      try {
+        result = await reconcile();
+      } catch (error) {
+        if (signal.aborted && record.queued) break;
+        throw error;
+      }
       if (!pending() || result !== 'UNKNOWN') break;
       if (record.queued) {
         await pollQueued();

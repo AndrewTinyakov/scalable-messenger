@@ -1,5 +1,6 @@
 package com.andrewtinyakov.messenger.infrastructure.redis
 
+import io.lettuce.core.resource.ClientResources
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -21,6 +22,7 @@ class RedisConfig {
     fun presenceRedis(
         properties: RedisPresenceProperties,
         rooms: ReactiveStringRedisTemplate,
+        clientResources: ClientResources,
     ): PresenceRedis =
-        PresenceRedis.of(properties, rooms)
+        PresenceRedis.of(properties, rooms, clientResources)
 }

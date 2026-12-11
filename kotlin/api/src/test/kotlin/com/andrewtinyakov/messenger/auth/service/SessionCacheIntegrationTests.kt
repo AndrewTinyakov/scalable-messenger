@@ -136,6 +136,35 @@ class SessionCacheIntegrationTests : MessengerIntegrationTest() {
     }
 
     @Test
+    fun `cache commands record Redis client latency per command without local addresses`() {
+        assertTrue(authenticate(register()))
+
+        val timers = registry.find("lettuce.command.completion").timers()
+        val scripts = timers.filter {
+            it.id.getTag("command") in setOf("EVALSHA", "EVAL")
+        }
+        assertTrue(scripts.isNotEmpty())
+        assertTrue(
+            scripts.sumOf {
+                it.count()
+            } > 0,
+        )
+        assertTrue(
+            timers.all { timer ->
+                timer.id.tags.map {
+                    it.key
+                }.toSet() == setOf("command", "remote")
+            },
+        )
+        val bucketBounds = scripts.first().takeSnapshot().histogramCounts()
+            .map {
+                it.bucket(TimeUnit.MILLISECONDS)
+            }
+        assertTrue(bucketBounds.containsAll(listOf(0.5, 1.0, 100.0, 250.0, 2500.0)))
+        assertTrue(registry.find("lettuce.command.firstresponse").meters().isEmpty())
+    }
+
+    @Test
     fun `cache lifetime uses the jittered TTL and is capped by expiry`() {
         val longLived = register()
         assertTrue(authenticate(longLived))

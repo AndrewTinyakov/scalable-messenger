@@ -321,3 +321,154 @@ tests:
             exp_annotations:
               summary: PostgreSQL queries are persistently waiting for locks
               description: Check transaction age, chat contention and the database wait panels. Query age includes time before the lock wait.
+
+  - name: Redis eviction policy, memory and evictions alert per node
+    interval: 1m
+    input_series:
+      - series: 'redis_instance_info{instance="redis://redis-1:6379",role="master",maxmemory_policy="noeviction"}'
+        values: '1x10'
+      - series: 'redis_instance_info{instance="redis://redis-2:6379",role="master",maxmemory_policy="allkeys-lru"}'
+        values: '1x10'
+      - series: 'redis_memory_used_bytes{instance="redis://redis-1:6379"}'
+        values: '90x10'
+      - series: 'redis_memory_max_bytes{instance="redis://redis-1:6379"}'
+        values: '100x10'
+      - series: 'redis_memory_used_bytes{instance="redis://redis-2:6379"}'
+        values: '96x10'
+      - series: 'redis_memory_max_bytes{instance="redis://redis-2:6379"}'
+        values: '100x10'
+      - series: 'redis_evicted_keys_total{instance="redis://redis-1:6379"}'
+        values: '0x10'
+      - series: 'redis_evicted_keys_total{instance="redis://redis-2:6379"}'
+        values: '0 0 0 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MessengerRedisEvictionPolicyChanged
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: redis://redis-2:6379
+              role: master
+              maxmemory_policy: allkeys-lru
+            exp_annotations:
+              summary: A Redis node does not use the noeviction policy
+              description: redis://redis-2:6379 uses allkeys-lru. Session revocation fences and admission state require noeviction. Restore the policy before memory reaches maxmemory.
+      - eval_time: 3m
+        alertname: MessengerRedisMemoryCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: redis://redis-2:6379
+            exp_annotations:
+              summary: Redis memory use exceeds 95 percent of its configured limit
+              description: Under noeviction, redis://redis-2:6379 rejects writes at its limit, which fails session revocations and room publications. Raise maxmemory or shed retained history now.
+      - eval_time: 2m
+        alertname: MessengerRedisEvictions
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: MessengerRedisEvictions
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: redis://redis-2:6379
+            exp_annotations:
+              summary: Redis has evicted keys
+              description: redis://redis-2:6379 evicted keys. Evicted session revocation fences void the session cache guarantee and short history may disappear early. Restore noeviction, then turn off session cache reads and fills until fenced entries expire.
+
+  - name: Redis replication alerts name the broken link and ignore healthy replicas
+    interval: 1m
+    input_series:
+      - series: 'redis_instance_info{instance="redis://redis-1:6379",role="master",maxmemory_policy="noeviction"}'
+        values: '1x10'
+      - series: 'redis_instance_info{instance="redis://redis-2:6379",role="master",maxmemory_policy="noeviction"}'
+        values: '1x10'
+      - series: 'redis_instance_info{instance="redis://redis-4:6379",role="slave",maxmemory_policy="noeviction"}'
+        values: '1x10'
+      - series: 'redis_connected_slaves{instance="redis://redis-1:6379"}'
+        values: '1x10'
+      - series: 'redis_connected_slaves{instance="redis://redis-2:6379"}'
+        values: '0x10'
+      - series: 'redis_connected_slaves{instance="redis://redis-4:6379"}'
+        values: '0x10'
+      - series: 'redis_master_link_up{instance="redis://redis-4:6379",master_host="10.245.0.11",master_port="6379"}'
+        values: '1 0 0 0 0 0 0 0 0 0 0'
+      - series: 'redis_connected_slave_lag_seconds{instance="redis://redis-1:6379",slave_ip="10.245.0.14",slave_port="6379",slave_state="online"}'
+        values: '1 1 12 13 14 15 16 17 18 19 20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MessengerRedisReplicationLinkDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: redis://redis-4:6379
+              master_host: 10.245.0.11
+              master_port: '6379'
+            exp_annotations:
+              summary: A Redis replica lost its primary
+              description: redis://redis-4:6379 cannot replicate from 10.245.0.11. A failover of that primary would lose its slots. Check the primary and the replica's logs.
+      - eval_time: 3m
+        alertname: MessengerRedisPrimaryWithoutReplica
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: redis://redis-2:6379
+            exp_annotations:
+              summary: A Redis primary has no connected replica
+              description: redis://redis-2:6379 has no replica to promote. Restore the replica or rebalance replicas with redis-cli --cluster.
+      - eval_time: 3m
+        alertname: MessengerRedisReplicaLagging
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MessengerRedisReplicaLagging
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: redis://redis-1:6379
+              slave_ip: 10.245.0.14
+              slave_port: '6379'
+              slave_state: online
+            exp_annotations:
+              summary: A Redis replica has not acknowledged replication for over 10 seconds
+              description: The replica 10.245.0.14 of redis://redis-1:6379 is behind. A failover now would lose the unacknowledged writes. Check replica load and the network.
+
+  - name: Slow API Redis commands alert only above the traffic floor
+    interval: 1m
+    input_series:
+      - series: 'lettuce_command_completion_seconds_bucket{job="api",instance="api-1:8080",command="EVALSHA",remote="10.245.0.11:6379",le="0.1"}'
+        values: '0+0x15'
+      - series: 'lettuce_command_completion_seconds_bucket{job="api",instance="api-1:8080",command="EVALSHA",remote="10.245.0.11:6379",le="0.25"}'
+        values: '0+300x15'
+      - series: 'lettuce_command_completion_seconds_bucket{job="api",instance="api-1:8080",command="EVALSHA",remote="10.245.0.11:6379",le="+Inf"}'
+        values: '0+300x15'
+      - series: 'lettuce_command_completion_seconds_count{job="api",instance="api-1:8080",command="EVALSHA",remote="10.245.0.11:6379"}'
+        values: '0+300x15'
+      - series: 'lettuce_command_completion_seconds_bucket{job="outbox-publisher",instance="op-1:8082",command="EVALSHA",remote="10.245.0.11:6379",le="0.1"}'
+        values: '0+0x15'
+      - series: 'lettuce_command_completion_seconds_bucket{job="outbox-publisher",instance="op-1:8082",command="EVALSHA",remote="10.245.0.11:6379",le="+Inf"}'
+        values: '0+300x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MessengerApiRedisLatencyHigh
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: MessengerApiRedisLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: API Redis commands exceed 100 milliseconds at p99
+              description: The session cache operation budget defaults to 250 milliseconds, and timed-out lookups fall back to PostgreSQL. Compare server command latency, Redis CPU and API instance load on the Redis dashboard.
+
+  - name: Slow API Redis commands below the traffic floor stay quiet
+    interval: 1m
+    input_series:
+      - series: 'lettuce_command_completion_seconds_bucket{job="api",instance="api-1:8080",command="EVALSHA",remote="10.245.0.11:6379",le="0.1"}'
+        values: '0+0x15'
+      - series: 'lettuce_command_completion_seconds_bucket{job="api",instance="api-1:8080",command="EVALSHA",remote="10.245.0.11:6379",le="+Inf"}'
+        values: '0+30x15'
+      - series: 'lettuce_command_completion_seconds_count{job="api",instance="api-1:8080",command="EVALSHA",remote="10.245.0.11:6379"}'
+        values: '0+30x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MessengerApiRedisLatencyHigh
+        exp_alerts: []

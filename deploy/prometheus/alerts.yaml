@@ -286,33 +286,6 @@ groups:
           summary: PostgreSQL exporter cannot connect to the database
           description: Check PostgreSQL and the exporter credentials.
 
-      - alert: MessengerRedisUnavailable
-        expr: redis_up == 0
-        for: 1m
-        labels:
-          severity: critical
-        annotations:
-          summary: A Redis Cluster node is unavailable
-          description: Check Redis Cluster membership and replica promotion.
-
-      - alert: MessengerRedisMemoryHigh
-        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8 and redis_memory_max_bytes > 0
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: Redis memory use exceeds 80 percent of its configured limit
-          description: Inspect stream retention, evictions, and memory growth on {{ $labels.instance }}.
-
-      - alert: MessengerRedisClusterDegraded
-        expr: redis_cluster_state == 0 or redis_cluster_slots_fail > 0
-        for: 1m
-        labels:
-          severity: critical
-        annotations:
-          summary: Redis Cluster is degraded
-          description: A node reports failed slots or an unhealthy cluster state.
-
       - alert: MessengerRabbitAlarm
         expr: rabbitmq_alarms_memory_used_watermark > 0 or rabbitmq_alarms_free_disk_space_watermark > 0
         for: 1m
@@ -375,13 +348,105 @@ groups:
           summary: PostgreSQL queries are persistently waiting for locks
           description: Check transaction age, chat contention and the database wait panels. Query age includes time before the lock wait.
 
+  - name: messenger-redis
+    rules:
+      - alert: MessengerRedisUnavailable
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A Redis Cluster node is unavailable
+          description: Check Redis Cluster membership and replica promotion.
+
+      - alert: MessengerRedisClusterDegraded
+        expr: redis_cluster_state == 0 or redis_cluster_slots_fail > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Redis Cluster is degraded
+          description: A node reports failed slots or an unhealthy cluster state.
+
       - alert: MessengerRedisEvictions
-        expr: sum(increase(redis_evicted_keys_total[5m])) > 0
+        expr: sum by (instance) (increase(redis_evicted_keys_total[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Redis has evicted keys
+          description: "{{ $labels.instance }} evicted keys. Evicted session revocation fences void the session cache guarantee and short history may disappear early. Restore noeviction, then turn off session cache reads and fills until fenced entries expire."
+
+      - alert: MessengerRedisEvictionPolicyChanged
+        expr: redis_instance_info{maxmemory_policy!="noeviction"}
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A Redis node does not use the noeviction policy
+          description: "{{ $labels.instance }} uses {{ $labels.maxmemory_policy }}. Session revocation fences and admission state require noeviction. Restore the policy before memory reaches maxmemory."
+
+      - alert: MessengerRedisMemoryUnbounded
+        expr: redis_memory_max_bytes == 0
+        for: 5m
         labels:
           severity: warning
         annotations:
-          summary: Redis has evicted keys
-          description: Short history may disappear early and force SQL recovery.
+          summary: A Redis node has no configured memory limit
+          description: Configure a finite maxmemory budget and retain noeviction for shared admission state.
+
+      - alert: MessengerRedisMemoryHigh
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8 and redis_memory_max_bytes > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Redis memory use exceeds 80 percent of its configured limit
+          description: Inspect stream retention, evictions, and memory growth on {{ $labels.instance }}.
+
+      - alert: MessengerRedisMemoryCritical
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.95 and redis_memory_max_bytes > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Redis memory use exceeds 95 percent of its configured limit
+          description: Under noeviction, {{ $labels.instance }} rejects writes at its limit, which fails session revocations and room publications. Raise maxmemory or shed retained history now.
+
+      - alert: MessengerRedisReplicationLinkDown
+        expr: redis_master_link_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A Redis replica lost its primary
+          description: "{{ $labels.instance }} cannot replicate from {{ $labels.master_host }}. A failover of that primary would lose its slots. Check the primary and the replica's logs."
+
+      - alert: MessengerRedisPrimaryWithoutReplica
+        expr: redis_connected_slaves == 0 and on (instance) redis_instance_info{role="master"}
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: A Redis primary has no connected replica
+          description: "{{ $labels.instance }} has no replica to promote. Restore the replica or rebalance replicas with redis-cli --cluster."
+
+      - alert: MessengerRedisReplicaLagging
+        expr: redis_connected_slave_lag_seconds > 10
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: A Redis replica has not acknowledged replication for over 10 seconds
+          description: "The replica {{ $labels.slave_ip }} of {{ $labels.instance }} is behind. A failover now would lose the unacknowledged writes. Check replica load and the network."
+
+      - alert: MessengerApiRedisLatencyHigh
+        expr: histogram_quantile(0.99, sum by (le) (rate(lettuce_command_completion_seconds_bucket{job="api"}[5m]))) > 0.1 and sum(rate(lettuce_command_completion_seconds_count{job="api"}[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: API Redis commands exceed 100 milliseconds at p99
+          description: The session cache operation budget defaults to 250 milliseconds, and timed-out lookups fall back to PostgreSQL. Compare server command latency, Redis CPU and API instance load on the Redis dashboard.
 
   - name: messenger-telemetry
     rules:
@@ -413,13 +478,6 @@ groups:
         annotations:
           summary: Chat lock acquisition exceeds 100 milliseconds at p95
           description: Inspect hot chat traffic and transaction hold and completion duration.
-      - alert: MessengerRedisMemoryUnbounded
-        expr: redis_memory_max_bytes == 0
-        for: 5m
-        labels: {severity: warning}
-        annotations:
-          summary: A Redis node has no configured memory limit
-          description: Configure a finite maxmemory budget and retain noeviction for shared admission state.
       - alert: MessengerAlertDeliveryFailed
         expr: sum(increase(alertmanager_notifications_failed_total[5m])) > 0
         labels: {severity: warning}

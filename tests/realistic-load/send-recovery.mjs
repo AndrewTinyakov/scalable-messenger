@@ -44,7 +44,8 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   const signal = AbortSignal.any([state.signal, device.sendLifetime.signal]);
   check(!signal.aborted, 'socketClosed');
   const requestId = ulid();
-  const prepared = { ...payload };
+  const prepareReply = typeof payload === 'function' ? payload : null;
+  let prepared = prepareReply ? null : { ...payload };
   const group = state.roster.get(chatId)?.kind === 'GROUP';
   const lifecycles = new Map(expected.map(recipient => [recipient, group ? recipient.selection : recipient.connection]));
   const needsInitialSocket = !device.connected;
@@ -65,6 +66,10 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
     state.metrics.observe('send.initialSocketWait', now - started);
     check(!signal.aborted, 'socketClosed');
     socketWaitTimedOut = wait.aborted;
+  }
+  if (prepareReply && !socketWaitTimedOut && (!needsInitialSocket || performance.now() < deadline)) {
+    prepared = await prepareReply();
+    check(!signal.aborted, 'socketClosed');
   }
   const sent = performance.now();
   if (socketWaitTimedOut || ((startedDisconnected || needsInitialSocket) && sent >= deadline)) {

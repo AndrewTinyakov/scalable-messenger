@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Run } from './run.mjs';
+import { Device } from './device.mjs';
 import { Fault, Http, Measurements } from './transport.mjs';
 import { ulid } from '../support/fixtures.mjs';
 
@@ -376,4 +377,156 @@ test('foreground and reconnect force recent selected-chat state recovery', async
   device.sync = async (id, options) => { checks.push([id, options]); };
   for (const type of ['foreground', 'reconnect']) await state.perform({ type, actor: 0, device: 0, chat: 0 }, performance.now());
   assert.deepEqual(checks, [[chat, undefined], [chat, undefined]]);
+});
+
+test('a reply on another device excludes a message being hidden for the same account', async () => {
+  let started;
+  let release;
+  const deleting = new Promise(resolve => { started = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  const { state, chat, device } = fixture(async (_, path, method, body) => {
+    assert.equal(path, '/chats/' + chat + '/deletions');
+    started();
+    await blocked;
+    return { operationId: body.requestId, scope: 'SELF', target: 'MESSAGES' };
+  });
+  const secondDevice = new Device(state, { ...device.credentials }, device.actor);
+  const otherAccount = state.devices[1][0];
+  const visible = { id: ulid(), chatId: chat, messageVersion: '1' };
+  const hidden = { id: ulid(), chatId: chat, messageVersion: '1' };
+  for (const viewer of [device, secondDevice, otherAccount]) viewer.view(chat).messages = [visible, hidden];
+  state.byAction.set(1, Promise.resolve(hidden));
+  device.sync = async () => {};
+  device.refreshDirectory = async () => {};
+  const result = state.editOrDelete(device, { type: 'deleteSelf', reference: { send: 1 } }, chat, '/chats/' + chat);
+  await deleting;
+  try {
+    const reply = { type: 'send', reference: { back: 1 } };
+    assert.equal(await state.reference(reply, secondDevice, chat), visible);
+    assert.equal(await state.reference(reply, otherAccount, chat), hidden);
+  } finally {
+    release();
+    await result;
+  }
+});
+
+test('a deferred pins refresh is cancelled by logout and an active-session 401 still fails', async () => {
+  const requested = [];
+  const { state, chat, device } = fixture(async (_, path) => {
+    requested.push(path);
+    if (path !== '/auth/logout') throw new Fault('http401');
+  });
+  device.credentials.cookie = 'test-cookie';
+  device.selected = { id: chat };
+  device.onFrame({ type: 'pins_changed', chatId: chat });
+  await state.perform({ actor: 0, device: 0, chat: null, type: 'logout' }, performance.now());
+  await Promise.all(state.background);
+  assert.deepEqual(requested, ['/auth/logout']);
+  assert.deepEqual({ ...state.metrics.failures }, {});
+
+  const fresh = new Device(state, { cookie: 'fresh-cookie' }, 0);
+  fresh.selected = { id: chat };
+  fresh.onFrame({ type: 'pins_changed', chatId: chat });
+  await Promise.all(state.background);
+  assert.equal(state.metrics.failures['live.pins/http401'], 1);
+});
+
+test('rate-limit diagnostics identify the affected command without hiding the failure', () => {
+  const { state, device } = fixture();
+  device.onFrame({ type: 'error', code: 'RATE_LIMITED', command: 'watch_presence' });
+  device.onFrame({ type: 'error', code: 'RATE_LIMITED' });
+  assert.equal(state.metrics.counts['socket.rateLimited.watch_presence'], 1);
+  assert.equal(state.metrics.counts['socket.rateLimited.unknown'], 1);
+  assert.equal(state.metrics.failures['socket.server/RATE_LIMITED'], 2);
+});
+
+test('a failed logout leaves live pins refresh available on the existing session', async () => {
+  const requested = [];
+  const { state, chat, device } = fixture(async (_, path) => {
+    requested.push(path);
+    if (path === '/auth/logout') throw new Fault('network');
+  });
+  device.phase = 'open';
+  device.credentials.cookie = 'test-cookie';
+  device.selected = { id: chat };
+  await assert.rejects(state.perform({ actor: 0, device: 0, chat: null, type: 'logout' }, performance.now()), { code: 'network' });
+  device.onFrame({ type: 'pins_changed', chatId: chat });
+  await Promise.all(state.background);
+  assert.deepEqual(requested, ['/auth/logout', '/chats/' + chat + '/pins?limit=50']);
+});
+
+test('group subscription overload gets bounded browser-style retries and a terminal failure', async () => {
+  const { state, chat, device } = fixture();
+  const sent = [];
+  device.socket = { opened: true, ws: { readyState: 1 }, send: frame => sent.push(frame) };
+  device.random = () => 0;
+  device.selected = { id: chat, kind: 'GROUP' };
+  device.subscribe(device.selected);
+  const refused = { type: 'error', code: 'RATE_LIMITED', command: 'subscribe_many' };
+  device.onFrame(refused);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(sent.filter(frame => frame.type === 'subscribe_many').length, 2);
+  device.onFrame({ type: 'subscribed', chatId: chat });
+  device.finishGroupSubscription();
+  assert.equal(state.metrics.counts['socket.rateLimited.subscribe_many'], 1);
+  assert.equal(state.metrics.failures['socket.server/RATE_LIMITED'], undefined);
+
+  device.subscribe(device.selected);
+  for (let i = 0; i < 3; i++) {
+    device.onFrame(refused);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  device.onFrame(refused);
+  assert.equal(state.metrics.failures['socket.server/RATE_LIMITED'], 1);
+  assert.equal(sent.filter(frame => frame.type === 'subscribe_many').length, 6);
+});
+
+test('subscription refusals without a unique active owner still fail the gate', () => {
+  const { state, chat, device } = fixture();
+  device.socket = { opened: true, ws: { readyState: 1 }, send() {} };
+  device.selected = { id: ulid(), kind: 'DIRECT' };
+  device.subscribe(device.selected);
+  device.endSelection();
+  device.selected = { id: chat, kind: 'GROUP' };
+  device.subscribe(device.selected);
+  device.onFrame({ type: 'error', code: 'RATE_LIMITED', command: 'subscribe_many' });
+  device.onFrame({ type: 'subscribed', chatId: chat });
+  assert.equal(state.metrics.failures['socket.server/RATE_LIMITED'], 1);
+  assert.equal(state.metrics.counts['subscription.retries'], undefined);
+});
+
+test('a failed subscription retry write is recorded once', async () => {
+  const { state, chat, device } = fixture();
+  let attempted = 0;
+  device.socket = { opened: true, ws: { readyState: 1 }, send() {
+    if (++attempted === 2) throw new Fault('writerCapacity');
+  } };
+  device.random = () => 0;
+  device.selected = { id: chat, kind: 'GROUP' };
+  device.subscribe(device.selected);
+  device.onFrame({ type: 'error', code: 'RATE_LIMITED', command: 'subscribe_many' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  device.finishGroupSubscription();
+  assert.deepEqual({ ...state.metrics.failures }, { 'subscription.retryWrite/writerCapacity': 1 });
+});
+
+test('only a scheduled app close can interrupt login without failing the gate', async () => {
+  let reject;
+  const started = Promise.withResolvers();
+  const { state, device } = fixture(async () => {
+    started.resolve();
+    return new Promise((_, fail) => { reject = fail; });
+  });
+  const action = { id: 1, actor: 0, device: 0, chat: null, type: 'login' };
+  const loggingIn = state.dispatch(action, performance.now());
+  await started.promise;
+  await state.perform({ ...action, type: 'appClose' }, performance.now());
+  reject(new Fault('socketClosed'));
+  await loggingIn;
+  assert.equal(state.metrics.counts['login.interrupted'], 1);
+  assert.equal(state.failedActions, 0);
+
+  state.http.request = async () => { throw new Fault('socketClosed'); };
+  await state.dispatch(action, performance.now());
+  assert.equal(state.failedActions, 1);
 });

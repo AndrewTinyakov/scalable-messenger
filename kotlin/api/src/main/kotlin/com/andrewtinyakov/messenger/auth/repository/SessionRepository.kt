@@ -28,6 +28,11 @@ interface SessionRepository {
         now: OffsetDateTime,
     ): List<AuthenticatedSession>
 
+    fun findCacheableSessions(
+        sessionIds: Collection<SessionId>,
+        now: OffsetDateTime,
+    ): List<AuthenticatedSession>
+
     fun findUserSessions(
         userId: UserId,
         now: OffsetDateTime,

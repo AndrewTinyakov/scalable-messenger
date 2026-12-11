@@ -1207,6 +1207,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: Session cache unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/auth/register:
     post:
       tags:
@@ -1312,6 +1318,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: Session cache unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/auth/logout:
     post:
       tags:
@@ -1358,6 +1370,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: Session cache unavailable
           content:
             application/problem+json:
               schema:
@@ -2687,6 +2705,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: Session cache unavailable
           content:
             application/problem+json:
               schema:

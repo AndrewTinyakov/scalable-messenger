@@ -1,7 +1,13 @@
 package com.andrewtinyakov.messenger.auth.config
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources
+import org.springframework.boot.env.YamlPropertySourceLoader
+import org.springframework.core.io.ClassPathResource
 import java.time.Duration
 
 class AuthPropertiesTests {
@@ -15,4 +21,57 @@ class AuthPropertiesTests {
             AuthProperties(sessionRenewalInterval = Duration.ofSeconds(-1))
         }
     }
+
+    @Test
+    fun `a revocation fence outlives the cache TTL, clock skew and a backward clock step`() {
+        cacheProperties(ttl = Duration.ofSeconds(30), revocationFenceTtl = Duration.ofMillis(30500))
+        cacheProperties(ttl = Duration.ofSeconds(3), revocationFenceTtl = Duration.ofMillis(3500))
+        assertThrows(IllegalArgumentException::class.java) {
+            cacheProperties(ttl = Duration.ofSeconds(30), revocationFenceTtl = Duration.ofMillis(30499))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            cacheProperties(ttl = Duration.ofMillis(30001), revocationFenceTtl = Duration.ofSeconds(60))
+        }
+    }
+
+    @Test
+    fun `session cache jitter is a fraction below one and the breaker needs positive bounds`() {
+        cacheProperties(ttlJitter = 0.0)
+        cacheProperties(ttlJitter = 0.99)
+        for (jitter in listOf(-0.01, 1.0, Double.NaN)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                cacheProperties(ttlJitter = jitter)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SessionCacheCircuitBreakerProperties(failureThreshold = 0, coolDown = Duration.ofSeconds(5))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SessionCacheCircuitBreakerProperties(failureThreshold = 5, coolDown = Duration.ZERO)
+        }
+    }
+
+    @Test
+    fun `application defaults enable a 30 second jittered cache with a breaker`() {
+        val source = YamlPropertySourceLoader().load("application", ClassPathResource("application.yaml"))
+        val binder = Binder(ConfigurationPropertySources.from(source), PropertySourcesPlaceholdersResolver(source))
+        val properties = binder.bindOrCreate("messenger.auth.session-cache", SessionCacheProperties::class.java)
+
+        assertEquals(
+            cacheProperties(),
+            properties,
+        )
+    }
+
+    private fun cacheProperties(
+        ttl: Duration = Duration.ofSeconds(30),
+        ttlJitter: Double = 0.2,
+        revocationFenceTtl: Duration = Duration.ofSeconds(60),
+    ) = SessionCacheProperties(
+        ttl = ttl,
+        ttlJitter = ttlJitter,
+        redisTimeout = Duration.ofMillis(250),
+        revocationFenceTtl = revocationFenceTtl,
+        circuitBreaker = SessionCacheCircuitBreakerProperties(failureThreshold = 5, coolDown = Duration.ofSeconds(5)),
+    )
 }

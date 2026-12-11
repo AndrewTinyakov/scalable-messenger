@@ -23,6 +23,7 @@ jobs:
         options: --health-cmd "redis-cli ping" --health-interval 1s --health-retries 30
     env:
       REDIS_TEST_URL: redis://localhost:6379
+      SPRING_DATA_REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -37,6 +38,14 @@ jobs:
 
   kotlin-api-auth-and-infrastructure:
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 1s --health-retries 30
+    env:
+      REDIS_TEST_URL: redis://localhost:6379
+      SPRING_DATA_REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6

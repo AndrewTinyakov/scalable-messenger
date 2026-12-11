@@ -23,6 +23,13 @@ import org.springdoc.core.utils.SpringDocUtils
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
+private val SESSION_ENDING_OPERATIONS = setOf(
+    PathItem.HttpMethod.POST to "/v1/auth/logout",
+    PathItem.HttpMethod.POST to "/v1/auth/password",
+    PathItem.HttpMethod.DELETE to "/v1/auth/sessions/{sessionId}",
+    PathItem.HttpMethod.POST to "/v1/auth/sessions/revoke-others",
+)
+
 @Configuration
 class OpenApiConfig {
     init {
@@ -73,6 +80,9 @@ class OpenApiConfig {
                     }
                     operation.responses.addApiResponse("400", problem("Invalid request"))
                     operation.responses.addApiResponse("500", problem("Internal server error"))
+                    if (method to path in SESSION_ENDING_OPERATIONS) {
+                        operation.responses.addApiResponse("503", problem("Session cache unavailable"))
+                    }
                 }
         }
     }

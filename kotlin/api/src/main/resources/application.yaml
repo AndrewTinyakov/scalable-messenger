@@ -46,7 +46,19 @@ spring:
     enabled: true
   jooq:
     sql-dialect: postgres
+  data:
+    redis:
+      timeout: ${messenger.auth.session-cache.redis-timeout}
+      connect-timeout: ${messenger.auth.session-cache.redis-timeout}
+      lettuce:
+        cluster:
+          refresh:
+            period: 5s
+            dynamic-refresh-sources: false
 management:
+  health:
+    redis:
+      enabled: false
   metrics:
     distribution:
       slo:
@@ -87,6 +99,14 @@ messenger:
     ticket-secret: ${WS_TICKET_SECRET}
   auth:
     cookie-secure: ${SESSION_COOKIE_SECURE:true}
+    session-cache:
+      ttl: ${MESSENGER_SESSION_CACHE_TTL:30s}
+      ttl-jitter: ${MESSENGER_SESSION_CACHE_TTL_JITTER:0.2}
+      redis-timeout: ${MESSENGER_SESSION_CACHE_REDIS_TIMEOUT:250ms}
+      revocation-fence-ttl: ${MESSENGER_SESSION_CACHE_REVOCATION_FENCE_TTL:60s}
+      circuit-breaker:
+        failure-threshold: ${MESSENGER_SESSION_CACHE_BREAKER_FAILURE_THRESHOLD:5}
+        cool-down: ${MESSENGER_SESSION_CACHE_BREAKER_COOL_DOWN:5s}
     password:
       id-for-encode: pbkdf2-sha256-600000
       pbkdf2:

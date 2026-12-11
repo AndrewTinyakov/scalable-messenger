@@ -4,7 +4,7 @@ import com.andrewtinyakov.messenger.auth.model.AuthenticatedSession
 import com.andrewtinyakov.messenger.auth.model.SessionId
 import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.auth.model.isValidSessionId
-import com.andrewtinyakov.messenger.auth.repository.SessionRepository
+import com.andrewtinyakov.messenger.auth.service.SessionValidationService
 import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsRequest
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeChannelsResponse
@@ -53,7 +53,7 @@ private const val MAX_LAST_SEEN_SKEW_SECONDS = 60L
 
 @Component
 class ChatAuthorizationGrpcService(
-    private val sessionRepository: SessionRepository,
+    private val sessionValidation: SessionValidationService,
     private val clock: Clock,
     private val groupAuthorizationRepository: GroupAuthorizationRepository,
     private val presenceRepository: PresenceRepository,
@@ -112,7 +112,7 @@ class ChatAuthorizationGrpcService(
                 throw Status.INVALID_ARGUMENT.withDescription("Provide 1 to $MAX_SESSIONS_PER_REQUEST distinct session IDs")
                     .asRuntimeException()
             }
-            val sessions = sessionRepository.findSessions(sessionIds = ids.map(::SessionId), now = OffsetDateTime.now(clock))
+            val sessions = sessionValidation.findActive(ids.map(::SessionId))
             ValidateSessionsResponse.newBuilder().addAllSessions(
                 sessions.map {
                     it.toResponse()
@@ -273,7 +273,7 @@ class ChatAuthorizationGrpcService(
     private fun requireSession(
         value: String,
     ): AuthenticatedSession =
-        sessionRepository.findSession(sessionId = requireSessionId(value), now = OffsetDateTime.now(clock))
+        sessionValidation.findActive(requireSessionId(value))
             ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
 
     private fun requireGroupAuthorization(

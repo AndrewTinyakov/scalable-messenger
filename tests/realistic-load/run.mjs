@@ -21,6 +21,7 @@ export class Run {
   reads = new Map();
   readFrontiers = new Map();
   readWork = new Map();
+  openingChats = new WeakMap();
   readTimelines = new ReadTimelines();
   verificationMetrics = new Measurements();
   diagnostics = [];
@@ -152,7 +153,13 @@ export class Run {
   async reference(action, device, id) {
     const reference = action.reference?.send !== undefined && this.shard.count > 1 && !this.byAction.has(action.reference.send)
       ? { back: 1 } : action.reference;
-    const result = await resolveReference(reference, key => this.byAction.get(key), device.view(id).messages);
+    const recent = device.view(id).messages;
+    const candidates = action.type === 'send' && reference?.back !== undefined ? recent.filter(message => {
+      const mutation = this.mutations.get(message.id);
+      return !message.deletedAt && mutation?.kind !== 'EVERYONE' &&
+        (mutation?.kind !== 'SELF' || mutation.device.actor !== device.actor);
+    }) : recent;
+    const result = await resolveReference(reference, key => this.byAction.get(key), candidates);
     check(result && result.chatId === id, 'unresolvedReference');
     return result;
   }
@@ -313,8 +320,13 @@ export class Run {
     const id = action.chat === null ? null : this.manifest.chats[action.chat];
     const path = id && chatPath(id);
     const { type } = action;
-    const plannedChat = device.plannedChat;
     const { navigation, connection } = device;
+    const opening = this.openingChats.get(device);
+    if (type === 'read' && device.plannedChat?.id !== id && opening?.id === id) {
+      await opening.ready;
+      if (navigation !== device.navigation || connection !== device.connection) return;
+    }
+    const plannedChat = device.plannedChat;
     const socketSignal = device.socket?.signal;
     const lifetime = device.sendLifetime.signal;
     const startedDisconnected = !device.connected;
@@ -340,7 +352,15 @@ export class Run {
         this.metrics.observe('reconnect.caughtUp', performance.now() - due);
         return;
       }
-      case 'chatOpen': return device.openChat(() => this.knownChat(device, id), due);
+      case 'chatOpen': {
+        const opening = { id, ready: device.openChat(() => this.knownChat(device, id), due) };
+        this.openingChats.set(device, opening);
+        try {
+          return await opening.ready;
+        } finally {
+          if (this.openingChats.get(device) === opening) this.openingChats.delete(device);
+        }
+      }
       case 'chatRefresh': return device.refreshFeatures(plannedChat);
       case 'scroll': {
         const first = device.view(id).messages[0];
@@ -375,12 +395,11 @@ export class Run {
       }
       case 'read': return this.read(device, id, { navigation, connection, socketSignal });
       case 'send': {
-        const reply = action.reference && await this.reference(action, device, id);
         check(!lifetime.aborted, 'socketClosed');
-        return this.send(device, due, id, {
-          chatId: id, body: messageText(action.bytes, action.textSeed),
-          ...(reply ? { replyToMessageId: reply.id } : {}),
-        }, this.expected(id, action.actor), startedDisconnected, preWrite);
+        const payload = { chatId: id, body: messageText(action.bytes, action.textSeed) };
+        return this.send(device, due, id, action.reference ? async () => ({
+          ...payload, replyToMessageId: (await this.reference(action, device, id)).id,
+        }) : payload, this.expected(id, action.actor), startedDisconnected, preWrite);
       }
       case 'forward': return this.forward(device, due, plannedChat, action.source, { navigation, connection, lifetime, startedDisconnected, preWrite });
       case 'edit':
@@ -406,10 +425,20 @@ export class Run {
       case 'logout':
         device.cancelConnectionRecovery();
         return device.session(async () => {
-        await device.change('/auth/logout', 'POST');
-        delete device.credentials.cookie;
-        await device.close();
-      });
+          const pinLifetime = device.liveRefreshLifetime;
+          const appLifetime = device.sendLifetime;
+          pinLifetime.abort();
+          try {
+            await device.change('/auth/logout', 'POST');
+          } catch (error) {
+            if (!appLifetime.signal.aborted && device.liveRefreshLifetime === pinLifetime) {
+              device.liveRefreshLifetime = new AbortController();
+            }
+            throw error;
+          }
+          delete device.credentials.cookie;
+          await device.close();
+        });
       case 'login': {
         const revision = device.appRevision;
         return device.session(async () => {
@@ -428,6 +457,8 @@ export class Run {
     this.metrics.count('offered.' + action.type);
     this.metrics.count('offered.' + action.persona + '.' + action.type);
     const preWrite = confirmations.has(action.type) ? new PreWrite(this.metrics, action.type, due, started) : undefined;
+    const loginDevice = action.type === 'login' ? this.devices[action.actor][action.device] : null;
+    const appRevision = loginDevice?.appRevision;
     const task = this.perform(action, due, preWrite).then(result => {
       preWrite?.withoutWrite();
       this.metrics.observe('action.' + action.type, performance.now() - started);
@@ -436,6 +467,10 @@ export class Run {
       return result;
     }).catch(error => {
       preWrite?.withoutWrite(error);
+      if (loginDevice && error.code === 'socketClosed' && appRevision !== loginDevice.appRevision) {
+        this.metrics.count('login.interrupted');
+        return null;
+      }
       this.failedActions++;
       if (this.failedSamples.length < 30) this.failedSamples.push({ id: action.id, type: action.type, code: error instanceof Fault ? error.code : 'unexpected' });
       this.metrics.failure('action.' + action.type, error);
@@ -449,7 +484,10 @@ export class Run {
     this.trafficCutoff = performance.now();
     this.measurementCutoff = new Map(this.devices.flat().map(device => [device, { connection: device.connection, selection: device.selection }]));
     this.acceptingEvents = false;
-    for (const device of this.devices.flat()) device.socket?.presence?.finish();
+    for (const device of this.devices.flat()) {
+      device.socket?.presence?.finish();
+      device.finishGroupSubscription();
+    }
     this.metrics.freeze();
     await join(this.devices.flat().map(device => device.close()));
     while (this.background.size) await join([...this.background]);
@@ -522,7 +560,7 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
     !metrics.counts.lagExceeded && !correctness.missing && !correctness.pending &&
     !correctness.duplicates && !correctness.durableMismatches && !correctness.durableUnverified && !correctness.recipientsMissing && !correctness.readPropagationMissing;
   return {
-    format: 'messenger-realistic-load-report-v2', driverRevision: 12, profile: plan.profile.name, seed: plan.seed, shard,
+    format: 'messenger-realistic-load-report-v2', driverRevision: 13, profile: plan.profile.name, seed: plan.seed, shard,
     users: plan.population.length, durationMs: plan.profile.durationMs,
     population: Object.fromEntries(plan.profile.personas.map(persona =>
       [persona.name, plan.population.filter(user => user.persona === persona.name).length])),

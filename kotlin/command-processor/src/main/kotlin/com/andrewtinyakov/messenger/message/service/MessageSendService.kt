@@ -138,8 +138,11 @@ class MessageSendService(
         val sendable = firstAttempts.filter {
             requestRejections[it.key] == null
         }
-        val chat = lockChat(resolveChat(target, sendable), requests, window)
-        val context = inspectChat(chat, requests, sendable)
+        val context = if (firstAttempts.isEmpty()) {
+            SendChatContext.REPEATS_ONLY
+        } else {
+            inspectChat(lockChat(resolveChat(target, sendable), requests, window), requests, sendable)
+        }
         val decisions = decide(requests, priorResults, requestRejections, context)
         return recordDecisions(decisions, context)
     }

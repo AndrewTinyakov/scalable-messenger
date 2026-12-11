@@ -25,9 +25,9 @@ describe('send requests', () => {
     fixture.adapters.now = Date.now
     await fixture.requests.reconcile(true)
     await vi.advanceTimersByTimeAsync(1000)
-    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1)])
+    expect(fixture.sent).toEqual([])
     fixture.requests.saved(id(1), chatId, messageId)
-    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1), id(2)])
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(2)])
   })
 
   it('retries lost confirmations with the same ID, then holds the chat for Try again', async () => {
@@ -78,7 +78,7 @@ describe('send requests', () => {
     expect(fixture.sent.map((send) => send.body)).toEqual(['first'])
   })
 
-  it('holds unknown publication ahead of its successor and retries queued UNKNOWN after reconnect', async () => {
+  it('holds unknown publication ahead of its successor and polls queued UNKNOWN after reconnect', async () => {
     vi.useFakeTimers()
     const fixture = setup()
     fixture.adapters.now = Date.now
@@ -89,13 +89,89 @@ describe('send requests', () => {
     expect(fixture.sent.map((send) => send.body)).toEqual(['first', 'first'])
     fixture.requests.queued(id(1))
     fixture.requests.disconnected()
+    fixture.statuses.mockClear()
     await fixture.requests.reconcile(true)
-    await vi.advanceTimersByTimeAsync(75)
-    expect(fixture.sent.map((send) => send.body)).toEqual(['first', 'first', 'first'])
-    expect(fixture.sent.at(-1)?.requestId).toBe(id(1))
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fixture.sent.map((send) => send.body)).toEqual(['first', 'first'])
+    expect(fixture.statuses.mock.calls.map(([requestIds]) => requestIds)).toEqual([
+      [id(1), id(2)],
+      [id(1)],
+    ])
     fixture.requests.saved(id(1), chatId, messageId)
     await vi.advanceTimersByTimeAsync(75)
     expect(fixture.sent.at(-1)?.body).toBe('second')
+  })
+
+  it('polls a queued send with growing intervals instead of resending it on UNKNOWN', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    const start = Date.now()
+    const polledAt: number[] = []
+    fixture.statuses.mockImplementation(async (ids: string[]) => {
+      polledAt.push(Date.now() - start)
+      return ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } }))
+    })
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(120000)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1)])
+    expect([...new Set(polledAt)]).toEqual([10000, 30000, 60000, 90000, 120000])
+    expect(fixture.requests.list()[0].status).toBe('queued')
+  })
+
+  it('jitters queued polls within a fifth of the interval', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    fixture.adapters.random = () => 0
+    const start = Date.now()
+    const polledAt: number[] = []
+    fixture.statuses.mockImplementation(async (ids: string[]) => {
+      polledAt.push(Date.now() - start)
+      return ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } }))
+    })
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(60000)
+    expect([...new Set(polledAt)]).toEqual([10000, 26000, 50000])
+  })
+
+  it('keeps a queued send pending past the confirmation window and saves it when SQL does', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    fixture.statuses.mockImplementation(async (ids: string[]) =>
+      ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } })),
+    )
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.start(chatId, 'second')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(180000)
+    expect(fixture.requests.list().map((send) => send.status)).toEqual(['queued', 'sending'])
+    expect(fixture.sent.map((send) => send.body)).toEqual(['first'])
+    fixture.statuses.mockImplementation(async (ids: string[]) =>
+      ids.map((requestId) => ({
+        requestId,
+        result: { status: 'SAVED' as const, chatId, messageId, sequence: '7' },
+      })),
+    )
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(fixture.requests.list()[0].status).toBe('saved')
+    await vi.advanceTimersByTimeAsync(75)
+    expect(fixture.sent.map((send) => send.body)).toEqual(['first', 'second'])
+  })
+
+  it('still resends an unqueued send that the status lookup reports as UNKNOWN', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    fixture.statuses.mockImplementation(async (ids: string[]) =>
+      ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } })),
+    )
+    fixture.requests.start(chatId, 'first')
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1), id(1)])
   })
 
   it('keeps other chats moving when an active send is forgotten', async () => {
@@ -342,11 +418,20 @@ describe('send requests', () => {
     expect(storedSends(fixture.values)[0].status).toBe('rejected')
   })
 
-  it('retries a queued request with the same ID after reconnect', async () => {
+  it('polls a queued request after reconnect instead of resending it', async () => {
     const fixture = setup([pending(id(1), 'queued')])
     await fixture.requests.reconcile(true)
-    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1)])
-    expect(fixture.requests.list()[0].status).toBe('sending')
+    expect(fixture.sent).toEqual([])
+    expect(fixture.statuses).toHaveBeenCalledOnce()
+    expect(fixture.requests.list()[0].status).toBe('queued')
+  })
+
+  it('polls a queued request after a failed reconnect lookup instead of resending it', async () => {
+    const fixture = setup([pending(id(1), 'queued'), pending(id(2), 'retryable', resolvedChatId)])
+    fixture.statuses.mockRejectedValue(new TypeError('status unavailable'))
+    await fixture.requests.reconcile(true)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(2)])
+    expect(fixture.requests.list().map((send) => send.status)).toEqual(['queued', 'sending'])
   })
 
   it('keeps reconnect retry intent when a status poll is already in flight', async () => {

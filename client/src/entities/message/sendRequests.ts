@@ -62,6 +62,9 @@ const CONFIRMATION_CHECK_MS = 10000
 const CONFIRMATION_RECHECK_MS = 1000
 const CONFIRMATION_WINDOW_MS = 60000
 const CONFIRMATION_RESENDS = 3
+const QUEUED_POLL_STEP_MS = 10000
+const QUEUED_POLL_MAX_MS = 30000
+const QUEUED_POLL_JITTER = 0.2
 const SEND_STATUS_BATCH_SIZE = 100
 const PENDING_CONFIRMATION = 'Confirmation is still pending. Try again to check and resend safely.'
 
@@ -70,6 +73,7 @@ type Flight =
 
 interface ConfirmationCycle {
   resends: number
+  queuedPolls: number
   deadline: number
   uncertain: boolean
 }
@@ -665,7 +669,7 @@ export class SendRequests {
         this.track(head.requestId, now)
         this.flights.set(head.requestId, {
           phase: 'awaiting-result',
-          checkAt: now + CONFIRMATION_CHECK_MS,
+          checkAt: now + this.queuedPollDelay(head.requestId),
         })
         continue
       }
@@ -745,7 +749,16 @@ export class SendRequests {
     const later = this.adapters.now()
     for (const requestId of due) {
       if (this.flights.get(requestId)?.phase !== 'checking') continue
-      if (later >= (this.cycles.get(requestId)?.deadline ?? 0)) this.expire(requestId)
+      if (this.find(requestId)?.status === 'queued') {
+        const cycle = this.cycles.get(requestId)
+        if (cycle && outcome !== 'busy') cycle.queuedPolls += 1
+        this.flights.set(requestId, {
+          phase: 'awaiting-result',
+          checkAt:
+            later +
+            (outcome === 'busy' ? CONFIRMATION_RECHECK_MS : this.queuedPollDelay(requestId)),
+        })
+      } else if (later >= (this.cycles.get(requestId)?.deadline ?? 0)) this.expire(requestId)
       else
         this.flights.set(requestId, {
           phase: 'awaiting-result',
@@ -830,6 +843,7 @@ export class SendRequests {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return
     this.unverified.delete(requestId)
+    if (send.status === 'queued') return
     const flight = this.flights.get(requestId)
     if (flight?.phase === 'checking') {
       const cycle = this.cycles.get(requestId)
@@ -855,6 +869,14 @@ export class SendRequests {
     this.pump()
   }
 
+  private queuedPollDelay(requestId: string): number {
+    const polls = this.cycles.get(requestId)?.queuedPolls ?? 0
+    const base = Math.min(QUEUED_POLL_STEP_MS * (polls + 1), QUEUED_POLL_MAX_MS)
+    const jitter =
+      1 - QUEUED_POLL_JITTER + (this.adapters.random ?? Math.random)() * 2 * QUEUED_POLL_JITTER
+    return base * jitter
+  }
+
   private expire(requestId: string): void {
     this.flights.delete(requestId)
     this.cycles.delete(requestId)
@@ -873,6 +895,7 @@ export class SendRequests {
     if (!this.cycles.has(requestId))
       this.cycles.set(requestId, {
         resends: 0,
+        queuedPolls: 0,
         deadline: now + CONFIRMATION_WINDOW_MS,
         uncertain: false,
       })

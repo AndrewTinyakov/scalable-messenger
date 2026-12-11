@@ -4,6 +4,8 @@ Status: accepted.
 
 Use RabbitMQ quorum queues for send commands because Redis failover can lose an acknowledged write. Broker confirmation means queued. The SQL transaction makes the message, request result and outbox durable before the processor acknowledges the command. The extra broker hop buys durable acceptance. Partitioning spreads chats while one hot chat still has one ordering bottleneck.
 
+A client that saw Queued polls the request status with a capped, jittered backoff and never resends automatically, because the broker owns the request until it is Saved or Rejected. A resend would wait behind the original in the same partition and only cost a duplicate transaction. The processor decides a batch made only of repeated requests from their stored results without locking the chat row. [Client tests](../../client/src/entities/message/sendRequests.test.ts) · [Duplicate tests](../../kotlin/api/src/test/kotlin/com/andrewtinyakov/messenger/message/messaging/listener/SendMessageListenerIntegrationTests.kt)
+
 Ordered send envelopes reduce broker publishes during bursts while preserving individual request outcomes and conversation order through retry. [Envelope tests](../../kotlin/api/src/test/kotlin/com/andrewtinyakov/messenger/message/service/MessageSendEnvelopeTests.kt)
 
 Forward through the same send transaction so retries keep their guarantees and the sender's access is checked when the copy is saved. [Forward tests](../../kotlin/api/src/test/kotlin/com/andrewtinyakov/messenger/message/service/MessageForwardTests.kt)

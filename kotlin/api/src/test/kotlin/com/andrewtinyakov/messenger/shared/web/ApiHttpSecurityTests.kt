@@ -169,10 +169,21 @@ class ApiHttpSecurityTests
             val response = request("/api/v3/api-docs")
 
             assertEquals(200, response.statusCode())
-            val parameters = mapper.readTree(response.body()).path("paths").path("/v1/chats").path("get").path("parameters")
+            val document = mapper.readTree(response.body())
+            val parameters = document.path("paths").path("/v1/chats").path("get").path("parameters")
             assertFalse(
                 parameters.any {
                     it.path("name").stringValue() == "authenticatedSession"
+                },
+            )
+            val operations = document.path("paths").values()
+                .flatMap {
+                    it.values()
+                }
+            assertTrue(operations.isNotEmpty())
+            assertTrue(
+                operations.all {
+                    it.path("responses").path("503").path("content").has("application/problem+json")
                 },
             )
         }

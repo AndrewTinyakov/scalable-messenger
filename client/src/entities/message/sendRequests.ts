@@ -1,4 +1,5 @@
 import type { components } from '../../shared/api/generated/schema'
+import { reconciliationRetryDelay } from '../../shared/lib/retry'
 import { advanceSend, type ForwardSource, type PendingSend, type SendState } from './model'
 import {
   backOff,
@@ -53,7 +54,7 @@ export interface SendRequestAdapters {
   isConnected(): boolean
   createId(): string
   now(): number
-  random?(): number
+  random(): number
   onChange(sends: PendingSend[]): void
 }
 
@@ -522,7 +523,10 @@ export class SendRequests {
     if (!send || send.status !== 'sending' || !this.flights.has(requestId)) return
     this.flights.delete(requestId)
     if (!this.cycles.get(requestId)?.uncertain) this.cycles.delete(requestId)
-    this.backoffs.set(requestId, backOff(this.backoffs.get(requestId), this.adapters.now()))
+    this.backoffs.set(
+      requestId,
+      backOff(this.backoffs.get(requestId), this.adapters.now(), this.adapters.random),
+    )
     this.pump()
   }
 
@@ -808,10 +812,7 @@ export class SendRequests {
       this.reconciliation = {
         phase: 'backoff',
         failures,
-        until:
-          this.adapters.now() +
-          Math.min(30000 * 2 ** (failures - 1), 120000) *
-            (0.8 + (this.adapters.random ?? Math.random)() * 0.4),
+        until: this.adapters.now() + reconciliationRetryDelay(failures, this.adapters.random),
       }
       if (this.adapters.isConnected() && this.retryIntent > this.handledRetryIntent)
         this.resendUnverified(this.retryIntent)

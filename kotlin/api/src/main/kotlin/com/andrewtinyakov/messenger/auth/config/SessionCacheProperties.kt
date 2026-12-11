@@ -12,6 +12,7 @@ data class SessionCacheProperties(
     val ttlJitter: Double,
     val redisTimeout: Duration,
     val revocationFenceTtl: Duration,
+    val joinTimeout: Duration,
     val circuitBreaker: SessionCacheCircuitBreakerProperties,
 ) {
     init {
@@ -26,6 +27,9 @@ data class SessionCacheProperties(
         }
         require(redisTimeout > Duration.ZERO) {
             "Session cache Redis timeout must be positive"
+        }
+        require(joinTimeout > Duration.ZERO) {
+            "Session cache join timeout must be positive"
         }
     }
 }

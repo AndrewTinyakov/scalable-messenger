@@ -81,7 +81,9 @@ class SessionCache(
             SessionCacheOperation.FILL,
             Flux.fromIterable(fills)
                 .flatMap(::store)
-                .doOnNext(metrics::filled)
+                .doOnNext { reply ->
+                    metrics.filled(reply.outcome())
+                }
                 .then(Mono.just(true)),
         )
     }
@@ -127,12 +129,17 @@ class SessionCache(
 
     private fun store(
         fill: SessionFill,
-    ): Mono<SessionFillOutcome> = scripts.fill(
+    ): Mono<FillReply> = scripts.fill(
         keys = SessionCacheKeys.of(fill.session.sessionId),
         authority = fill.authority,
         deadline = fill.deadline,
         payload = codec.encode(CachedSession(fill.session, fill.deadline)),
     )
+
+    private fun FillReply.outcome(): SessionFillOutcome = when (this) {
+        FillReply.ACCEPTED -> SessionFillOutcome.ACCEPTED
+        FillReply.REJECTED -> SessionFillOutcome.REJECTED
+    }
 
     fun fenceRevokedSessions(
         sessionIds: Collection<SessionId>,

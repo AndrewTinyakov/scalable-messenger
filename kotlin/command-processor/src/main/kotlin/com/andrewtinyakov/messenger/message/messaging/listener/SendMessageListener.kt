@@ -2,11 +2,11 @@ package com.andrewtinyakov.messenger.message.messaging.listener
 
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageBatchCommandV1
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandDependencyFailure
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandKind
-import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyOutagePause
-import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyUnavailableException
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyPause
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.consumeMessage
-import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.isDependencyOutage
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.dependencyCondition
 import com.andrewtinyakov.messenger.infrastructure.messaging.monitoring.CommandMetrics
 import com.andrewtinyakov.messenger.infrastructure.messaging.rabbit.CommandTopology
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStage
@@ -34,7 +34,7 @@ class SendMessageListener(
     private val messageSendService: MessageSendService,
     private val sendBatchService: MessageSendBatchService,
     private val metrics: CommandMetrics,
-    private val outagePause: DependencyOutagePause,
+    private val dependencyPause: DependencyPause,
     mapper: ObjectMapper,
 ) {
     private val reader = mapper.readerFor(SendMessageCommandV1::class.java)
@@ -54,7 +54,7 @@ class SendMessageListener(
         }
         val deliveries = decodeDeliveries(messages, received, channel)
         val settled = mutableSetOf<Long>()
-        outagePause.runUntilAvailable(CommandKind.SEND, channel) {
+        dependencyPause.runUntilAvailable(CommandKind.SEND, channel) {
             processDeliveries(
                 deliveries.filterNot {
                     it.deliveryTag in settled
@@ -171,7 +171,7 @@ class SendMessageListener(
                 sendBatchService.process(envelope.commands)
             }
                 .onFailure { error ->
-                    if (error !is Exception || error.isDependencyOutage()) {
+                    if (error !is Exception || error.dependencyCondition() != null) {
                         throw error
                     }
                     logger.warn("Send envelope failed; resolving {} items in order", envelope.commands.size, error)
@@ -197,9 +197,10 @@ class SendMessageListener(
                 if (error !is Exception) {
                     throw error
                 }
-                if (error.isDependencyOutage()) {
-                    throw DependencyUnavailableException(error)
-                }
+                error.dependencyCondition()
+                    ?.let {
+                        throw CommandDependencyFailure(it, error)
+                    }
                 processIndividually(chunk, error, channel, settled)
                 return
             }
@@ -262,7 +263,7 @@ class SendMessageListener(
     fun onExhaustedCommand(
         message: Message,
         channel: Channel,
-    ) = outagePause.runUntilAvailable(CommandKind.DEAD_LETTER, channel) {
+    ) = dependencyPause.runUntilAvailable(CommandKind.DEAD_LETTER, channel) {
         consumeMessage(message = message, channel = channel, logger = logger, metrics = metrics, kind = CommandKind.DEAD_LETTER) {
             rejectExhausted(message)
         }

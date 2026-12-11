@@ -59,3 +59,5 @@ messenger:
       initial-delay: ${MESSENGER_DEPENDENCY_OUTAGE_INITIAL_DELAY:1s}
       max-delay: ${MESSENGER_DEPENDENCY_OUTAGE_MAX_DELAY:30s}
       jitter: ${MESSENGER_DEPENDENCY_OUTAGE_JITTER:0.2}
+    dependency-saturation:
+      pause: ${MESSENGER_DEPENDENCY_SATURATION_PAUSE:250ms}

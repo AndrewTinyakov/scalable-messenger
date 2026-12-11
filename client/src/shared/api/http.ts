@@ -1,6 +1,7 @@
 import type { DeleteScope, DeleteTarget } from '../../entities/message/historySnapshot'
 import type { Session } from '../../entities/session/model'
 import { runtimeConfig } from '../config/runtime'
+import { MAX_REQUEST_RETRY_AFTER_MS, requestRetryDelay } from '../lib/retry'
 import { isRecord } from '../lib/validation'
 import { decodeActiveSessions, decodeRevokedSessions } from './accountDecode'
 import {
@@ -207,15 +208,6 @@ async function attempt<T>(
   }
 }
 
-export function retryWait(
-  failures: number,
-  retryAfter: number,
-  random: () => number = Math.random,
-): number {
-  const base = Math.max(retryAfter, 500 * 2 ** failures)
-  return Math.min(30000, base + random() * (base / 2))
-}
-
 async function request<T>(
   path: string,
   decode: (value: unknown) => T,
@@ -240,7 +232,8 @@ async function request<T>(
         cause instanceof ApiError && Number.isFinite(cause.retryAfter)
           ? Math.max(0, cause.retryAfter)
           : 0
-      const delay = retryWait(failures, retryAfter)
+      if (retryAfter > MAX_REQUEST_RETRY_AFTER_MS) throw cause
+      const delay = requestRetryDelay(failures, retryAfter)
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           clearTimeout(timer)

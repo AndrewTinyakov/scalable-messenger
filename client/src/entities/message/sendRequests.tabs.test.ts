@@ -59,6 +59,7 @@ function device() {
       isConnected: () => true,
       createId: () => id(++nextId),
       now: () => (time += 1000),
+      random: () => 0.5,
       onChange: () => {},
       ...overrides,
     })

@@ -17,11 +17,19 @@ import java.sql.SQLException
 import java.sql.SQLTransientConnectionException
 import java.time.Duration
 
-class DependencyOutageTests {
+class DependencyConditionsTests {
     @Test
     fun `connection and server availability failures are outages`() {
         listOf(
-            CannotCreateTransactionException("Could not open JDBC Connection", SQLTransientConnectionException("pool timeout")),
+            CannotCreateTransactionException(
+                "Could not open JDBC Connection",
+                SQLTransientConnectionException(
+                    "pool - Connection is not available, request timed out after 300ms",
+                    "08001",
+                    0,
+                    PSQLException("Connection refused", PSQLState.CONNECTION_UNABLE_TO_CONNECT),
+                ),
+            ),
             CannotGetJdbcConnectionException("no connection"),
             DataAccessResourceFailureException("I/O error", PSQLException("connection lost", PSQLState.CONNECTION_FAILURE)),
             DataAccessException("terminated", SQLException("terminating connection due to administrator command", "57P01")),
@@ -35,7 +43,7 @@ class DependencyOutageTests {
                 },
         )
             .forEach {
-                assertThat(it.isDependencyOutage()).describedAs(it.toString()).isTrue()
+                assertThat(it.dependencyCondition()).describedAs(it.toString()).isEqualTo(DependencyCondition.UNAVAILABLE)
             }
     }
 
@@ -54,40 +62,68 @@ class DependencyOutageTests {
                 },
         )
             .forEach {
-                assertThat(it.isDependencyOutage()).describedAs(it.toString()).isFalse()
+                assertThat(it.dependencyCondition()).describedAs(it.toString()).isNull()
             }
     }
 
     @Test
-    fun `backoff doubles from its initial delay to its cap with bounded jitter`() {
-        val properties = DependencyOutageProperties(initialDelay = Duration.ofSeconds(1), maxDelay = Duration.ofSeconds(30), jitter = 0.2)
+    fun `pool acquisition and bouncer wait timeouts on a healthy database are saturation`() {
+        listOf(
+            CannotCreateTransactionException(
+                "Could not open JDBC Connection",
+                SQLTransientConnectionException("pool - Connection is not available, request timed out after 300ms"),
+            ),
+            CannotGetJdbcConnectionException(
+                "Failed to obtain JDBC Connection",
+                SQLTransientConnectionException("pool - Connection is not available, request timed out after 300ms"),
+            ),
+            DataAccessException("wait", PSQLException("ERROR: query_wait_timeout", PSQLState.PROTOCOL_VIOLATION)),
+        )
+            .forEach {
+                assertThat(it.dependencyCondition()).describedAs(it.toString()).isEqualTo(DependencyCondition.SATURATED)
+            }
+    }
 
+    @Test
+    fun `an unavailable server outranks saturation in the same failure`() {
+        val failure = DataAccessException("wait", PSQLException("ERROR: query_wait_timeout", PSQLState.PROTOCOL_VIOLATION))
+            .apply {
+                addSuppressed(PSQLException("connection lost", PSQLState.CONNECTION_FAILURE))
+            }
+
+        assertThat(failure.dependencyCondition()).isEqualTo(DependencyCondition.UNAVAILABLE)
+    }
+
+    @Test
+    fun `a closed pool is neither an outage nor saturation`() {
         assertThat(
-            (0..6).map {
-                properties.delay(it, 0.5).toSeconds()
-            },
-        ).containsExactly(1L, 2L, 4L, 8L, 16L, 30L, 30L)
-        assertThat(properties.delay(0, 0.0)).isEqualTo(Duration.ofMillis(800))
-        assertThat(properties.delay(0, 1.0)).isEqualTo(Duration.ofMillis(1200))
-        assertThat(properties.delay(5, 1.0)).isEqualTo(Duration.ofSeconds(30))
-        assertThat(properties.delay(Int.MAX_VALUE, 0.0)).isEqualTo(Duration.ofSeconds(24))
+            CannotCreateTransactionException("Could not open JDBC Connection", SQLException("HikariDataSource (pool) has been closed."))
+                .dependencyCondition(),
+        ).isNull()
     }
 
     @Test
     fun `outage settings bind with defaults and reject invalid values`() {
-        val runner = ApplicationContextRunner().withUserConfiguration(DependencyOutagePropertiesConfiguration::class.java)
+        val runner = ApplicationContextRunner().withUserConfiguration(DependencyPausePropertiesConfiguration::class.java)
         runner.run { context ->
             assertThat(context.getBean(DependencyOutageProperties::class.java)).isEqualTo(DependencyOutageProperties())
+            assertThat(context.getBean(DependencySaturationProperties::class.java)).isEqualTo(DependencySaturationProperties())
         }
-        runner.withPropertyValues("messenger.messaging.dependency-outage.initial-delay=250ms")
+        runner.withPropertyValues(
+            "messenger.messaging.dependency-outage.initial-delay=250ms",
+            "messenger.messaging.dependency-saturation.pause=400ms",
+        )
             .run { context ->
                 assertThat(context.getBean(DependencyOutageProperties::class.java).initialDelay).isEqualTo(Duration.ofMillis(250))
+                assertThat(context.getBean(DependencySaturationProperties::class.java).pause).isEqualTo(Duration.ofMillis(400))
             }
         listOf(
             "messenger.messaging.dependency-outage.initial-delay=0ms",
             "messenger.messaging.dependency-outage.max-delay=500ms",
             "messenger.messaging.dependency-outage.jitter=1",
             "messenger.messaging.dependency-outage.jitter=-0.1",
+            "messenger.messaging.dependency-saturation.pause=0ms",
+            "messenger.messaging.dependency-saturation.pause=6s",
         )
             .forEach {
                 runner.withPropertyValues(it)

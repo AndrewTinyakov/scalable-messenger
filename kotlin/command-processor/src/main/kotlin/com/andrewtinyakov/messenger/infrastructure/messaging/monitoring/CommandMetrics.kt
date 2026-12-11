@@ -5,6 +5,7 @@ import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.Command
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandConsumptionOutcome
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandKind
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandProcessingOutcome
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyCondition
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
@@ -66,6 +67,23 @@ class CommandMetrics(
                     .register(registry)
             }
     }
+    private val saturationPauses = CommandKind.entries.associateWith { kind ->
+        Counter.builder("messenger.command.dependency.saturation.pauses")
+            .description("Short consumer pauses taken instead of rejecting commands while a database pool or bouncer is saturated.")
+            .tags("kind", kind.metricValue)
+            .register(registry)
+    }
+    private val saturatedConsumers = CommandKind.entries.associateWith { kind ->
+        AtomicInteger()
+            .also { paused ->
+                Gauge.builder("messenger.command.dependency.saturated.consumers", paused) {
+                    it.get().toDouble()
+                }
+                    .description("Consumers currently paused while a database pool or bouncer is saturated.")
+                    .tags("kind", kind.metricValue)
+                    .register(registry)
+            }
+    }
     private val outages = CommandKind.entries.associateWith { kind ->
         Timer.builder("messenger.command.dependency.outage")
             .description("Time a consumer held its deliveries from the first dependency failure until processing resumed.")
@@ -100,10 +118,15 @@ class CommandMetrics(
 
     internal fun consumptionPaused(
         kind: CommandKind,
+        condition: DependencyCondition,
         pause: () -> Unit,
     ) {
-        pauses.getValue(kind).increment()
-        val paused = pausedConsumers.getValue(kind)
+        val (counter, consumers) = when (condition) {
+            DependencyCondition.UNAVAILABLE -> pauses to pausedConsumers
+            DependencyCondition.SATURATED -> saturationPauses to saturatedConsumers
+        }
+        counter.getValue(kind).increment()
+        val paused = consumers.getValue(kind)
         paused.incrementAndGet()
         try {
             pause()

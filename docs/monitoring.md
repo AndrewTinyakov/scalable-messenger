@@ -40,7 +40,7 @@ Keep Redis on `noeviction` and size `maxmemory` below container memory with head
 
 ## Redis
 
-The Messenger Redis dashboard covers cluster state, slots, roles, eviction policy, server and client command latency, memory, evictions, hit ratio, clients and replication. The session cache revocation guarantee assumes `noeviction`, one primary per slot and retained fences, so evictions, a policy other than `noeviction`, memory above 95 percent and a down replica link are critical alerts. [Session cache decision](adr/0008-session-validation-cache.md)
+The Messenger Redis dashboard covers cluster state, slots, roles, eviction policy, server and client command latency, memory, evictions, hit ratio, clients and replication. The session cache revocation guarantee assumes `noeviction`, one primary per slot and retained fences, so evictions, a policy other than `noeviction`, memory above 95 percent and a down replica link are critical alerts. Memory between 80 and 95 percent is a warning. [Session cache decision](adr/0008-session-validation-cache.md)
 
 The exporter reads `INFO`, cluster state and per-command latency statistics from each node. `redis_instance_info` carries `role` and `maxmemory_policy`. `redis_commands_latencies_usec_bucket` measures execution inside Redis and excludes the network.
 
@@ -67,7 +67,15 @@ max by (state) (max_over_time(messenger_outbox_backlog_state_rows{job="outbox-pu
 
 ## Session validation cache
 
-`messenger_auth_session_cache_lookups_total` counts validated sessions by `outcome`: `hit` came from Redis, `miss` read PostgreSQL, and `coalesced` joined another validation's in-flight PostgreSQL read. `messenger_auth_session_cache_fills_total` counts fills Redis `accepted` or `rejected`; rejections follow revocation fences, expired fill deadlines and primary changes. `messenger_auth_session_cache_redis_failures_total` counts failed or timed-out Redis calls by `operation` (`lookup`, `fill`, `eviction`, `fence`). Fence failures roll back the revocation. `messenger_auth_session_cache_breaker_opened_total` and `messenger_auth_session_cache_breaker_skipped_total` show when an instance stopped calling Redis and validated against PostgreSQL instead. [Cache decision](adr/0008-session-validation-cache.md)
+`messenger_auth_session_cache_lookups_total` counts validated sessions by `outcome`: `hit` came from Redis, `miss` read PostgreSQL, and `coalesced` joined another validation's in-flight PostgreSQL read. A validation fenced by a revocation never joins. `messenger_auth_session_cache_join_timeouts_total` counts coalesced validations that waited longer than `MESSENGER_SESSION_CACHE_JOIN_TIMEOUT` and read PostgreSQL themselves; a rising count means the shared reads are slow. `messenger_auth_session_cache_fills_total` counts fills Redis `accepted` or `rejected`; rejections follow revocation fences, expired fill deadlines and primary changes. `messenger_auth_session_cache_redis_failures_total` counts failed or timed-out Redis calls by `operation` (`lookup`, `fill`, `eviction`, `fence`). Fence failures roll back the revocation. `messenger_auth_session_cache_breaker_opened_total` and `messenger_auth_session_cache_breaker_skipped_total` show when an instance stopped calling Redis and validated against PostgreSQL instead.
+
+The Session cache row on the Redis dashboard plots these series. `MessengerSessionCacheBreakerOpened` fires when an instance's breaker opens. [Cache decision](adr/0008-session-validation-cache.md)
+
+## Command processor dependency pauses
+
+When PostgreSQL or another dependency is unavailable, a command consumer pauses and holds its deliveries instead of spending their delivery attempts. `messenger_command_dependency_paused_consumers` is the number of consumers paused now, by `kind`. `messenger_command_dependency_pauses_total` counts pauses taken, and `messenger_command_dependency_outage_seconds` (`_count`, `_sum`, `_max`) times each hold from the first failure until processing resumes. `messenger_command_consumed_total{outcome="dependency_unavailable"}` counts commands that failed on the unavailable dependency and were held instead of retried.
+
+The backend dashboard shows paused consumers next to the send transaction stages. `MessengerCommandConsumersPaused` is critical once any consumer stays paused for two minutes, because sends wait in their queues until the dependency recovers.
 
 ## Request-level capture
 

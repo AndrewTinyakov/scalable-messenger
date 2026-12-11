@@ -1,3 +1,4 @@
+import { sendRetryDelay, type Random } from '../../shared/lib/retry'
 import type { PendingSend } from './model'
 import { isUnresolved } from './sendStorage'
 
@@ -40,12 +41,13 @@ export function dispatchable(sends: PendingSend[]): PendingSend[] {
   return barrier < 0 ? unresolved : unresolved.slice(0, Math.max(barrier, 1))
 }
 
-export function backOff(previous: SendBackoff | undefined, now: number): SendBackoff {
+export function backOff(
+  previous: SendBackoff | undefined,
+  now: number,
+  random: Random,
+): SendBackoff {
   const failures = Math.min((previous?.failures ?? 0) + 1, MAX_SEND_FAILURES)
-  return {
-    failures,
-    notBefore: now + Math.min(500 * 2 ** failures, 30000) + Math.random() * 250,
-  }
+  return { failures, notBefore: now + sendRetryDelay(failures, random) }
 }
 
 function targetOf(send: PendingSend): string {

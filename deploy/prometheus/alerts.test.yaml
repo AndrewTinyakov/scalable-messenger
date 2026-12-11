@@ -362,6 +362,15 @@ tests:
             exp_annotations:
               summary: Redis memory use exceeds 95 percent of its configured limit
               description: Under noeviction, redis://redis-2:6379 rejects writes at its limit, which fails session revocations and room publications. Raise maxmemory or shed retained history now.
+      - eval_time: 10m
+        alertname: MessengerRedisMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: redis://redis-1:6379
+            exp_annotations:
+              summary: Redis memory use is between 80 and 95 percent of its configured limit
+              description: Inspect stream retention, evictions, and memory growth on redis://redis-1:6379.
       - eval_time: 2m
         alertname: MessengerRedisEvictions
         exp_alerts: []
@@ -471,4 +480,54 @@ tests:
     alert_rule_test:
       - eval_time: 10m
         alertname: MessengerApiRedisLatencyHigh
+        exp_alerts: []
+
+  - name: The session cache breaker alerts per API instance when it opens
+    interval: 1m
+    input_series:
+      - series: 'messenger_auth_session_cache_breaker_opened_total{job="api",instance="api-1:8080"}'
+        values: '0 0 0 1 1 1 1 1 1 1 1 1'
+      - series: 'messenger_auth_session_cache_breaker_opened_total{job="api",instance="api-2:8080"}'
+        values: '0x11'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MessengerSessionCacheBreakerOpened
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: MessengerSessionCacheBreakerOpened
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: api-1:8080
+            exp_annotations:
+              summary: The session cache circuit breaker opened on api-1:8080
+              description: Consecutive session cache Redis operations failed, so api-1:8080 validates sessions against PostgreSQL until a probe succeeds. Check session cache Redis failures and client command latency on the Redis dashboard, and PostgreSQL load from the extra validations.
+      - eval_time: 10m
+        alertname: MessengerSessionCacheBreakerOpened
+        exp_alerts: []
+
+  - name: Command consumers paused for a dependency alert only after two minutes
+    interval: 1m
+    input_series:
+      - series: 'messenger_command_dependency_paused_consumers{job="command-processor",instance="cp-1:8080",kind="send"}'
+        values: '0 1 1 0 1 1 1 1 0 0'
+      - series: 'messenger_command_dependency_paused_consumers{job="command-processor",instance="cp-2:8080",kind="send"}'
+        values: '0x9'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MessengerCommandConsumersPaused
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: MessengerCommandConsumersPaused
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MessengerCommandConsumersPaused
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Command consumers have held deliveries for a dependency outage for over two minutes
+              description: Sends wait in their queues without spending delivery attempts. Check PostgreSQL availability, the processor's connection pool and the paused consumers panel on the backend dashboard.
+      - eval_time: 9m
+        alertname: MessengerCommandConsumersPaused
         exp_alerts: []

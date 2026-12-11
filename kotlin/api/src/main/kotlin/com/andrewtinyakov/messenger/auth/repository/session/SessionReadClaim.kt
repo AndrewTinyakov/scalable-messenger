@@ -2,12 +2,15 @@ package com.andrewtinyakov.messenger.auth.repository.session
 
 import com.andrewtinyakov.messenger.auth.model.AuthenticatedSession
 import com.andrewtinyakov.messenger.auth.model.SessionId
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 internal class SessionReadClaim(
     val led: Map<SessionId, CompletableFuture<AuthenticatedSession?>>,
-    private val joined: List<CompletableFuture<AuthenticatedSession?>>,
+    private val joined: Map<SessionId, CompletableFuture<AuthenticatedSession?>>,
 ) {
     val leading: Set<SessionId>
         get() = led.keys
@@ -15,16 +18,27 @@ internal class SessionReadClaim(
     val joinedCount: Int
         get() = joined.size
 
-    fun awaitJoined(): List<AuthenticatedSession> = joined.mapNotNull { flight ->
-        runCatching {
-            flight.join()
-        }
-            .getOrElse { failure ->
-                throw if (failure is CompletionException) {
-                    failure.cause ?: failure
-                } else {
-                    failure
-                }
+    fun awaitJoined(
+        timeout: Duration,
+    ): JoinedReads {
+        val deadline = System.nanoTime() + timeout.toNanos()
+        val sessions = mutableListOf<AuthenticatedSession>()
+        val unanswered = mutableListOf<SessionId>()
+        joined.forEach { (sessionId, flight) ->
+            runCatching {
+                flight.get(maxOf(deadline - System.nanoTime(), 0), TimeUnit.NANOSECONDS)
             }
+                .onSuccess { session ->
+                    session?.let(sessions::add)
+                }
+                .onFailure { failure ->
+                    when (failure) {
+                        is TimeoutException -> unanswered += sessionId
+                        is ExecutionException -> throw failure.cause ?: failure
+                        else -> throw failure
+                    }
+                }
+        }
+        return JoinedReads(sessions, unanswered)
     }
 }

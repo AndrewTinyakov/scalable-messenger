@@ -256,6 +256,7 @@ describe('send requests', () => {
       isConnected: () => true,
       createId: () => id(1),
       now: () => Date.parse('2026-09-28T10:00:00Z'),
+      random: () => 0.5,
       onChange: () => {},
     })
     requests.open()

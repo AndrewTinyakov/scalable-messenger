@@ -163,10 +163,6 @@ services:
       - -c
       - wal_buffers=${POSTGRES_WAL_BUFFERS:-64MB}
       - -c
-      - commit_delay=${POSTGRES_COMMIT_DELAY_US:-500}
-      - -c
-      - commit_siblings=${POSTGRES_COMMIT_SIBLINGS:-5}
-      - -c
       - max_wal_size=${POSTGRES_MAX_WAL_SIZE:-4GB}
     environment:
       POSTGRES_DB: messenger

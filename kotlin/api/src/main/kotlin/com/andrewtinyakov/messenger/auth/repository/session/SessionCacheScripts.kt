@@ -1,6 +1,5 @@
 package com.andrewtinyakov.messenger.auth.repository.session
 
-import com.andrewtinyakov.messenger.auth.monitoring.SessionFillOutcome
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.data.redis.core.script.RedisScript
 import reactor.core.publisher.Mono
@@ -21,16 +20,16 @@ internal class SessionCacheScripts(
         authority: RedisAuthority,
         deadline: Instant,
         payload: String,
-    ): Mono<SessionFillOutcome> = redis.execute(
+    ): Mono<FillReply> = redis.execute(
         fillSessionScript,
         keys.scriptKeys,
         listOf(authority.value, deadline.toEpochMilli().toString(), payload),
     ).next()
         .map {
             if (it == FILL_ACCEPTED) {
-                SessionFillOutcome.ACCEPTED
+                FillReply.ACCEPTED
             } else {
-                SessionFillOutcome.REJECTED
+                FillReply.REJECTED
             }
         }
 

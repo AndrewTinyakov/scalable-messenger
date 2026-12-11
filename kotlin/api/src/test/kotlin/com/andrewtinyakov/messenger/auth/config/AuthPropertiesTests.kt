@@ -49,6 +49,11 @@ class AuthPropertiesTests {
         assertThrows(IllegalArgumentException::class.java) {
             SessionCacheCircuitBreakerProperties(failureThreshold = 5, coolDown = Duration.ZERO)
         }
+        for (joinTimeout in listOf(Duration.ZERO, Duration.ofMillis(-1))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                cacheProperties(joinTimeout = joinTimeout)
+            }
+        }
     }
 
     @Test
@@ -67,11 +72,13 @@ class AuthPropertiesTests {
         ttl: Duration = Duration.ofSeconds(30),
         ttlJitter: Double = 0.2,
         revocationFenceTtl: Duration = Duration.ofSeconds(60),
+        joinTimeout: Duration = Duration.ofSeconds(4),
     ) = SessionCacheProperties(
         ttl = ttl,
         ttlJitter = ttlJitter,
         redisTimeout = Duration.ofMillis(250),
         revocationFenceTtl = revocationFenceTtl,
+        joinTimeout = joinTimeout,
         circuitBreaker = SessionCacheCircuitBreakerProperties(failureThreshold = 5, coolDown = Duration.ofSeconds(5)),
     )
 }

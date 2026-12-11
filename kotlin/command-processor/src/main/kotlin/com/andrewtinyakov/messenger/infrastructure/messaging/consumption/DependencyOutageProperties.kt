@@ -20,18 +20,4 @@ data class DependencyOutageProperties(
             "Dependency outage jitter must be at least 0 and below 1"
         }
     }
-
-    fun delay(
-        attempt: Int,
-        sample: Double,
-    ): Duration {
-        val doublings = attempt.coerceIn(0, MAX_DOUBLINGS)
-        val base = initialDelay.multipliedBy(1L shl doublings).coerceAtMost(maxDelay)
-        val factor = 1.0 + jitter * (2.0 * sample.coerceIn(0.0, 1.0) - 1.0)
-        return Duration.ofNanos((base.toNanos() * factor).toLong()).coerceAtMost(maxDelay)
-    }
-
-    companion object {
-        private const val MAX_DOUBLINGS = 30
-    }
 }

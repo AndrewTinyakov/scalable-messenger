@@ -102,7 +102,7 @@ func (p *authorizationPool[T]) join(ctx context.Context, key authorizationKey, f
 	}
 	batch := p.collectingLocked(key.authorizationScope)
 	bytes := len(key.key) + len(key.session)
-	reserved := batch != nil && batch.includes(key.session)
+	reserved := batch != nil && batch.includesLocked(key.session)
 	if !reserved && !p.fitsLocked(bytes) {
 		return nil, errPresenceAuthorizationCapacity
 	}
@@ -219,7 +219,7 @@ func (p *authorizationPool[T]) release(batch *authorizationBatch[T]) {
 	close(batch.done)
 }
 
-func (b *authorizationBatch[T]) includes(session string) bool {
+func (b *authorizationBatch[T]) includesLocked(session string) bool {
 	_, ok := b.sessions[session]
 	return ok
 }

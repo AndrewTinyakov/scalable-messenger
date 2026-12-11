@@ -23,7 +23,7 @@ jobs:
         options: --health-cmd "redis-cli ping" --health-interval 1s --health-retries 30
       rabbitmq:
         image: rabbitmq:4.3.5-alpine
-        ports: ["5672:5672"]
+        ports: ["5672/tcp"]
         env:
           RABBITMQ_DEFAULT_USER: messenger
           RABBITMQ_DEFAULT_PASS: messenger
@@ -31,7 +31,6 @@ jobs:
     env:
       REDIS_TEST_URL: redis://localhost:6379
       SPRING_DATA_REDIS_URL: redis://localhost:6379
-      RABBITMQ_TEST_URL: amqp://messenger:messenger@localhost:5672
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -42,6 +41,8 @@ jobs:
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
       - name: Compile, lint and test Kotlin
+        env:
+          RABBITMQ_TEST_URL: amqp://messenger:messenger@localhost:${{ job.services.rabbitmq.ports['5672'] }}
         run: ./kotlin/gradlew -p kotlin --build-cache --parallel verifyKotlin -PapiTestShard=remaining
 
   kotlin-api-auth-and-infrastructure:

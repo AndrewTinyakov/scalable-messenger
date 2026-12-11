@@ -49,12 +49,7 @@ import java.util.concurrent.TimeUnit
 
 @SpringBootTest(
     classes = [ApiApplication::class],
-    properties = [
-        "spring.rabbitmq.dynamic=false",
-        "spring.rabbitmq.listener.simple.auto-startup=false",
-        "messenger.grpc.enabled=false",
-        "messenger.auth.session-cache.redis-timeout=1s",
-    ],
+    properties = ["spring.rabbitmq.dynamic=false", "spring.rabbitmq.listener.simple.auto-startup=false", "messenger.grpc.enabled=false"],
 )
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AuthenticationServiceTests

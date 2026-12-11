@@ -19,14 +19,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ChatAuthorization_AuthorizeChannels_FullMethodName  = "/messenger.authorization.v1.ChatAuthorization/AuthorizeChannels"
-	ChatAuthorization_ValidateSession_FullMethodName    = "/messenger.authorization.v1.ChatAuthorization/ValidateSession"
-	ChatAuthorization_ValidateSessions_FullMethodName   = "/messenger.authorization.v1.ChatAuthorization/ValidateSessions"
-	ChatAuthorization_AuthorizeGroup_FullMethodName     = "/messenger.authorization.v1.ChatAuthorization/AuthorizeGroup"
-	ChatAuthorization_AuthorizeGroups_FullMethodName    = "/messenger.authorization.v1.ChatAuthorization/AuthorizeGroups"
-	ChatAuthorization_PresenceVisibility_FullMethodName = "/messenger.authorization.v1.ChatAuthorization/PresenceVisibility"
-	ChatAuthorization_OnlineCountMembers_FullMethodName = "/messenger.authorization.v1.ChatAuthorization/OnlineCountMembers"
-	ChatAuthorization_RecordLastSeen_FullMethodName     = "/messenger.authorization.v1.ChatAuthorization/RecordLastSeen"
+	ChatAuthorization_AuthorizeChannels_FullMethodName       = "/messenger.authorization.v1.ChatAuthorization/AuthorizeChannels"
+	ChatAuthorization_ValidateSession_FullMethodName         = "/messenger.authorization.v1.ChatAuthorization/ValidateSession"
+	ChatAuthorization_ValidateSessions_FullMethodName        = "/messenger.authorization.v1.ChatAuthorization/ValidateSessions"
+	ChatAuthorization_AuthorizeGroup_FullMethodName          = "/messenger.authorization.v1.ChatAuthorization/AuthorizeGroup"
+	ChatAuthorization_AuthorizeGroups_FullMethodName         = "/messenger.authorization.v1.ChatAuthorization/AuthorizeGroups"
+	ChatAuthorization_PresenceVisibility_FullMethodName      = "/messenger.authorization.v1.ChatAuthorization/PresenceVisibility"
+	ChatAuthorization_OnlineCountMembers_FullMethodName      = "/messenger.authorization.v1.ChatAuthorization/OnlineCountMembers"
+	ChatAuthorization_BatchOnlineCountMembers_FullMethodName = "/messenger.authorization.v1.ChatAuthorization/BatchOnlineCountMembers"
+	ChatAuthorization_RecordLastSeen_FullMethodName          = "/messenger.authorization.v1.ChatAuthorization/RecordLastSeen"
 )
 
 // ChatAuthorizationClient is the client API for ChatAuthorization service.
@@ -40,6 +41,7 @@ type ChatAuthorizationClient interface {
 	AuthorizeGroups(ctx context.Context, in *AuthorizeGroupsRequest, opts ...grpc.CallOption) (*AuthorizeGroupsResponse, error)
 	PresenceVisibility(ctx context.Context, in *PresenceVisibilityRequest, opts ...grpc.CallOption) (*PresenceVisibilityResponse, error)
 	OnlineCountMembers(ctx context.Context, in *OnlineCountMembersRequest, opts ...grpc.CallOption) (*OnlineCountMembersResponse, error)
+	BatchOnlineCountMembers(ctx context.Context, in *BatchOnlineCountMembersRequest, opts ...grpc.CallOption) (*BatchOnlineCountMembersResponse, error)
 	RecordLastSeen(ctx context.Context, in *RecordLastSeenRequest, opts ...grpc.CallOption) (*RecordLastSeenResponse, error)
 }
 
@@ -121,6 +123,16 @@ func (c *chatAuthorizationClient) OnlineCountMembers(ctx context.Context, in *On
 	return out, nil
 }
 
+func (c *chatAuthorizationClient) BatchOnlineCountMembers(ctx context.Context, in *BatchOnlineCountMembersRequest, opts ...grpc.CallOption) (*BatchOnlineCountMembersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchOnlineCountMembersResponse)
+	err := c.cc.Invoke(ctx, ChatAuthorization_BatchOnlineCountMembers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *chatAuthorizationClient) RecordLastSeen(ctx context.Context, in *RecordLastSeenRequest, opts ...grpc.CallOption) (*RecordLastSeenResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RecordLastSeenResponse)
@@ -142,6 +154,7 @@ type ChatAuthorizationServer interface {
 	AuthorizeGroups(context.Context, *AuthorizeGroupsRequest) (*AuthorizeGroupsResponse, error)
 	PresenceVisibility(context.Context, *PresenceVisibilityRequest) (*PresenceVisibilityResponse, error)
 	OnlineCountMembers(context.Context, *OnlineCountMembersRequest) (*OnlineCountMembersResponse, error)
+	BatchOnlineCountMembers(context.Context, *BatchOnlineCountMembersRequest) (*BatchOnlineCountMembersResponse, error)
 	RecordLastSeen(context.Context, *RecordLastSeenRequest) (*RecordLastSeenResponse, error)
 	mustEmbedUnimplementedChatAuthorizationServer()
 }
@@ -173,6 +186,9 @@ func (UnimplementedChatAuthorizationServer) PresenceVisibility(context.Context, 
 }
 func (UnimplementedChatAuthorizationServer) OnlineCountMembers(context.Context, *OnlineCountMembersRequest) (*OnlineCountMembersResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method OnlineCountMembers not implemented")
+}
+func (UnimplementedChatAuthorizationServer) BatchOnlineCountMembers(context.Context, *BatchOnlineCountMembersRequest) (*BatchOnlineCountMembersResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method BatchOnlineCountMembers not implemented")
 }
 func (UnimplementedChatAuthorizationServer) RecordLastSeen(context.Context, *RecordLastSeenRequest) (*RecordLastSeenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RecordLastSeen not implemented")
@@ -324,6 +340,24 @@ func _ChatAuthorization_OnlineCountMembers_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ChatAuthorization_BatchOnlineCountMembers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BatchOnlineCountMembersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ChatAuthorizationServer).BatchOnlineCountMembers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ChatAuthorization_BatchOnlineCountMembers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ChatAuthorizationServer).BatchOnlineCountMembers(ctx, req.(*BatchOnlineCountMembersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ChatAuthorization_RecordLastSeen_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RecordLastSeenRequest)
 	if err := dec(in); err != nil {
@@ -376,6 +410,10 @@ var ChatAuthorization_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OnlineCountMembers",
 			Handler:    _ChatAuthorization_OnlineCountMembers_Handler,
+		},
+		{
+			MethodName: "BatchOnlineCountMembers",
+			Handler:    _ChatAuthorization_BatchOnlineCountMembers_Handler,
 		},
 		{
 			MethodName: "RecordLastSeen",

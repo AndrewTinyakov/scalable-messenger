@@ -16,7 +16,7 @@ interface PresenceRepository {
     ): List<PresenceVisibility>?
 
     fun onlineCountMembers(
-        sessionId: SessionId,
+        sessionIds: List<SessionId>,
         chatId: ChatId,
         limit: Int,
         now: OffsetDateTime,

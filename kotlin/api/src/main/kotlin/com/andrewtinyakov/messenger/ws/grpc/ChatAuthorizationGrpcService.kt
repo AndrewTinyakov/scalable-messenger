@@ -12,6 +12,8 @@ import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupRequest
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupResponse
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupsRequest
 import com.andrewtinyakov.messenger.generated.grpc.AuthorizeGroupsResponse
+import com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest
+import com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse
 import com.andrewtinyakov.messenger.generated.grpc.ChatAuthorizationGrpc
 import com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersRequest
 import com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersResponse
@@ -183,20 +185,51 @@ class ChatAuthorizationGrpcService(
         responseObserver: StreamObserver<OnlineCountMembersResponse>,
     ) =
         respond(responseObserver) {
-            if (request.limit !in 1..OnlineCountMembers.MAX_MEMBERS) {
-                throw Status.INVALID_ARGUMENT.withDescription("Limit must be 1 to ${OnlineCountMembers.MAX_MEMBERS}").asRuntimeException()
-            }
-            val members = presenceRepository.onlineCountMembers(
-                requireSessionId(request.sessionId),
-                requireChatId(request.chatId),
-                request.limit,
-                OffsetDateTime.now(clock),
+            val limit = requireOnlineCountLimit(request.limit)
+            val members = findOnlineCountMembers(
+                listOf(requireSessionId(request.sessionId)),
+                request.chatId,
+                limit,
             ) ?: throw Status.PERMISSION_DENIED.withDescription("Online count access denied").asRuntimeException()
-            OnlineCountMembersResponse.newBuilder()
-                .setMemberCount(members.memberCount)
-                .addAllMemberIds(members.memberIds.map(UserId::value))
-                .build()
+            members.toResponse()
         }
+
+    override fun batchOnlineCountMembers(
+        request: BatchOnlineCountMembersRequest,
+        responseObserver: StreamObserver<BatchOnlineCountMembersResponse>,
+    ) = respond(responseObserver) {
+        val ids = request.sessionIdsList
+        if (ids.size !in 1..OnlineCountMembers.MAX_SESSIONS || ids.size != ids.toSet().size || !ids.all(::isValidSessionId)) {
+            throw Status.INVALID_ARGUMENT.withDescription("Provide 1 to ${OnlineCountMembers.MAX_SESSIONS} distinct session IDs")
+                .asRuntimeException()
+        }
+        val members = findOnlineCountMembers(ids.map(::SessionId), request.chatId, requireOnlineCountLimit(request.limit))
+            ?: return@respond BatchOnlineCountMembersResponse.getDefaultInstance()
+        BatchOnlineCountMembersResponse.newBuilder()
+            .addAllAuthorizedSessionIds(members.authorizedSessions.map(SessionId::value))
+            .setRoster(members.toResponse())
+            .build()
+    }
+
+    private fun findOnlineCountMembers(
+        sessions: List<SessionId>,
+        chatId: String,
+        limit: Int,
+    ): OnlineCountMembers? = presenceRepository.onlineCountMembers(sessions, requireChatId(chatId), limit, OffsetDateTime.now(clock))
+
+    private fun requireOnlineCountLimit(
+        limit: Int,
+    ): Int {
+        if (limit !in 1..OnlineCountMembers.MAX_MEMBERS) {
+            throw Status.INVALID_ARGUMENT.withDescription("Limit must be 1 to ${OnlineCountMembers.MAX_MEMBERS}").asRuntimeException()
+        }
+        return limit
+    }
+
+    private fun OnlineCountMembers.toResponse(): OnlineCountMembersResponse = OnlineCountMembersResponse.newBuilder()
+        .setMemberCount(memberCount)
+        .addAllMemberIds(memberIds.map(UserId::value))
+        .build()
 
     override fun recordLastSeen(
         request: RecordLastSeenRequest,

@@ -8,6 +8,7 @@ type revocation struct {
 
 func (h *Hub) revoke(ids []string) {
 	h.mu.Lock()
+	h.authEpoch++
 	now := time.Now()
 	affected := make(map[*watch]map[string]*grant)
 	counts := make(map[*watch]struct{})

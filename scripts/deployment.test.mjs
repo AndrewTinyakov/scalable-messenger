@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { parse } from 'yaml'
 
 const root = resolve(import.meta.dirname, '..')
 function temporary(action) {
@@ -125,6 +126,35 @@ test('PgBouncer keeps HTTP, gRPC and worker pool sizes independent', () => tempo
   assert.match(config, /^messenger_publisher = pool_size=20$/m)
   assert.doesNotMatch(config, /^messenger_api\s*=/m)
 }))
+
+function postgresSettings(service) {
+  const command = parse(readFileSync(resolve(root, 'compose.yaml'), 'utf8'), { merge: true }).services[service].command
+  const settings = new Map()
+  command.forEach((argument, index) => {
+    if (command[index - 1] !== '-c') return
+    const [name, ...value] = argument.split('=')
+    settings.set(name, value.join('='))
+  })
+  return settings
+}
+
+test('PostgreSQL keeps durable commits and exposes WAL contention tunables with defaults', () => {
+  const primary = postgresSettings('postgres')
+  assert.equal(primary.get('fsync'), 'on')
+  assert.equal(primary.get('synchronous_commit'), 'on')
+  assert.equal(primary.get('shared_buffers'), '${POSTGRES_SHARED_BUFFERS:-1GB}')
+  assert.equal(primary.get('effective_cache_size'), '${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}')
+  assert.equal(primary.get('wal_buffers'), '${POSTGRES_WAL_BUFFERS:-64MB}')
+  assert.equal(primary.get('commit_delay'), '${POSTGRES_COMMIT_DELAY_US:-500}')
+  assert.equal(primary.get('commit_siblings'), '${POSTGRES_COMMIT_SIBLINGS:-5}')
+  assert.equal(primary.get('max_wal_size'), '${POSTGRES_MAX_WAL_SIZE:-4GB}')
+  for (const replica of ['postgres-replica-1', 'postgres-replica-2']) {
+    const settings = postgresSettings(replica)
+    for (const name of ['shared_buffers', 'effective_cache_size', 'max_wal_size']) {
+      assert.equal(settings.get(name), primary.get(name), `${replica} ${name}`)
+    }
+  }
+})
 
 test('development secrets persist across runs, preserve existing values and use restricted files', () => temporary((directory) => {
   const original = `WS_TICKET_SECRET=${'a'.repeat(64)}\nMESSENGER_API_PORT=18881\n`

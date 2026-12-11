@@ -97,53 +97,70 @@ class OutboxPublicationWorker(
     private fun claim(
         publications: RoomPublications,
     ) {
-        var trigger = OutboxClaimTrigger.STARTED
-        var idleWait = Duration.ZERO
+        var next = NextClaim.STARTED
         while (running) {
-            runCatching {
-                var filled: Boolean
-                do {
-                    wakeup.clear()
-                    filled = outboxPublicationService.publishBatch(trigger, idleWait, publications).filled
-                    trigger = OutboxClaimTrigger.CONTINUED
-                    idleWait = Duration.ZERO
-                } while (running && filled)
+            next = runCatching {
+                val drained = publishWhileFilled(next, publications)
                 if (running) {
-                    val started = System.nanoTime()
-                    trigger = if (wakeup.await(properties.pollInterval)) {
-                        OutboxClaimTrigger.NOTIFIED
-                    } else {
-                        OutboxClaimTrigger.POLL
-                    }
-                    idleWait = Duration.ofNanos(System.nanoTime() - started)
+                    awaitWakeup()
+                } else {
+                    drained
                 }
             }
-                .onFailure { error ->
-                    if (error is InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        return
-                    }
-                    if (error !is Exception) {
-                        throw error
-                    }
-                    if (!running) {
-                        return
-                    }
-                    logger.error("Outbox claim failed", error)
-                    runCatching {
-                        val started = System.nanoTime()
-                        Thread.sleep(properties.pollInterval)
-                        idleWait = Duration.ofNanos(System.nanoTime() - started)
-                        trigger = OutboxClaimTrigger.RETRY
-                    }
-                        .onFailure { retryError ->
-                            if (retryError !is InterruptedException) {
-                                throw retryError
-                            }
-                            Thread.currentThread().interrupt()
-                            return
-                        }
+                .getOrElse { error ->
+                    retryAfterFailure(error) ?: return
                 }
         }
+    }
+
+    private fun publishWhileFilled(
+        first: NextClaim,
+        publications: RoomPublications,
+    ): NextClaim {
+        var next = first
+        do {
+            wakeup.clear()
+            val filled = outboxPublicationService.publishBatch(next.trigger, next.idleWait, publications).filled
+            next = NextClaim.CONTINUED
+        } while (running && filled)
+        return next
+    }
+
+    private fun awaitWakeup(): NextClaim {
+        val started = System.nanoTime()
+        val trigger = if (wakeup.await(properties.pollInterval)) {
+            OutboxClaimTrigger.NOTIFIED
+        } else {
+            OutboxClaimTrigger.POLL
+        }
+        return NextClaim(trigger, Duration.ofNanos(System.nanoTime() - started))
+    }
+
+    private fun retryAfterFailure(
+        error: Throwable,
+    ): NextClaim? {
+        if (error is InterruptedException) {
+            Thread.currentThread().interrupt()
+            return null
+        }
+        if (error !is Exception) {
+            throw error
+        }
+        if (!running) {
+            return null
+        }
+        logger.error("Outbox claim failed", error)
+        val started = System.nanoTime()
+        return runCatching {
+            Thread.sleep(properties.pollInterval)
+            NextClaim(OutboxClaimTrigger.RETRY, Duration.ofNanos(System.nanoTime() - started))
+        }
+            .getOrElse { retryError ->
+                if (retryError !is InterruptedException) {
+                    throw retryError
+                }
+                Thread.currentThread().interrupt()
+                null
+            }
     }
 }

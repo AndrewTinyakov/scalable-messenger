@@ -50,26 +50,30 @@ func (h *Hub) fetchOnlineRosters(ctx context.Context, sessions []string, chatID 
 		return map[string]rosterAuthorization{session: h.fetchOnlineRoster(ctx, session, chatID, limit)}, nil
 	}
 	rosters, err := h.auth.BatchOnlineCountMembers(ctx, sessions, chatID, limit)
-	results := make(map[string]rosterAuthorization, len(sessions))
-	if !errors.Is(err, grpcauth.ErrOnlineCountBatchUnsupported) {
-		for session, roster := range rosters {
-			results[session] = rosterAuthorization{OnlineCountRoster: roster}
-		}
-		return results, err
+	if errors.Is(err, grpcauth.ErrOnlineCountBatchUnsupported) {
+		return h.fetchOnlineRostersIndividually(ctx, sessions, chatID, limit), nil
 	}
+	results := make(map[string]rosterAuthorization, len(sessions))
+	for session, roster := range rosters {
+		results[session] = rosterAuthorization{OnlineCountRoster: roster}
+	}
+	return results, err
+}
 
-	legacy := make([]rosterAuthorization, len(sessions))
+func (h *Hub) fetchOnlineRostersIndividually(ctx context.Context, sessions []string, chatID string, limit int) map[string]rosterAuthorization {
+	rosters := make([]rosterAuthorization, len(sessions))
 	var lookups sync.WaitGroup
 	for i, session := range sessions {
 		lookups.Go(func() {
-			legacy[i] = h.fetchOnlineRoster(ctx, session, chatID, limit)
+			rosters[i] = h.fetchOnlineRoster(ctx, session, chatID, limit)
 		})
 	}
 	lookups.Wait()
+	results := make(map[string]rosterAuthorization, len(sessions))
 	for i, session := range sessions {
-		results[session] = legacy[i]
+		results[session] = rosters[i]
 	}
-	return results, nil
+	return results
 }
 
 func (h *Hub) fetchOnlineRoster(ctx context.Context, session, chatID string, limit int) rosterAuthorization {

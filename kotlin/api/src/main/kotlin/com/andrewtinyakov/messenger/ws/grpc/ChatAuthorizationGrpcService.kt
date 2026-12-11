@@ -107,12 +107,7 @@ class ChatAuthorizationGrpcService(
         responseObserver: StreamObserver<ValidateSessionsResponse>,
     ) =
         respond(responseObserver) {
-            val ids = request.sessionIdsList
-            if (ids.size !in 1..MAX_SESSIONS_PER_REQUEST || ids.size != ids.toSet().size || !ids.all(::isValidSessionId)) {
-                throw Status.INVALID_ARGUMENT.withDescription("Provide 1 to $MAX_SESSIONS_PER_REQUEST distinct session IDs")
-                    .asRuntimeException()
-            }
-            val sessions = sessionValidation.findActive(ids.map(::SessionId))
+            val sessions = sessionValidation.findActive(requireSessionIds(request.sessionIdsList, MAX_SESSIONS_PER_REQUEST))
             ValidateSessionsResponse.newBuilder().addAllSessions(
                 sessions.map {
                     it.toResponse()
@@ -198,12 +193,8 @@ class ChatAuthorizationGrpcService(
         request: BatchOnlineCountMembersRequest,
         responseObserver: StreamObserver<BatchOnlineCountMembersResponse>,
     ) = respond(responseObserver) {
-        val ids = request.sessionIdsList
-        if (ids.size !in 1..OnlineCountMembers.MAX_SESSIONS || ids.size != ids.toSet().size || !ids.all(::isValidSessionId)) {
-            throw Status.INVALID_ARGUMENT.withDescription("Provide 1 to ${OnlineCountMembers.MAX_SESSIONS} distinct session IDs")
-                .asRuntimeException()
-        }
-        val members = findOnlineCountMembers(ids.map(::SessionId), request.chatId, requireOnlineCountLimit(request.limit))
+        val sessions = requireSessionIds(request.sessionIdsList, OnlineCountMembers.MAX_SESSIONS)
+        val members = findOnlineCountMembers(sessions, request.chatId, requireOnlineCountLimit(request.limit))
             ?: return@respond BatchOnlineCountMembersResponse.getDefaultInstance()
         BatchOnlineCountMembersResponse.newBuilder()
             .addAllAuthorizedSessionIds(members.authorizedSessions.map(SessionId::value))
@@ -290,6 +281,16 @@ class ChatAuthorizationGrpcService(
             throw Status.UNAUTHENTICATED.withDescription("Invalid session ID").asRuntimeException()
         }
         return SessionId(value)
+    }
+
+    private fun requireSessionIds(
+        values: List<String>,
+        max: Int,
+    ): List<SessionId> {
+        if (values.size !in 1..max || values.size != values.toSet().size || !values.all(::isValidSessionId)) {
+            throw Status.INVALID_ARGUMENT.withDescription("Provide 1 to $max distinct session IDs").asRuntimeException()
+        }
+        return values.map(::SessionId)
     }
 
     private fun requireUserId(

@@ -10,9 +10,7 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxBatchOutcome
-import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimRecorder
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimResult
-import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTiming
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetrics
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxPublicationOutcome
@@ -27,6 +25,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 
 private val MIN_COMPLETION_BUDGET = Duration.ofSeconds(1)
 
@@ -57,56 +56,71 @@ class OutboxPublicationService(
         val reservation = publications.reserve() ?: return OutboxBatch.EMPTY
         val sample = metrics.started()
         val started = runCatching {
-            val deadline = workDeadline()
-            val claimed = claimRooms(trigger, idleWait, reservation)
-            val heads = claimed.sumOf {
-                it.anchors.size
-            }
-            publications.claimed(reservation, heads)
-            val rooms = claimed.map(ClaimedRoom::messages)
-            if (rooms.isEmpty()) {
+            startPublication(trigger, idleWait, publications, reservation) ?: run {
                 publications.cancel(reservation)
                 metrics.batchFinished(sample, OutboxBatchOutcome.EMPTY)
                 return OutboxBatch.EMPTY
             }
-            val prepared = hydrate(rooms)
-            ClaimStart(
-                rows = rooms.sumOf(List<OutboxMessage>::size),
-                filled = filled(reservation, heads, rooms),
-                published = publications.start(
-                    reservation,
-                    claimed.map { room ->
-                        val preparedRows = room.messages.map {
-                            checkNotNull(prepared[it.id])
-                        }
-                        RoomTask(preparedRows.size, room.ordered) {
-                            publishClaimedRoom(preparedRows, deadline)
-                        }
-                    },
-                ),
-            )
         }
             .getOrElse { error ->
                 publications.cancel(reservation)
                 metrics.batchFinished(sample, OutboxBatchOutcome.FAILED)
                 throw error
             }
-        return OutboxBatch(
-            started.rows,
-            started.published.handle { rooms, error ->
-                val result = if (error == null) {
-                    summarize(rooms)
-                } else {
-                    BatchPublication(0, OutboxBatchOutcome.FAILED)
-                }
-                metrics.batchFinished(sample, result.outcome)
-                if (error != null) {
-                    throw error
-                }
-                result.completed
-            },
-            started.filled,
+        return OutboxBatch(started.rows, recordWhenPublished(sample, started.published), started.filled)
+    }
+
+    private fun startPublication(
+        trigger: OutboxClaimTrigger,
+        idleWait: Duration,
+        publications: RoomPublications,
+        reservation: RoomReservation,
+    ): ClaimStart? {
+        val deadline = workDeadline()
+        val claimed = claimRooms(trigger, idleWait, reservation)
+        val heads = claimed.sumOf {
+            it.anchors.size
+        }
+        publications.claimed(reservation, heads)
+        val rooms = claimed.map(ClaimedRoom::messages)
+        if (rooms.isEmpty()) {
+            return null
+        }
+        val prepared = hydrate(rooms)
+        return ClaimStart(
+            rows = rooms.sumOf(List<OutboxMessage>::size),
+            filled = filled(reservation, heads, rooms),
+            published = publications.start(reservation, roomTasks(claimed, prepared, deadline)),
         )
+    }
+
+    private fun roomTasks(
+        claimed: List<ClaimedRoom>,
+        prepared: Map<EventId, OutboxMessage>,
+        deadline: Long,
+    ): List<RoomTask<BatchPublication>> = claimed.map { room ->
+        val preparedRows = room.messages.map {
+            checkNotNull(prepared[it.id])
+        }
+        RoomTask(preparedRows.size, room.ordered) {
+            publishClaimedRoom(preparedRows, deadline)
+        }
+    }
+
+    private fun recordWhenPublished(
+        sample: Long,
+        published: CompletableFuture<List<BatchPublication>>,
+    ): CompletableFuture<Int> = published.handle { rooms, error ->
+        val result = if (error == null) {
+            summarize(rooms)
+        } else {
+            BatchPublication(0, OutboxBatchOutcome.FAILED)
+        }
+        metrics.batchFinished(sample, result.outcome)
+        if (error != null) {
+            throw error
+        }
+        result.completed
     }
 
     private fun filled(
@@ -130,71 +144,60 @@ class OutboxPublicationService(
         idleWait: Duration,
         reservation: RoomReservation,
     ): List<ClaimedRoom> {
-        val claimId = ++claims
-        val event = OutboxClaimRecorder.begin()
-        val timing = OutboxClaimTiming()
+        val attempt = ClaimAttempt(++claims, trigger, idleWait, anchorLimit = reservation.rooms)
         val now = OffsetDateTime.now(clock)
-        val leaseUntil = now.plus(properties.lease)
-        val anchorLimit = reservation.rooms
-        val limits = OutboxClaimLimits(rooms = anchorLimit, roomRows = properties.roomBatchSize, rows = reservation.rows)
-        var statementsStartedAt = now
+        val limits = OutboxClaimLimits(rooms = reservation.rooms, roomRows = properties.roomBatchSize, rows = reservation.rows)
         val rooms = runCatching {
-            observePhase(OutboxStage.CLAIM) {
-                try {
-                    tx.execute {
-                        timing.began()
-                        statementsStartedAt = OffsetDateTime.now(clock)
-                        try {
-                            claimedRooms(outboxClaimRepository.claim(now, limits, owner, leaseUntil))
-                        } finally {
-                            timing.executed()
-                        }
-                    }
-                } finally {
-                    timing.finished()
-                }
-            }
+            claimInTransaction(attempt, now, limits)
         }
             .onFailure { error ->
                 if (error is Exception) {
-                    metrics.claimFinished(trigger, OutboxClaimResult.FAILED)
-                    OutboxClaimRecorder.claimed(
-                        event,
-                        claimId,
-                        trigger,
-                        idleWait,
-                        timing,
-                        OutboxClaimResult.FAILED,
-                        anchorLimit,
-                        emptyList(),
-                        emptyList(),
-                    )
+                    finishClaim(attempt, OutboxClaimResult.FAILED, emptyList(), emptyList())
                 }
             }.getOrThrow()
         val anchors = rooms.flatMap {
             it.anchors
         }
-        val result = when (anchors.size) {
-            0 -> OutboxClaimResult.EMPTY
-            in 0 until anchorLimit -> OutboxClaimResult.PARTIAL
-            else -> OutboxClaimResult.FULL
-        }
-        metrics.claimFinished(trigger, result)
-        OutboxClaimRecorder.claimed(
-            event,
-            claimId,
-            trigger,
-            idleWait,
-            timing,
-            result,
-            anchorLimit,
+        finishClaim(
+            attempt,
+            attempt.result(anchors.size),
             anchors,
             rooms.flatMap {
                 it.tail
             },
         )
-        recordClaimed(rooms, statementsStartedAt)
+        recordClaimed(rooms, attempt.statementsStartedAt)
         return rooms
+    }
+
+    private fun claimInTransaction(
+        attempt: ClaimAttempt,
+        now: OffsetDateTime,
+        limits: OutboxClaimLimits,
+    ): List<ClaimedRoom> = observePhase(OutboxStage.CLAIM) {
+        try {
+            tx.execute {
+                attempt.timing.began()
+                attempt.statementsStartedAt = OffsetDateTime.now(clock)
+                try {
+                    claimedRooms(outboxClaimRepository.claim(now, limits, owner, now.plus(properties.lease)))
+                } finally {
+                    attempt.timing.executed()
+                }
+            }
+        } finally {
+            attempt.timing.finished()
+        }
+    }
+
+    private fun finishClaim(
+        attempt: ClaimAttempt,
+        result: OutboxClaimResult,
+        anchors: List<ClaimedOutboxMessage>,
+        tails: List<ClaimedOutboxMessage>,
+    ) {
+        metrics.claimFinished(attempt.trigger, result)
+        attempt.record(result, anchors, tails)
     }
 
     private fun claimedRooms(
@@ -266,33 +269,37 @@ class OutboxPublicationService(
         val result = observePhase(OutboxStage.PUBLISH, { it.outcome }) {
             publishRoom(rows = rows, deadline = deadline)
         }
-        val completed = result.published
-        if (completed.isNotEmpty()) {
-            runCatching {
-                observePhase(OutboxStage.COMPLETE) {
-                    completion.complete(completed)
-                }
-                if (SendStageRecorder.isEnabled) {
-                    completed.forEach {
-                        SendStageRecorder.record(SendStage.OUTBOX_COMPLETED, eventId = it.value)
-                    }
+        if (result.published.isNotEmpty()) {
+            completePublished(result.published)
+        }
+        return BatchPublication(result.published.size, batchOutcome(result.outcome))
+    }
+
+    private fun completePublished(
+        ids: List<EventId>,
+    ) {
+        runCatching {
+            observePhase(OutboxStage.COMPLETE) {
+                completion.complete(ids)
+            }
+            if (SendStageRecorder.isEnabled) {
+                ids.forEach {
+                    SendStageRecorder.record(SendStage.OUTBOX_COMPLETED, eventId = it.value)
                 }
             }
-                .onFailure { error ->
-                    if (error is Exception) {
-                        metrics.retained(OutboxRetentionReason.COMPLETE_FAILURE, completed.size)
-                    }
-                }.getOrThrow()
         }
-        val failed = result.outcome == OutboxStageOutcome.FAILURE || result.outcome == OutboxStageOutcome.CANCELLED
-        return BatchPublication(
-            completed.size,
-            if (failed) {
-                OutboxBatchOutcome.FAILED
-            } else {
-                OutboxBatchOutcome.WORK
-            },
-        )
+            .onFailure { error ->
+                if (error is Exception) {
+                    metrics.retained(OutboxRetentionReason.COMPLETE_FAILURE, ids.size)
+                }
+            }.getOrThrow()
+    }
+
+    private fun batchOutcome(
+        room: OutboxStageOutcome,
+    ): OutboxBatchOutcome = when (room) {
+        OutboxStageOutcome.FAILURE, OutboxStageOutcome.CANCELLED -> OutboxBatchOutcome.FAILED
+        OutboxStageOutcome.SUCCESS, OutboxStageOutcome.DEADLINE -> OutboxBatchOutcome.WORK
     }
 
     private fun publishRoom(
@@ -301,41 +308,46 @@ class OutboxPublicationService(
     ): RoomPublication {
         val published = ArrayList<EventId>(rows.size)
         for (row in rows) {
-            if (Thread.currentThread().isInterrupted) {
-                metrics.retained(OutboxRetentionReason.INTERRUPTED, rows.size - published.size)
-                return RoomPublication(published, OutboxStageOutcome.CANCELLED)
+            val stop = when {
+                Thread.currentThread().isInterrupted -> RoomPublicationStop.INTERRUPTED
+                deadline - System.nanoTime() < properties.publishTimeout.toNanos() -> RoomPublicationStop.DEADLINE
+                !publishRow(row) -> RoomPublicationStop.PUBLISH_FAILURE
+                else -> null
             }
-            if (deadline - System.nanoTime() < properties.publishTimeout.toNanos()) {
-                metrics.retained(OutboxRetentionReason.DEADLINE, rows.size - published.size)
-                return RoomPublication(published, OutboxStageOutcome.DEADLINE)
+            if (stop != null) {
+                metrics.retained(stop.reason, rows.size - published.size)
+                return RoomPublication(published, stop.outcome)
             }
-            val publishSample = metrics.started()
-            var outcome = OutboxPublicationOutcome.FAILURE
-            try {
-                runCatching {
-                    require(row.payload.toByteArray(StandardCharsets.UTF_8).size <= MAX_EVENT_BYTES) {
-                        "Outbox event exceeds publication byte limit"
-                    }
-                    metrics.publicationAttempted(row, OffsetDateTime.now(clock))
-                    outboxEventPublisher.publish(message = row)
-                    outcome = OutboxPublicationOutcome.SUCCESS
-                    published.add(row.id)
-                    metrics.published()
-                }
-                    .onFailure { error ->
-                        if (error !is Exception) {
-                            throw error
-                        }
-                        metrics.publishFailed()
-                        logger.error("Outbox publication failed for event {}", row.id, error)
-                        metrics.retained(OutboxRetentionReason.PUBLISH_FAILURE, rows.size - published.size)
-                        return RoomPublication(published, OutboxStageOutcome.FAILURE)
-                    }
-            } finally {
-                metrics.publicationFinished(publishSample, outcome)
-            }
+            published.add(row.id)
         }
         return RoomPublication(published, OutboxStageOutcome.SUCCESS)
+    }
+
+    private fun publishRow(
+        row: OutboxMessage,
+    ): Boolean {
+        val sample = metrics.started()
+        var outcome = OutboxPublicationOutcome.FAILURE
+        try {
+            return runCatching {
+                require(row.payload.toByteArray(StandardCharsets.UTF_8).size <= MAX_EVENT_BYTES) {
+                    "Outbox event exceeds publication byte limit"
+                }
+                metrics.publicationAttempted(row, OffsetDateTime.now(clock))
+                outboxEventPublisher.publish(message = row)
+                outcome = OutboxPublicationOutcome.SUCCESS
+                metrics.published()
+            }
+                .onFailure { error ->
+                    if (error !is Exception) {
+                        throw error
+                    }
+                    metrics.publishFailed()
+                    logger.error("Outbox publication failed for event {}", row.id, error)
+                }.isSuccess
+        } finally {
+            metrics.publicationFinished(sample, outcome)
+        }
     }
 
     private inline fun <T> observePhase(

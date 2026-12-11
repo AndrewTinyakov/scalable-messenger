@@ -15,7 +15,7 @@ internal class SessionReadFlights(
         authorities: Map<SessionId, RedisAuthority>,
     ): SessionReadClaim {
         val led = mutableMapOf<SessionReadKey, SessionReadFlight>()
-        val joined = mutableMapOf<SessionId, CompletableFuture<AuthenticatedSession?>>()
+        val joined = mutableMapOf<SessionId, CompletableFuture<SharedRead>>()
         authorities.forEach { (sessionId, authority) ->
             val key = SessionReadKey(sessionId, authority)
             val candidate = SessionReadFlight()
@@ -35,12 +35,18 @@ internal class SessionReadFlights(
 
     fun lead(
         claim: SessionReadClaim,
-        read: () -> List<AuthenticatedSession>,
+        read: () -> PrimaryRead,
     ): List<AuthenticatedSession> = runCatching(read)
-        .onSuccess { sessions ->
-            val byId = sessions.associateBy(AuthenticatedSession::sessionId)
+        .onSuccess { primary ->
+            val byId = primary.sessions.associateBy(AuthenticatedSession::sessionId)
             settle(claim) { sessionId, result ->
-                result.complete(byId[sessionId])
+                result.complete(
+                    if (primary.shareable) {
+                        SharedRead.Answered(byId[sessionId])
+                    } else {
+                        SharedRead.Unshared
+                    },
+                )
             }
         }
         .onFailure { failure ->
@@ -49,10 +55,11 @@ internal class SessionReadFlights(
             }
         }
         .getOrThrow()
+        .sessions
 
     private fun settle(
         claim: SessionReadClaim,
-        finish: (SessionId, CompletableFuture<AuthenticatedSession?>) -> Unit,
+        finish: (SessionId, CompletableFuture<SharedRead>) -> Unit,
     ) {
         claim.led.forEach { (key, flight) ->
             inFlight.remove(key, flight)

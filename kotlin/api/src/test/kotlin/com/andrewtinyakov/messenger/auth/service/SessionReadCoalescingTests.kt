@@ -35,6 +35,7 @@ import org.mockito.Mockito.spy
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.dao.CannotAcquireLockException
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
@@ -192,6 +193,37 @@ class SessionReadCoalescingTests : MessengerIntegrationTest() {
         assertEquals(id, earlier.get(5, TimeUnit.SECONDS)?.sessionId)
         assertFalse(redis.hasKey(key(id)))
         assertNull(validation.findActive(id))
+    }
+
+    @Test
+    fun `a validation never shares a read that fell back to a plain read during a revocation`() {
+        val session = register()
+        val id = session.session.sessionId
+        val paused = pauseFallbackAfterLockConflict()
+        val coalesced = lookups("coalesced")
+        val accepted = fills("accepted")
+
+        val leader = concurrently {
+            validation.findActive(id)
+        }
+        try {
+            assertTrue(paused.reached.await(5, TimeUnit.SECONDS))
+            authentication.logout(session.token)
+            redis.delete(fenceKey(id))
+
+            val joiner = concurrently {
+                validation.findActive(id)
+            }
+            awaitSettledOrJoined(joiner, coalesced)
+            paused.resume.countDown()
+            assertNull(joiner.get(5, TimeUnit.SECONDS))
+        } finally {
+            paused.resume.countDown()
+        }
+
+        assertEquals(id, leader.get(5, TimeUnit.SECONDS)?.sessionId)
+        assertEquals(accepted, fills("accepted"))
+        assertFalse(redis.hasKey(key(id)))
     }
 
     @Test
@@ -408,6 +440,27 @@ class SessionReadCoalescingTests : MessengerIntegrationTest() {
                 }
             }
         }.`when`(sessions).findCacheableSessions(anySessionIds(), anyTime())
+        return paused
+    }
+
+    private fun pauseFallbackAfterLockConflict(): PausedRead {
+        val paused = PausedRead()
+        val conflictOnce = AtomicBoolean(true)
+        val pauseOnce = AtomicBoolean(true)
+        doAnswer { invocation ->
+            if (conflictOnce.compareAndSet(true, false)) {
+                throw CannotAcquireLockException("Session row is locked by an uncommitted deletion")
+            }
+            invocation.callRealMethod()
+        }.`when`(sessions).findCacheableSessions(anySessionIds(), anyTime())
+        doAnswer { invocation ->
+            invocation.callRealMethod()
+                .also {
+                    if (pauseOnce.compareAndSet(true, false)) {
+                        paused.hold()
+                    }
+                }
+        }.`when`(sessions).findSessions(anySessionIds(), anyTime())
         return paused
     }
 

@@ -7,6 +7,7 @@ import com.andrewtinyakov.messenger.auth.model.ValidationDeadline
 import com.andrewtinyakov.messenger.auth.monitoring.SessionCacheMetrics
 import com.andrewtinyakov.messenger.auth.monitoring.SessionLookupOutcome
 import com.andrewtinyakov.messenger.auth.repository.SessionRepository
+import com.andrewtinyakov.messenger.auth.repository.session.PrimaryRead
 import com.andrewtinyakov.messenger.auth.repository.session.SessionCache
 import com.andrewtinyakov.messenger.auth.repository.session.SessionCacheLookup
 import com.andrewtinyakov.messenger.auth.repository.session.SessionReadFlights
@@ -76,7 +77,7 @@ class SessionValidationService(
             readPrimary(unshared + claim.leading, lookup)
         }
         val joined = claim.awaitJoined(joinWait(deadline))
-        return read + joined.sessions + readUnanswered(joined.unanswered)
+        return read + joined.sessions + readTimedOut(joined.timedOut) + readIndependently(joined.unshared)
     }
 
     private fun joinWait(
@@ -86,22 +87,30 @@ class SessionValidationService(
         return beforeFallback.coerceIn(Duration.ZERO, cacheProperties.joinTimeout)
     }
 
-    private fun readUnanswered(
+    private fun readTimedOut(
         sessionIds: List<SessionId>,
     ): List<AuthenticatedSession> {
         if (sessionIds.isEmpty()) {
             return emptyList()
         }
         metrics.joinTimedOut(sessionIds.size)
-        return sessionRepository.findSessions(sessionIds, OffsetDateTime.now(clock))
+        return readIndependently(sessionIds)
+    }
+
+    private fun readIndependently(
+        sessionIds: List<SessionId>,
+    ): List<AuthenticatedSession> = if (sessionIds.isEmpty()) {
+        emptyList()
+    } else {
+        sessionRepository.findSessions(sessionIds, OffsetDateTime.now(clock))
     }
 
     private fun readPrimary(
         sessionIds: List<SessionId>,
         lookup: SessionCacheLookup,
-    ): List<AuthenticatedSession> {
+    ): PrimaryRead {
         if (sessionIds.isEmpty()) {
-            return emptyList()
+            return PrimaryRead(emptyList(), shareable = true)
         }
         val readStartedAt = OffsetDateTime.now(clock)
         return runCatching {
@@ -110,11 +119,14 @@ class SessionValidationService(
             .onSuccess {
                 cache.fill(it, readStartedAt = readStartedAt.toInstant(), fillAuthorities = lookup.fillAuthorities)
             }
+            .map {
+                PrimaryRead(it, shareable = true)
+            }
             .getOrElse { failure ->
                 if (failure !is CannotAcquireLockException) {
                     throw failure
                 }
-                sessionRepository.findSessions(sessionIds, OffsetDateTime.now(clock))
+                PrimaryRead(sessionRepository.findSessions(sessionIds, OffsetDateTime.now(clock)), shareable = false)
             }
     }
 

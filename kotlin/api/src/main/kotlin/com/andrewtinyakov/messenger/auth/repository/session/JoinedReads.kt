@@ -5,5 +5,6 @@ import com.andrewtinyakov.messenger.auth.model.SessionId
 
 internal data class JoinedReads(
     val sessions: List<AuthenticatedSession>,
-    val unanswered: List<SessionId>,
+    val timedOut: List<SessionId>,
+    val unshared: List<SessionId>,
 )

@@ -37,7 +37,7 @@ export class Run {
     this.sendTimings = new SendTimings(http.options.sampleEvery ?? defaultSampleEvery);
     this.devices = manifest.devices.map((devices, actor) => {
       const watchPace = { nextAt: 0 };
-      return devices.map(credentials => new Device(this, credentials, actor, watchPace));
+      return devices.map((credentials, index) => new Device(this, credentials, actor, watchPace, index));
     });
     this.roster = new Map(plan.chats.map(chat => [manifest.chats[chat.id], chat]));
   }
@@ -251,6 +251,7 @@ export class Run {
     const saved = await this.send(device, due, null, {
       recipientId: peer.userId, body: messageText(action.bytes, action.textSeed),
     }, this.expected(null, action.actor, action.peer), startedDisconnected, preWrite);
+    if (!saved) return saved;
     this.roster.set(saved.chatId, { kind: 'DIRECT', members: [action.actor, action.peer] });
     if (!current()) return saved;
     await device.refreshDirectory();
@@ -335,13 +336,7 @@ export class Run {
       case 'disconnect': return device.disconnect();
       case 'reconnect': {
         await device.connect();
-        const chat = device.selected;
-        device.refreshPresence();
-        device.backgroundTask('sidebar.initial', async () => {
-          await delay(250, undefined, { signal: this.signal });
-          device.sidebar();
-        });
-        await join([chat && device.catchUp(chat.id), device.refreshFeatures(chat, true), device.reconcile()]);
+        await device.restoreAfterReconnect();
         this.metrics.observe('reconnect.caughtUp', performance.now() - due);
         return;
       }
@@ -522,11 +517,12 @@ export async function run(plan, manifest, http, metrics, { shard = { index: 0, c
     clearInterval(rssTimer);
     state.verificationHttp?.controller.abort();
   }
-  const passed = state.failedActions === 0 && Object.keys(metrics.failures).length === 0 && Object.keys(state.verificationMetrics.failures).length === 0 &&
+  const passed = state.failedActions === 0 && Object.keys(metrics.failures).length === 0 && Object.keys(metrics.saturation).length === 0 &&
+    Object.keys(state.verificationMetrics.failures).length === 0 && Object.keys(state.verificationMetrics.saturation).length === 0 &&
     !metrics.counts.lagExceeded && !correctness.missing && !correctness.pending &&
     !correctness.duplicates && !correctness.durableMismatches && !correctness.durableUnverified && !correctness.recipientsMissing && !correctness.readPropagationMissing;
   return {
-    format: 'messenger-realistic-load-report-v2', driverRevision: 9, profile: plan.profile.name, seed: plan.seed, shard,
+    format: 'messenger-realistic-load-report-v2', driverRevision: 12, profile: plan.profile.name, seed: plan.seed, shard,
     users: plan.population.length, durationMs: plan.profile.durationMs,
     population: Object.fromEntries(plan.profile.personas.map(persona =>
       [persona.name, plan.population.filter(user => user.persona === persona.name).length])),

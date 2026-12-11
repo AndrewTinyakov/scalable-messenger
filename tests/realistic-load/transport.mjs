@@ -1,11 +1,11 @@
 import WebSocket from 'ws';
-import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TicketAdmission } from '../features-load/tickets.mjs';
 import { Histogram } from '../features-load/metrics.mjs';
 import { isId, validPresenceConfig } from '../features-load/presence.mjs';
 import { FrameType } from '../support/generated/socket-vocabulary.mjs';
 import { PresenceWatch } from './presence-watch.mjs';
+import { httpRetryDelay, randomFor, seededRandom } from './client-retry.mjs';
 
 export { isId };
 
@@ -28,6 +28,7 @@ export class Measurements {
   statuses = Object.create(null);
   latencies = new Map();
   failures = Object.create(null);
+  saturation = Object.create(null);
   rss = 0;
   stages = null;
   stage = null;
@@ -67,13 +68,14 @@ export class Measurements {
   failure(operation, error) {
     if (this.frozen) return;
     const key = operation + '/' + (error instanceof Fault ? error.code : 'unexpected');
-    this.failures[key] = (this.failures[key] ?? 0) + 1;
+    const target = error instanceof Fault && generatorFaults.has(error.code) ? this.saturation : this.failures;
+    target[key] = (target[key] ?? 0) + 1;
     this.current()?.failure(operation, error);
   }
 
   raw() {
     return {
-      counts: this.counts, statuses: this.statuses, failures: this.failures, rss: this.rss,
+      counts: this.counts, statuses: this.statuses, failures: this.failures, saturation: this.saturation, rss: this.rss,
       latencies: Object.fromEntries([...this.latencies].map(([name, histogram]) =>
         [name, { buckets: [...histogram.buckets], count: histogram.count, sum: histogram.sum, max: histogram.max }])),
       ...(this.stages ? { stages: this.stages.map(({ metrics, ...stage }) => ({ ...stage, metrics: metrics.raw() })) } : {}),
@@ -89,6 +91,7 @@ export class Measurements {
       add(merged.counts, part.counts);
       add(merged.statuses, part.statuses);
       add(merged.failures, part.failures);
+      add(merged.saturation, part.saturation);
       merged.rss = Math.max(merged.rss, part.rss);
       for (const [name, raw] of Object.entries(part.latencies)) {
         if (!merged.latencies.has(name)) merged.latencies.set(name, new Histogram());
@@ -108,7 +111,7 @@ export class Measurements {
 
   report() {
     return {
-      counts: this.counts, httpStatuses: this.statuses, failures: this.failures,
+      counts: this.counts, httpStatuses: this.statuses, failures: this.failures, generatorSaturation: this.saturation,
       generatorRssBytes: this.rss,
       latencies: Object.fromEntries([...this.latencies].map(([name, histogram]) => [name, histogram.report()])),
       ...(this.stages ? { stages: this.stages.map(({ metrics, ...stage }) => ({ ...stage, ...metrics.report() })) } : {}),
@@ -129,14 +132,19 @@ export function query(path, parameters) {
 
 const sleepForAdmission = (ms, signal) => delay(Math.max(0, ms), undefined, { signal });
 
-function capacityRetryDelay(deviceId = '') {
-  const offset = createHash('sha256').update(deviceId).digest().readUInt16BE() % 500;
-  return 500 + offset;
+export const HTTP_QUEUE_WAIT_MS = 15000;
+export const generatorFaults = new Set(['generatorSaturated']);
+
+function retryBudget(path, method) {
+  return method === 'GET' || (method === 'POST' && /\/(deletions|chats\/summaries)$/.test(path)) ? 3 : 0;
 }
 
 export class Http {
   controller = new AbortController();
   inflight = 0;
+  queue = [];
+  random = seededRandom('http');
+  queueWaitMs = HTTP_QUEUE_WAIT_MS;
 
   constructor(options, metrics) {
     this.options = options;
@@ -149,12 +157,11 @@ export class Http {
 
   async request(session, path, method = 'GET', body, { capacitySignal, ticketPhase } = {}) {
     const signal = capacitySignal ? AbortSignal.any([this.controller.signal, capacitySignal]) : this.controller.signal;
-    let capacityRetried = false;
     const ticket = path === '/auth/ws-ticket';
     const auth = path === '/auth/login' || path === '/auth/register';
-    const recoverCapacity = capacitySignal && (ticket || (path === '/auth/session' && method === 'GET'));
-    const retries = auth ? 0 : method === 'GET' || path.endsWith('/deletions') ? 3 : 0;
-    for (let attempt = 0; ;) {
+    const retries = retryBudget(path, method);
+    const random = randomFor(session, this.random);
+    for (let failures = 0; ; failures++) {
       if (ticket || auth) {
         const started = performance.now();
         if (ticket) ticketPhase?.('ticketPacing');
@@ -167,21 +174,12 @@ export class Http {
         return await this.attempt(session, path, method, body, signal);
       } catch (error) {
         if (capacitySignal) signal.throwIfAborted();
-        let wait;
-        if (recoverCapacity && !capacityRetried && error instanceof Fault && error.code === 'httpCapacity') {
-          capacityRetried = true;
-          this.metrics.count(ticket ? 'http.capacityRetries.ticket' : 'http.capacityRetries.session');
-          wait = capacityRetryDelay(session?.deviceId);
-        } else {
-          const transient = error instanceof Fault && /^(http(429|500|502|503|504)|network)$/.test(error.code);
-          const allowed = !auth && error.code === 'http429' ? 3 : retries;
-          if (!transient || attempt >= allowed) throw error;
-          wait = Math.min(30000, Math.max(500 * 2 ** attempt, error.retryAfter ?? 0));
-          attempt++;
-        }
+        const transient = error instanceof Fault && /^(http(429|500|502|503|504)|network)$/.test(error.code);
+        if (!transient || failures >= (error.code === 'http429' ? 3 : retries)) throw error;
+        this.metrics.count('http.retries');
         if (ticket) ticketPhase?.('ticketBackoff');
         try {
-          await delay(wait, undefined, { signal });
+          await delay(httpRetryDelay(failures, error.retryAfter, random), undefined, { signal });
         } catch (error) {
           if (capacitySignal) signal.throwIfAborted();
           throw error;
@@ -190,9 +188,40 @@ export class Http {
     }
   }
 
+  async slot(signal) {
+    if (this.inflight < this.inflightLimit && !this.queue.length) {
+      this.inflight++;
+      return;
+    }
+    signal.throwIfAborted();
+    const started = performance.now();
+    this.metrics.count('http.queued');
+    const waiter = Promise.withResolvers();
+    this.queue.push(waiter);
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(this.queueWaitMs)]);
+    const abandon = () => {
+      const index = this.queue.indexOf(waiter);
+      if (index < 0) return;
+      this.queue.splice(index, 1);
+      waiter.reject(signal.aborted ? signal.reason : new Fault('generatorSaturated'));
+    };
+    stop.addEventListener('abort', abandon, { once: true });
+    try {
+      await waiter.promise;
+    } finally {
+      stop.removeEventListener('abort', abandon);
+      this.metrics.observe('http.queueWait', performance.now() - started);
+    }
+  }
+
+  release() {
+    const next = this.queue.shift();
+    if (next) next.resolve();
+    else this.inflight--;
+  }
+
   async attempt(session, path, method, body, signal) {
-    check(this.inflight < this.inflightLimit, 'httpCapacity');
-    this.inflight++;
+    await this.slot(signal);
     try {
       const token = session?.cookie;
       const identified = session?.userId && path !== '/auth/session' && !/^\/auth\/(login|register)$/.test(path);
@@ -240,7 +269,7 @@ export class Http {
       if (error instanceof Fault || signal.aborted) throw error;
       throw new Fault(error instanceof SyntaxError ? 'invalidJson' : 'network');
     } finally {
-      this.inflight--;
+      this.release();
     }
   }
 }
@@ -273,8 +302,8 @@ export class Socket {
   presenceReset = true;
   countReset = false;
 
-  constructor(http, credentials, receive) {
-    Object.assign(this, { http, credentials, receive });
+  constructor(http, credentials, receive, lost) {
+    Object.assign(this, { http, credentials, receive, lost });
     this.presence = new PresenceWatch(http.metrics, () => http.metrics.failure('presence.snapshot', new Fault('missing')));
   }
 
@@ -334,7 +363,9 @@ export class Socket {
     ws.addEventListener('close', () => {
       this.retire();
       this.presence.finish();
-      if (!this.closed && this.opened) this.http.metrics.failure('socket.close', new Fault('unexpectedClose'));
+      if (this.closed || !this.opened) return;
+      this.http.metrics.count('socket.unexpectedCloses');
+      this.lost?.();
     });
     const httpSignal = this.http.controller.signal;
     await new Promise((resolve, reject) => {

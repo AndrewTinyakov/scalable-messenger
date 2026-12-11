@@ -604,6 +604,52 @@ class SessionCacheIntegrationTests : MessengerIntegrationTest() {
         assertEquals(1.0, count("messenger.auth.session.cache.breaker.opened"))
     }
 
+    @Test
+    fun `unexpected or missing fill replies count as Redis failures and open the breaker`() {
+        val session = register()
+        val fillReplies = ArrayDeque(listOf(Flux.just(2L), Flux.empty<Long>()))
+        val mismatchedRedis = object : ReactiveStringRedisTemplate(redisConnectionFactory) {
+            override fun <T : Any> execute(
+                script: RedisScript<T>,
+                keys: List<String>,
+                args: List<*>,
+            ): Flux<T> = if (script.resultType == Long::class.javaObjectType && args.size == FILL_SCRIPT_ARGUMENTS) {
+                @Suppress("UNCHECKED_CAST")
+                fillReplies.removeFirst() as Flux<T>
+            } else {
+                super.execute(script, keys, args)
+            }
+        }
+        val mismatchRegistry = SimpleMeterRegistry()
+        val mismatchCache = SessionCache(
+            redis = mismatchedRedis,
+            mapper = mapper,
+            properties = cacheProperties.copy(
+                circuitBreaker = SessionCacheCircuitBreakerProperties(failureThreshold = 2, coolDown = Duration.ofSeconds(30)),
+            ),
+            clock = clock,
+            metrics = SessionCacheMetrics(mismatchRegistry),
+        )
+
+        fun count(
+            name: String,
+            vararg tags: String,
+        ): Double = mismatchRegistry.get(name).tags(*tags).counter().count()
+
+        val lookup = checkNotNull(mismatchCache.find(listOf(session.session.sessionId)))
+        repeat(2) {
+            mismatchCache.fill(listOf(session.session), readStartedAt = clock.instant(), fillAuthorities = lookup.fillAuthorities)
+        }
+
+        assertTrue(fillReplies.isEmpty())
+        assertEquals(2.0, count("messenger.auth.session.cache.redis.failures", "operation", "fill"))
+        assertEquals(0.0, count("messenger.auth.session.cache.fills", "outcome", "accepted"))
+        assertEquals(0.0, count("messenger.auth.session.cache.fills", "outcome", "rejected"))
+        assertEquals(1.0, count("messenger.auth.session.cache.breaker.opened"))
+        assertNull(mismatchCache.find(listOf(session.session.sessionId)))
+        assertFalse(redis.hasKey(key(session)))
+    }
+
     private fun lookups(
         outcome: String,
     ): Double = registry.get("messenger.auth.session.cache.lookups").tag("outcome", outcome).counter().count()
@@ -700,6 +746,7 @@ class SessionCacheIntegrationTests : MessengerIntegrationTest() {
     }
 
     private companion object {
+        const val FILL_SCRIPT_ARGUMENTS = 3
         const val PASSWORD = "an original password"
     }
 }

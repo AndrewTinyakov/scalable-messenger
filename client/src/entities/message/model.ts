@@ -25,6 +25,8 @@ export interface PendingSend {
   body: string
   createdAt: string
   status: SendState
+  overdue?: true
+  queuedAt?: number
   reason?: string
   messageId?: string
   sequence?: string
@@ -44,7 +46,13 @@ export function advanceSend(
   extra: Partial<PendingSend> = {},
 ): PendingSend {
   if (!sendTransitions[send.status].includes(status)) return send
-  return { ...send, ...extra, status }
+  const { overdue, queuedAt, ...next } = { ...send, ...extra, status }
+  if (status !== 'queued') return next
+  return {
+    ...next,
+    ...(queuedAt !== undefined ? { queuedAt } : {}),
+    ...(overdue ? { overdue } : {}),
+  }
 }
 
 export function mergeMessages(current: Message[], incoming: Message[]): Message[] {

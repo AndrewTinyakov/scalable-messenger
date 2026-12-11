@@ -67,7 +67,10 @@ private fun Throwable.failureGraph(): List<Throwable> {
 }
 
 private fun SQLException.signalsSaturation(): Boolean =
-    isPoolAcquisitionTimeout() || isBouncerWaitTimeout()
+    isPoolAcquisitionTimeout() || isBouncerWaitTimeout() || isPoolTimeoutOverBouncerWait()
+
+private fun SQLException.isPoolTimeoutOverBouncerWait(): Boolean =
+    this is SQLTransientConnectionException && (cause as? SQLException)?.isBouncerWaitTimeout() == true
 
 private fun SQLException.isPoolAcquisitionTimeout(): Boolean =
     this is SQLTransientConnectionException && sqlState == null && cause == null

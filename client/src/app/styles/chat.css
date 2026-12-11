@@ -399,6 +399,9 @@
   font-size: 12.5px;
   animation: fade 200ms ease backwards;
 }
+.retry-wrap.overdue {
+  color: var(--text-2);
+}
 .retry-send {
   padding: 0;
   border: 0;

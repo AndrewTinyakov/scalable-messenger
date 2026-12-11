@@ -5,6 +5,7 @@ import org.jooq.exception.DataAccessException
 import org.junit.jupiter.api.Test
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.dao.CannotAcquireLockException
 import org.springframework.dao.DataAccessResourceFailureException
@@ -95,6 +96,21 @@ class DependencyConditionsTests {
     }
 
     @Test
+    fun `a pool timeout carrying a bouncer wait timeout is saturation despite its copied connection state`() {
+        val failure = CannotCreateTransactionException(
+            "Could not open JDBC Connection",
+            SQLTransientConnectionException(
+                "pool - Connection is not available, request timed out after 300ms",
+                PSQLState.PROTOCOL_VIOLATION.state,
+                0,
+                PSQLException("ERROR: query_wait_timeout", PSQLState.PROTOCOL_VIOLATION),
+            ),
+        )
+
+        assertThat(failure.dependencyCondition()).isEqualTo(DependencyCondition.SATURATED)
+    }
+
+    @Test
     fun `a closed pool is neither an outage nor saturation`() {
         assertThat(
             CannotCreateTransactionException("Could not open JDBC Connection", SQLException("HikariDataSource (pool) has been closed."))
@@ -103,19 +119,35 @@ class DependencyConditionsTests {
     }
 
     @Test
-    fun `outage settings bind with defaults and reject invalid values`() {
-        val runner = ApplicationContextRunner().withUserConfiguration(DependencyPausePropertiesConfiguration::class.java)
+    fun `pause settings bind from application yaml and reject invalid values`() {
+        val runner = ApplicationContextRunner()
+            .withInitializer(ConfigDataApplicationContextInitializer())
+            .withUserConfiguration(DependencyPausePropertiesConfiguration::class.java)
         runner.run { context ->
             assertThat(context.getBean(DependencyOutageProperties::class.java)).isEqualTo(DependencyOutageProperties())
-            assertThat(context.getBean(DependencySaturationProperties::class.java)).isEqualTo(DependencySaturationProperties())
+            assertThat(context.getBean(DependencySaturationProperties::class.java)).isEqualTo(
+                DependencySaturationProperties(
+                    pause = Duration.ofMillis(250),
+                    outageAfterFailures = 10,
+                    outageAfter = Duration.ofSeconds(60),
+                ),
+            )
         }
         runner.withPropertyValues(
             "messenger.messaging.dependency-outage.initial-delay=250ms",
             "messenger.messaging.dependency-saturation.pause=400ms",
+            "messenger.messaging.dependency-saturation.outage-after-failures=3",
+            "messenger.messaging.dependency-saturation.outage-after=5s",
         )
             .run { context ->
                 assertThat(context.getBean(DependencyOutageProperties::class.java).initialDelay).isEqualTo(Duration.ofMillis(250))
-                assertThat(context.getBean(DependencySaturationProperties::class.java).pause).isEqualTo(Duration.ofMillis(400))
+                assertThat(context.getBean(DependencySaturationProperties::class.java)).isEqualTo(
+                    DependencySaturationProperties(
+                        pause = Duration.ofMillis(400),
+                        outageAfterFailures = 3,
+                        outageAfter = Duration.ofSeconds(5),
+                    ),
+                )
             }
         listOf(
             "messenger.messaging.dependency-outage.initial-delay=0ms",
@@ -124,6 +156,8 @@ class DependencyConditionsTests {
             "messenger.messaging.dependency-outage.jitter=-0.1",
             "messenger.messaging.dependency-saturation.pause=0ms",
             "messenger.messaging.dependency-saturation.pause=6s",
+            "messenger.messaging.dependency-saturation.outage-after-failures=0",
+            "messenger.messaging.dependency-saturation.outage-after=0s",
         )
             .forEach {
                 runner.withPropertyValues(it)

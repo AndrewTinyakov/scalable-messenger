@@ -4,7 +4,7 @@ import type { ChatRecovery } from '../entities/message/chatRecovery'
 import type { SavedSend, SendRequests } from '../entities/message/sendRequests'
 import { isUnresolved } from '../entities/message/sendStorage'
 import { EventType, FrameType } from '../shared/api/generated/socket-vocabulary'
-import { isWaitingFailure, type api } from '../shared/api/http'
+import { earliestRetryAt, isWaitingFailure, type api } from '../shared/api/http'
 import {
   decodeChatActivity,
   latestChannelChat,
@@ -13,7 +13,7 @@ import {
 } from '../shared/api/socket'
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
-import { retryDelay, settleDelay } from '../shared/lib/retry'
+import { retryDelay, settleDelay, timerDelay } from '../shared/lib/retry'
 import type { RemovalPosition } from './membershipChecks'
 import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 
@@ -140,9 +140,18 @@ export function useMessengerSocket({
     const disposed = () => summary.phase === 'closed'
     const summaryChats = new Map<string, string | null>()
     let summaryFailures = 0
+    let summaryRetryAt = 0
+    const summaryDelay = (delay: number) => timerDelay(Math.max(delay, summaryRetryAt - Date.now()))
     let requestedSummaries = new Set<string>()
     const refreshSummaries = async () => {
       if (disposed() || summary.phase === 'refreshing') return
+      if (Date.now() < summaryRetryAt) {
+        summary = {
+          phase: 'scheduled',
+          timer: setTimeout(() => void refreshSummaries(), summaryDelay(0)),
+        }
+        return
+      }
       summary = { phase: 'refreshing' }
       const batch = [...summaryChats].slice(0, SUMMARY_BATCH)
       for (const [id] of batch) summaryChats.delete(id)
@@ -159,10 +168,12 @@ export function useMessengerSocket({
       try {
         superseded = await refreshChatSummaries(ids)
         summaryFailures = 0
+        summaryRetryAt = 0
       } catch (cause) {
         if (disposed()) return
         if (isWaitingFailure(cause)) {
           summaryFailures += 1
+          summaryRetryAt = earliestRetryAt(cause)
           for (const [id, sequence] of batch)
             if (requestedSummaries.has(id)) invalidateSummary(id, false, sequence)
         }
@@ -177,7 +188,9 @@ export function useMessengerSocket({
             phase: 'scheduled',
             timer: setTimeout(
               () => void refreshSummaries(),
-              summaryFailures > 0 ? retryDelay(summaryFailures) : 500 + Math.random() * 1500,
+              summaryDelay(
+                summaryFailures > 0 ? retryDelay(summaryFailures) : 500 + Math.random() * 1500,
+              ),
             ),
           }
         : { phase: 'idle' }
@@ -197,7 +210,7 @@ export function useMessengerSocket({
           phase: 'scheduled',
           timer: setTimeout(
             () => void refreshSummaries(),
-            500 + (jitter ? Math.random() * 1500 : 0),
+            summaryDelay(500 + (jitter ? Math.random() * 1500 : 0)),
           ),
         }
     }

@@ -1,5 +1,11 @@
 export type Random = () => number
 
+export const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+export function timerDelay(delay: number): number {
+  return Math.min(Math.max(0, delay), MAX_TIMER_DELAY_MS)
+}
+
 const MAX_DELAY_MS = 30000
 export const MAX_REQUEST_RETRY_AFTER_MS = MAX_DELAY_MS
 const MAX_DOUBLINGS = 5
@@ -12,7 +18,9 @@ const SEND_FIRST_DELAY_MS = 500
 const SEND_JITTER_MS = 250
 const RECONCILIATION_FIRST_DELAY_MS = 30000
 const RECONCILIATION_MAX_DELAY_MS = 120000
-const RECONCILIATION_SPREAD = 0.2
+const STATUS_POLL_SPREAD = 0.2
+const QUEUED_POLL_STEP_MS = 10000
+const QUEUED_POLL_MAX_MS = 30000
 
 function ceiling(first: number, attempt: number): number {
   const exponent = Math.min(Math.max(attempt - 1, 0), MAX_DOUBLINGS)
@@ -51,5 +59,16 @@ export function reconciliationRetryDelay(failures: number, random: Random = Math
     RECONCILIATION_FIRST_DELAY_MS * 2 ** (failures - 1),
     RECONCILIATION_MAX_DELAY_MS,
   )
-  return base * (1 - RECONCILIATION_SPREAD + random() * (RECONCILIATION_SPREAD * 2))
+  return spreadStatusPoll(base, random)
+}
+
+export function queuedPollDelay(polls: number, random: Random): number {
+  return spreadStatusPoll(
+    Math.min(QUEUED_POLL_STEP_MS * (Math.max(polls, 0) + 1), QUEUED_POLL_MAX_MS),
+    random,
+  )
+}
+
+function spreadStatusPoll(base: number, random: Random): number {
+  return base * (1 - STATUS_POLL_SPREAD + random() * (STATUS_POLL_SPREAD * 2))
 }

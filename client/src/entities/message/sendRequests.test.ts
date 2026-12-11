@@ -235,6 +235,43 @@ describe('send requests', () => {
     expect(fixture.sent.slice(before).map((send) => send.requestId)).toEqual([id(1)])
   })
 
+  it('republishes a queued lane prefix as ordered single frames', async () => {
+    vi.useFakeTimers()
+    const fixture = setup([], { batching: true })
+    fixture.adapters.now = Date.now
+    fixture.disconnect()
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.start(chatId, 'second')
+    fixture.connect()
+    await fixture.requests.reconcile()
+    await vi.advanceTimersByTimeAsync(75)
+    fixture.requests.queued(id(1))
+    fixture.requests.queued(id(2))
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS)
+    const before = fixture.frames.length
+    await fixture.requests.retry(id(2))
+    expect(fixture.frames.slice(before)).toEqual([['first'], ['second']])
+  })
+
+  it('keeps a republished queued send polling when the gateway rejects the frame', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    fixture.statuses.mockImplementation(async (ids: string[]) =>
+      ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } })),
+    )
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS)
+    await fixture.requests.retry(id(1))
+    fixture.requests.retryable(id(1), 'Invalid frame')
+    const afterManual = fixture.sent.length
+    await fixture.requests.reconcile(true)
+    await vi.advanceTimersByTimeAsync(5 * 60000)
+    expect(fixture.requests.list()[0].status).toBe('queued')
+    expect(fixture.sent).toHaveLength(afterManual)
+  })
+
   it('returns a lost manual resend to polling without resending automatically', async () => {
     vi.useFakeTimers()
     const fixture = setup()

@@ -77,7 +77,10 @@ class SessionValidationService(
             readPrimary(unshared + claim.leading, lookup)
         }
         val joined = claim.awaitJoined(joinWait(deadline))
-        return read + joined.sessions + readTimedOut(joined.timedOut) + readIndependently(joined.unshared)
+        if (joined.timedOut.isNotEmpty()) {
+            metrics.joinTimedOut(joined.timedOut.size)
+        }
+        return read + joined.sessions + readIndependently(joined.timedOut + joined.unshared)
     }
 
     private fun joinWait(
@@ -85,16 +88,6 @@ class SessionValidationService(
     ): Duration {
         val beforeFallback = deadline?.remaining()?.minus(cacheProperties.joinFallbackReserve) ?: return cacheProperties.joinTimeout
         return beforeFallback.coerceIn(Duration.ZERO, cacheProperties.joinTimeout)
-    }
-
-    private fun readTimedOut(
-        sessionIds: List<SessionId>,
-    ): List<AuthenticatedSession> {
-        if (sessionIds.isEmpty()) {
-            return emptyList()
-        }
-        metrics.joinTimedOut(sessionIds.size)
-        return readIndependently(sessionIds)
     }
 
     private fun readIndependently(

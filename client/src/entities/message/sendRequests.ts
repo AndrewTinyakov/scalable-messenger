@@ -520,6 +520,15 @@ export class SendRequests {
   retryable(requestId: string, reason: string): void {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return
+    if (send.status === 'queued') {
+      if (!this.flights.has(requestId))
+        this.flights.set(requestId, {
+          phase: 'awaiting-result',
+          checkAt: this.adapters.now() + this.queuedPollDelay(requestId),
+        })
+      this.pump()
+      return
+    }
     this.flights.delete(requestId)
     this.cycles.delete(requestId)
     this.advance(requestId, 'retryable', { reason })
@@ -740,7 +749,10 @@ export class SendRequests {
   private async confirm(): Promise<void> {
     const session = this.session
     this.markOverdue(this.adapters.now())
-    if (!session || !this.adapters.isConnected()) return
+    if (!session || !this.adapters.isConnected()) {
+      this.armChecker()
+      return
+    }
     const now = this.adapters.now()
     const due: string[] = []
     for (const [requestId, flight] of this.flights) {
@@ -910,6 +922,7 @@ export class SendRequests {
   }
 
   private republish(target: PendingSend): void {
+    if (this.paused.has(target.chatId)) return
     const key = laneOf(target)
     const queue = sendLanes(dispatchable(this.sends)).get(key) ?? [target]
     const through = queue.findIndex((send) => send.requestId === target.requestId)
@@ -931,8 +944,7 @@ export class SendRequests {
     this.lane(key).lastDispatchAt = now
     const current = batch.map((send) => this.find(send.requestId) ?? send)
     try {
-      if (current.length > 1 && this.adapters.sendBatch) this.adapters.sendBatch(current)
-      else for (const send of current) this.adapters.send(send)
+      for (const send of current) this.adapters.send(send)
       if (!this.adapters.isConnected()) this.disconnected()
     } catch {
       this.disconnected()
@@ -968,6 +980,10 @@ export class SendRequests {
 
   private armChecker(): void {
     let at = Infinity
+    if (this.ownership === 'closed') {
+      this.checker = this.rearm(this.checker, at, () => undefined)
+      return
+    }
     if (this.adapters.isConnected())
       for (const flight of this.flights.values())
         if (flight.phase !== 'checking') at = Math.min(at, flight.checkAt)

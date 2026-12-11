@@ -87,12 +87,33 @@ func TestSessionCheckKeepsSocketsWhenAPIFails(t *testing.T) {
 	server, _ := newSessionServer(t, &sessionRooms{}, sessionAuthorizerFunc(func(context.Context, string) (grpcauth.Session, error) {
 		return grpcauth.Session{}, errors.New("api unavailable")
 	}))
+	server.random = func() float64 { return 0.5 }
 	connection := newCheckedConnection(t, server, ticket.Identity{UserID: sessionTestUser, DeviceID: "device", SessionID: strings.Repeat("a", 64), ExpiresAt: ticketExpiry}, now)
 
 	server.runSessionChecks(server.dueSessionChecks(now), now)
 
 	if connection.ctx.Err() != nil || !connection.authorizationDeadline().Equal(ticketExpiry) || !connection.nextSessionCheck.Equal(now.Add(sessionCheckRetry)) {
 		t.Fatalf("failed check: closed=%v deadline=%v next=%v", connection.ctx.Err() != nil, connection.authorizationDeadline(), connection.nextSessionCheck)
+	}
+}
+
+func TestSessionCheckRetrySpreadsFailedBatches(t *testing.T) {
+	for _, c := range []struct {
+		sample float64
+		want   time.Duration
+	}{{0, 24 * time.Second}, {1, 36 * time.Second}} {
+		now := time.Now()
+		server, _ := newSessionServer(t, &sessionRooms{}, sessionAuthorizerFunc(func(context.Context, string) (grpcauth.Session, error) {
+			return grpcauth.Session{}, errors.New("api unavailable")
+		}))
+		server.random = func() float64 { return c.sample }
+		connection := newCheckedConnection(t, server, ticket.Identity{UserID: sessionTestUser, DeviceID: "device", SessionID: strings.Repeat("b", 64), ExpiresAt: now.Add(time.Minute)}, now)
+
+		server.runSessionChecks(server.dueSessionChecks(now), now)
+
+		if !connection.nextSessionCheck.Equal(now.Add(c.want)) {
+			t.Fatalf("sample %v next check = %s after now, want %s", c.sample, connection.nextSessionCheck.Sub(now), c.want)
+		}
 	}
 }
 

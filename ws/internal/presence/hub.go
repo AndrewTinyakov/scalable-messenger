@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"messenger/ws/internal/backoff"
 	"messenger/ws/internal/grpcauth"
 	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/redisroom"
@@ -58,6 +59,7 @@ const (
 )
 
 type Hub struct {
+	random   backoff.Source
 	store    Store
 	auth     Authorizer
 	config   Config
@@ -80,7 +82,7 @@ type Hub struct {
 
 func NewHub(ctx context.Context, store Store, auth Authorizer, config Config, logger *slog.Logger, metrics *monitoring.PresenceMetrics) *Hub {
 	return &Hub{
-		store: store, auth: auth, config: config, logger: logger, metrics: metrics, ctx: ctx,
+		random: backoff.Uniform, store: store, auth: auth, config: config, logger: logger, metrics: metrics, ctx: ctx,
 		subjects: make(map[string]*subject), buckets: make(map[int]*bucket), watches: make(map[Watcher]*watch),
 		pending: make(map[*watch]struct{}), hot: make(map[*subject]struct{}), slots: make(chan struct{}, max(1, config.Background)),
 		visibilityChecks: newAuthorizationPool[map[string]grpcauth.Visibility](ctx, config.Timeout, 0, 1, metrics, monitoring.PresenceVisibilityCheck),

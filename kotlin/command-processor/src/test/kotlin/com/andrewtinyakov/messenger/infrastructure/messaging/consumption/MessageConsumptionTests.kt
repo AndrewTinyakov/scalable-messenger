@@ -12,6 +12,7 @@ import org.mockito.Mockito
 import org.slf4j.Logger
 import org.springframework.amqp.core.Message
 import org.springframework.amqp.core.MessageProperties
+import org.springframework.dao.CannotAcquireLockException
 import org.springframework.dao.TransientDataAccessResourceException
 import tools.jackson.databind.ObjectMapper
 import java.io.IOException
@@ -77,12 +78,32 @@ class MessageConsumptionTests {
     @Test
     fun `temporary failure returns the message to the queue`() {
         consumeMessage(message = message, channel = channel, logger = logger, metrics = commandMetrics, kind = CommandKind.SEND) {
-            throw TransientDataAccessResourceException("Database temporarily unavailable")
+            throw CannotAcquireLockException("Lock wait")
         }
 
         assertMetrics(outcome = CommandConsumptionOutcome.RETRY, processingOutcome = CommandProcessingOutcome.FAILED)
         Mockito.verify(channel).basicReject(tag, true)
         Mockito.verifyNoMoreInteractions(channel)
+    }
+
+    @Test
+    fun `dependency outage leaves the message unsettled for the consumer pause`() {
+        val outage = TransientDataAccessResourceException("Database temporarily unavailable")
+
+        val thrown = assertThrows(DependencyUnavailableException::class.java) {
+            consumeMessage(message = message, channel = channel, logger = logger, metrics = commandMetrics, kind = CommandKind.SEND) {
+                throw outage
+            }
+        }
+
+        assertSame(outage, thrown.cause)
+        assertEquals(
+            1.0,
+            metrics.get("messenger.command.consumed")
+                .tags("kind", "send", "outcome", CommandConsumptionOutcome.DEPENDENCY_UNAVAILABLE.metricValue).counter().count(),
+        )
+        assertEquals(1L, metrics.get("messenger.command.processing").tags("kind", "send", "outcome", "failed").timer().count())
+        Mockito.verifyNoInteractions(channel)
     }
 
     @Test
@@ -130,7 +151,7 @@ class MessageConsumptionTests {
 
         val thrown = assertThrows(IOException::class.java) {
             consumeMessage(message = message, channel = channel, logger = logger, metrics = commandMetrics, kind = CommandKind.SEND) {
-                throw TransientDataAccessResourceException("Database temporarily unavailable")
+                throw CannotAcquireLockException("Lock wait")
             }
         }
 

@@ -3,7 +3,10 @@ package com.andrewtinyakov.messenger.message.messaging.listener
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageBatchCommandV1
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandKind
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyOutagePause
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyUnavailableException
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.consumeMessage
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.isDependencyOutage
 import com.andrewtinyakov.messenger.infrastructure.messaging.monitoring.CommandMetrics
 import com.andrewtinyakov.messenger.infrastructure.messaging.rabbit.CommandTopology
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStage
@@ -31,6 +34,7 @@ class SendMessageListener(
     private val messageSendService: MessageSendService,
     private val sendBatchService: MessageSendBatchService,
     private val metrics: CommandMetrics,
+    private val outagePause: DependencyOutagePause,
     mapper: ObjectMapper,
 ) {
     private val reader = mapper.readerFor(SendMessageCommandV1::class.java)
@@ -48,27 +52,45 @@ class SendMessageListener(
         val received = SendStageRecorder.beginEach(SendStage.LISTENER_RECEIVED, messages) {
             it.messageProperties.deliveryTag
         }
-        val singles = mutableListOf<PendingSend>()
-        decodeDeliveries(messages, received, channel)
-            .forEach { delivery ->
-                when (delivery) {
-                    is PendingDelivery.Single -> {
-                        singles += delivery.send
-                    }
+        val deliveries = decodeDeliveries(messages, received, channel)
+        val settled = mutableSetOf<Long>()
+        outagePause.runUntilAvailable(CommandKind.SEND, channel) {
+            processDeliveries(
+                deliveries.filterNot {
+                    it.deliveryTag in settled
+                },
+                channel,
+                settled,
+            )
+        }
+    }
 
-                    is PendingDelivery.Envelope -> {
-                        processSingles(singles.toList(), channel)
-                        singles.clear()
-                        processEnvelope(delivery, channel)
-                    }
+    private fun processDeliveries(
+        deliveries: List<PendingDelivery>,
+        channel: Channel,
+        settled: MutableSet<Long>,
+    ) {
+        val singles = mutableListOf<PendingSend>()
+        deliveries.forEach { delivery ->
+            when (delivery) {
+                is PendingDelivery.Single -> {
+                    singles += delivery.send
+                }
+
+                is PendingDelivery.Envelope -> {
+                    processSingles(singles.toList(), channel, settled)
+                    singles.clear()
+                    processEnvelope(delivery, channel, settled)
                 }
             }
-        processSingles(singles, channel)
+        }
+        processSingles(singles, channel, settled)
     }
 
     private fun processSingles(
         sends: List<PendingSend>,
         channel: Channel,
+        settled: MutableSet<Long>,
     ) = sends.groupBy {
         it.target
     }.values
@@ -76,7 +98,7 @@ class SendMessageListener(
             it.chunked(SendBatch.MAX_SIZE)
         }
         .forEach { chunk ->
-            processChunk(chunk, channel)
+            processChunk(chunk, channel, settled)
         }
 
     private fun decodeDeliveries(
@@ -91,7 +113,7 @@ class SendMessageListener(
             decodeDelivery(fragments, received, started)
         }
             .getOrElse { error ->
-                settle(fragments.first(), started, channel) {
+                settle(fragments.first(), started, channel, mutableSetOf()) {
                     throw error
                 }
                 null
@@ -142,13 +164,14 @@ class SendMessageListener(
     private fun processEnvelope(
         envelope: PendingDelivery.Envelope,
         channel: Channel,
+        settled: MutableSet<Long>,
     ) =
-        settle(envelope.message, envelope.started, channel) {
+        settle(envelope.message, envelope.started, channel, settled) {
             runCatching {
                 sendBatchService.process(envelope.commands)
             }
                 .onFailure { error ->
-                    if (error !is Exception) {
+                    if (error !is Exception || error.isDependencyOutage()) {
                         throw error
                     }
                     logger.warn("Send envelope failed; resolving {} items in order", envelope.commands.size, error)
@@ -161,6 +184,7 @@ class SendMessageListener(
     private fun processChunk(
         chunk: List<PendingSend>,
         channel: Channel,
+        settled: MutableSet<Long>,
     ) {
         runCatching {
             sendBatchService.process(
@@ -173,26 +197,30 @@ class SendMessageListener(
                 if (error !is Exception) {
                     throw error
                 }
-                processIndividually(chunk, error, channel)
+                if (error.isDependencyOutage()) {
+                    throw DependencyUnavailableException(error)
+                }
+                processIndividually(chunk, error, channel, settled)
                 return
             }
-        acknowledge(chunk, channel)
+        acknowledge(chunk, channel, settled)
     }
 
     private fun processIndividually(
         chunk: List<PendingSend>,
         batchFailure: Exception,
         channel: Channel,
+        settled: MutableSet<Long>,
     ) {
         logger.warn("Send batch failed; resolving {} commands individually", chunk.size, batchFailure)
         if (chunk.size == 1) {
-            settle(chunk.single(), channel) {
+            settle(chunk.single(), channel, settled) {
                 throw batchFailure
             }
             return
         }
         chunk.forEach { pending ->
-            settle(pending, channel) {
+            settle(pending, channel, settled) {
                 sendBatchService.process(listOf(pending.command)).single()
             }
         }
@@ -201,18 +229,21 @@ class SendMessageListener(
     private fun acknowledge(
         chunk: List<PendingSend>,
         channel: Channel,
+        settled: MutableSet<Long>,
     ) = chunk.forEach { pending ->
-        settle(pending, channel) {}
+        settle(pending, channel, settled) {}
     }
 
     private fun settle(
         pending: PendingSend,
         channel: Channel,
+        settled: MutableSet<Long>,
         action: () -> Unit,
     ) = settle(
         pending.message,
         pending.started,
         channel,
+        settled,
         action,
     )
 
@@ -220,15 +251,26 @@ class SendMessageListener(
         message: Message,
         started: Long,
         channel: Channel,
+        settled: MutableSet<Long>,
         action: () -> Unit,
-    ) =
+    ) {
         consumeMessage(message, channel, logger, metrics, CommandKind.SEND, started, action)
+        settled += message.messageProperties.deliveryTag
+    }
 
     @RabbitListener(queues = [CommandTopology.DEAD_QUEUE])
     fun onExhaustedCommand(
         message: Message,
         channel: Channel,
-    ) = consumeMessage(message = message, channel = channel, logger = logger, metrics = metrics, kind = CommandKind.DEAD_LETTER) {
+    ) = outagePause.runUntilAvailable(CommandKind.DEAD_LETTER, channel) {
+        consumeMessage(message = message, channel = channel, logger = logger, metrics = metrics, kind = CommandKind.DEAD_LETTER) {
+            rejectExhausted(message)
+        }
+    }
+
+    private fun rejectExhausted(
+        message: Message,
+    ) {
         val deaths = message.messageProperties.headers["x-death"] as? List<*>
         require(
             deaths?.any {
@@ -245,6 +287,12 @@ class SendMessageListener(
             messageSendService.rejectExhausted(command)
         }
     }
+
+    private val PendingDelivery.deliveryTag: Long
+        get() = when (this) {
+            is PendingDelivery.Single -> send.message.messageProperties.deliveryTag
+            is PendingDelivery.Envelope -> message.messageProperties.deliveryTag
+        }
 
     companion object {
         const val MAX_COMMAND_BYTES = 65536

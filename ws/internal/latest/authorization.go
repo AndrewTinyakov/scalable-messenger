@@ -4,7 +4,11 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"messenger/ws/internal/backoff"
 )
+
+const authorizationRetrySpread = 0.2
 
 type AuthRequest struct {
 	ID         uint64
@@ -78,7 +82,7 @@ func (e *Engine) CompleteAuthorization(id uint64, authorized map[string]bool, er
 			}
 		}
 		s.retryDelay = min(max(2*s.retryDelay, e.config.RetryMin), e.config.RetryMax)
-		s.retryAt = now.Add(s.retryDelay)
+		s.retryAt = now.Add(backoff.Jitter(s.retryDelay, authorizationRetrySpread, e.random))
 		e.observer.ObserveLatest(OutcomeAuthRetry, 1)
 		return
 	}

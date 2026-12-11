@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"messenger/ws/internal/backoff"
 	"messenger/ws/internal/protocol"
 )
 
@@ -138,6 +139,7 @@ const (
 )
 
 type Engine struct {
+	random      backoff.Source
 	mu          sync.Mutex
 	config      Config
 	runtime     Runtime
@@ -162,7 +164,7 @@ func New(config Config, runtime Runtime, observer Observer) (*Engine, error) {
 		return nil, errors.New("latest engine needs a runtime and an observer")
 	}
 	return &Engine{
-		config: config, runtime: runtime, observer: observer,
+		random: backoff.Uniform, config: config, runtime: runtime, observer: observer,
 		channels: make(map[string]*channel), subscribers: make(map[Subscriber]*subscriber),
 		buckets: make(map[int64]map[*subscription]struct{}), auths: make(map[uint64]*pendingAuthorization),
 	}, nil

@@ -7,4 +7,5 @@ enum class OutboxStage(
     HYDRATE("hydrate"),
     PUBLISH("publish"),
     COMPLETE("complete"),
+    RELEASE("release"),
 }

@@ -258,6 +258,14 @@ groups:
           summary: Outbox publishers are repeatedly failing to publish
           description: Check Redis health and publisher logs.
 
+      - alert: MessengerOutboxEventsDiscarded
+        expr: sum(increase(messenger_outbox_discarded_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Outbox publishers discarded events that can never publish
+          description: Check publisher error logs for the event and room, and the producer that wrote an oversized event.
+
       - alert: MessengerOutboxSamplerFailed
         expr: messenger_outbox_backlog_sample_healthy == 0
         for: 2m

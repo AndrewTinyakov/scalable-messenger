@@ -45,6 +45,14 @@ class OutboxMetrics(
     private val retained = OutboxRetentionReason.entries.associateWith {
         registry.describedCounter("messenger.outbox.retained", "Outbox events left pending for retry by reason.", "reason", it.metricValue)
     }
+    private val discarded = OutboxDiscardReason.entries.associateWith {
+        registry.describedCounter(
+            "messenger.outbox.discarded",
+            "Outbox events removed without publication by reason.",
+            "reason",
+            it.metricValue,
+        )
+    }
     private val batches = OutboxBatchOutcome.entries.associateWith {
         Timer.builder("messenger.outbox.batch").description("Duration of an outbox publication batch by outcome.")
             .tag("outcome", it.metricValue).register(registry)
@@ -246,6 +254,10 @@ class OutboxMetrics(
         reason: OutboxRetentionReason,
         count: Int,
     ) = retained.getValue(reason).increment(count.toDouble())
+
+    fun discarded(
+        reason: OutboxDiscardReason,
+    ) = discarded.getValue(reason).increment()
 
     fun started(): Long = System.nanoTime()
 

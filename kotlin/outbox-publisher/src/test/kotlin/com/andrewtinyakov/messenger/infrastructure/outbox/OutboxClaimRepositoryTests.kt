@@ -534,6 +534,83 @@ class OutboxClaimRepositoryTests {
         claimRepository.complete(listOf(EventId(ids[1])), "group-order-second")
     }
 
+    @Test
+    fun `a failed group prefix becomes claimable after its retry delay in publication order`() {
+        val room = "group:${newId()}"
+        val ids = List(3) {
+            EventId(newId())
+        }
+        outboxRepository.enqueue(
+            ids.map {
+                OutboxMessage(it, room, "{}")
+            },
+        )
+        ids.forEach {
+            db.update(MESSENGER_OUTBOX_EVENTS).set(MESSENGER_OUTBOX_EVENTS.CREATED_AT, OffsetDateTime.parse("1960-01-01T00:00:00Z"))
+                .where(MESSENGER_OUTBOX_EVENTS.ID.eq(it.value)).execute()
+        }
+        val now = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS)
+        val limits = OutboxClaimLimits(1000, 3, 1000)
+
+        fun claimRoom(
+            at: OffsetDateTime,
+            owner: String,
+        ): List<EventId> = tx.execute {
+            claimRepository.claim(at, limits, owner, at.plusSeconds(30))
+        }
+            .filter {
+                it.message.room == room
+            }
+            .map {
+                it.message.id
+            }
+
+        assertEquals(ids, claimRoom(now, "retry-a"))
+        claimRepository.complete(ids.take(1), "retry-a")
+        val retryAt = now.plusSeconds(2)
+        assertEquals(
+            0,
+            tx.execute {
+                claimRepository.release(ids.drop(1), "retry-other", retryAt)
+            },
+        )
+        assertEquals(
+            2,
+            tx.execute {
+                claimRepository.release(ids.drop(1), "retry-a", retryAt)
+            },
+        )
+        assertEquals(
+            List(2) {
+                retryAt.toInstant()
+            },
+            ids.drop(1)
+                .map { id ->
+                    db.select(MESSENGER_OUTBOX_EVENTS.LEASE_UNTIL).from(MESSENGER_OUTBOX_EVENTS)
+                        .where(MESSENGER_OUTBOX_EVENTS.ID.eq(id.value)).fetchSingle().value1()!!.toInstant()
+                },
+        )
+        assertEquals(
+            0,
+            tx.execute {
+                claimRepository.release(ids.drop(1), "retry-a", now.plusSeconds(20))
+            },
+        )
+
+        assertEquals(emptyList<EventId>(), claimRoom(now.plusSeconds(1), "retry-b"))
+        assertEquals(ids.drop(1), claimRoom(retryAt.plusNanos(1_000), "retry-b"))
+        assertThrows(IllegalStateException::class.java) {
+            claimRepository.complete(ids.drop(1), "retry-a")
+        }
+        assertEquals(
+            0,
+            tx.execute {
+                claimRepository.release(ids.drop(1), "retry-a", retryAt.plusSeconds(1))
+            },
+        )
+        claimRepository.complete(ids.drop(1), "retry-b")
+    }
+
     companion object {
         @Container @JvmField
         val postgres = PostgreSQLContainer("postgres:19-alpine")

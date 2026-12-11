@@ -455,6 +455,10 @@ class SendMessageListenerTests {
         assertEquals(2.0, metrics.get("messenger.command.dependency.pauses").tag("kind", "send").counter().count())
         assertEquals(1L, metrics.get("messenger.command.dependency.outage").tag("kind", "send").timer().count())
         assertEquals(0.0, metrics.get("messenger.command.dependency.paused.consumers").tag("kind", "send").gauge().value())
+        assertEquals(
+            2.0,
+            metrics.get("messenger.command.consumed").tag("kind", "send").tag("outcome", "dependency_unavailable").counter().count(),
+        )
     }
 
     @Test

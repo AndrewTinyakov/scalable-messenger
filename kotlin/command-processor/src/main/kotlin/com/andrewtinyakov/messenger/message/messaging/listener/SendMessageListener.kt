@@ -2,6 +2,7 @@ package com.andrewtinyakov.messenger.message.messaging.listener
 
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageBatchCommandV1
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandConsumptionOutcome
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandDependencyFailure
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandKind
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyPause
@@ -205,8 +206,11 @@ class SendMessageListener(
                     throw error
                 }
                 error.dependencyCondition()
-                    ?.let {
-                        throw CommandDependencyFailure(it, error)
+                    ?.let { condition ->
+                        repeat(chunk.size) {
+                            metrics.commandConsumed(CommandKind.SEND, CommandConsumptionOutcome.of(condition))
+                        }
+                        throw CommandDependencyFailure(condition, error)
                     }
                 processIndividually(chunk, error, channel, settled)
                 return

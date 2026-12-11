@@ -569,3 +569,30 @@ test('a queued send still unresolved when traffic ends is reported apart from fa
   assert.deepEqual(Object.keys(metrics.failures), []);
   await device.close();
 });
+
+test('a queued send interrupted by a planned app close is left for verification, not failed', async t => {
+  const { state, device, metrics, frames, advance, sending } =
+    queuedFixture(t, () => 'UNKNOWN', { durationMs: 600000, dispatched: true });
+  await advance(15000);
+  device.sendLifetime.abort();
+  await advance(1000);
+  assert.equal(await sending, null);
+  assert.equal(frames.filter(frame => frame.type === 'send').length, 1);
+  assert.equal(state.failedActions, 0);
+  assert.deepEqual(Object.keys(metrics.failures), []);
+  assert.equal(metrics.counts['send.queuedUnresolvedAtCutoff'], undefined);
+  await device.close();
+});
+
+test('a queued send saved between its last poll and the traffic cutoff is not counted unresolved', async t => {
+  const { state, device, metrics, polls, advance, sending } =
+    queuedFixture(t, poll => poll < 4 ? 'UNKNOWN' : 'SAVED', { durationMs: 70000, dispatched: true });
+  await advance(65000);
+  const record = [...state.sends.values()][0];
+  state.saved(record, { status: 'SAVED', chatId: record.chatId, messageId: ulid(), sequence: '1' }, false);
+  await advance(10000);
+  await sending;
+  assert.deepEqual(polls, [10000, 30000, 60000]);
+  assert.equal(metrics.counts['send.queuedUnresolvedAtCutoff'], undefined);
+  await device.close();
+});

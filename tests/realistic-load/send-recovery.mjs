@@ -97,7 +97,7 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   const pending = () => !record.saved && !record.rejected && !signal.aborted;
   const windowEnd = sent + (state.sendWindowMs ?? SEND_CONFIRMATION_WINDOW_MS);
   const trafficEnd = state.started + (state.plan.profile.durationMs ?? Infinity);
-  const queuedCutoff = Math.max(windowEnd, trafficEnd);
+  const queuedCutoff = trafficEnd;
   const random = device.random ?? Math.random;
   let failures = 0;
   let resends = 0;
@@ -118,21 +118,22 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
   const pollQueued = async () => {
     for (let polls = 0; pending(); polls++) {
       const wait = queuedPollDelay(polls, random);
-      if (performance.now() + wait >= queuedCutoff) {
-        state.metrics.count('send.queuedUnresolvedAtCutoff');
-        return;
-      }
+      const last = performance.now() + wait >= queuedCutoff;
       const wake = new AbortController();
       record.wake = wake;
       const interrupted = AbortSignal.any([signal, wake.signal]);
       try {
-        await delay(wait, undefined, { signal: interrupted });
+        await delay(last ? Math.max(0, queuedCutoff - performance.now()) : wait, undefined, { signal: interrupted });
       } catch (error) {
         if (!interrupted.aborted) throw error;
       } finally {
         record.wake = null;
       }
       if (!pending()) return;
+      if (last) {
+        state.metrics.count('send.queuedUnresolvedAtCutoff');
+        return;
+      }
       state.metrics.count('send.queuedPolls');
       const result = await reconcile(queuedCutoff).catch(error => {
         if (signal.aborted || !transientStatusFailure(error)) throw error;
@@ -190,8 +191,8 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
     preWrite?.transition('write');
     socket = device.requireSocket();
   }
-  if (signal.aborted) preWrite?.finish('noWrite', 'socketClosed');
+  if (signal.aborted && !record.queued) preWrite?.finish('noWrite', 'socketClosed');
   if (record.saved) return record.saved;
-  if (record.queued && !record.rejected && !signal.aborted) return null;
+  if (record.queued && !record.rejected) return null;
   throw new Fault(record.rejected ?? 'sendPending');
 }

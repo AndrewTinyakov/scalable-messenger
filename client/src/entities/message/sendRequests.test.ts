@@ -267,9 +267,12 @@ describe('send requests', () => {
     fixture.requests.retryable(id(1), 'Invalid frame')
     const afterManual = fixture.sent.length
     await fixture.requests.reconcile(true)
+    const polls = fixture.statuses.mock.calls.length
     await vi.advanceTimersByTimeAsync(5 * 60000)
     expect(fixture.requests.list()[0].status).toBe('queued')
     expect(fixture.sent).toHaveLength(afterManual)
+    expect(fixture.statuses.mock.calls.length).toBeGreaterThan(polls)
+    expect(fixture.statuses.mock.calls.at(-1)?.[0]).toContain(id(1))
   })
 
   it('returns a lost manual resend to polling without resending automatically', async () => {

@@ -596,3 +596,32 @@ test('a queued send saved between its last poll and the traffic cutoff is not co
   assert.equal(metrics.counts['send.queuedUnresolvedAtCutoff'], undefined);
   await device.close();
 });
+
+test('a queued send whose status check fails near the cutoff is counted only if still pending then', async t => {
+  const { state, device, metrics, advance, sending } = queuedFixture(t, poll => {
+    if (poll === 3) throw new Fault('http503');
+    return 'UNKNOWN';
+  }, { durationMs: 70000, dispatched: true });
+  await advance(65000);
+  const record = [...state.sends.values()][0];
+  state.saved(record, { status: 'SAVED', chatId: record.chatId, messageId: ulid(), sequence: '1' }, false);
+  await advance(10000);
+  await sending;
+  assert.equal(metrics.counts['send.queuedUnresolvedAtCutoff'], undefined);
+  assert.equal(state.failedActions, 0);
+  await device.close();
+});
+
+test('a planned app close during a queued status retry leaves the send for verification', async t => {
+  const { state, device, metrics, advance, sending } = queuedFixture(t, poll => {
+    if (poll === 2) throw new Fault('http503');
+    return 'UNKNOWN';
+  }, { durationMs: 600000, dispatched: true });
+  await advance(35000);
+  device.sendLifetime.abort();
+  await advance(1000);
+  assert.equal(await sending, null);
+  assert.equal(state.failedActions, 0);
+  assert.deepEqual(Object.keys(metrics.failures), []);
+  await device.close();
+});

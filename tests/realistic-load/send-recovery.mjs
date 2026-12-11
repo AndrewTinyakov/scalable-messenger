@@ -107,7 +107,7 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
       try {
         return await device.reconcile(record);
       } catch (error) {
-        if (signal.aborted) preWrite?.finish('noWrite', 'socketClosed');
+        if (signal.aborted && !record.queued) preWrite?.finish('noWrite', 'socketClosed');
         const wait = transientStatusFailure(error) ? statusBackoff(++statusFailures, random) : Infinity;
         if (signal.aborted || performance.now() + wait >= deadline) throw error;
         state.metrics.count('send.statusBackoffs');
@@ -115,31 +115,38 @@ export async function deliverSend(state, device, due, chatId, payload, expected,
       }
     }
   };
+  const sleep = async ms => {
+    const wake = new AbortController();
+    record.wake = wake;
+    const interrupted = AbortSignal.any([signal, wake.signal]);
+    try {
+      await delay(ms, undefined, { signal: interrupted });
+    } catch (error) {
+      if (!interrupted.aborted) throw error;
+    } finally {
+      record.wake = null;
+    }
+  };
+  const awaitCutoff = async () => {
+    await sleep(Math.max(0, queuedCutoff - performance.now()));
+    if (pending()) state.metrics.count('send.queuedUnresolvedAtCutoff');
+  };
   const pollQueued = async () => {
     for (let polls = 0; pending(); polls++) {
       const wait = queuedPollDelay(polls, random);
-      const last = performance.now() + wait >= queuedCutoff;
-      const wake = new AbortController();
-      record.wake = wake;
-      const interrupted = AbortSignal.any([signal, wake.signal]);
-      try {
-        await delay(last ? Math.max(0, queuedCutoff - performance.now()) : wait, undefined, { signal: interrupted });
-      } catch (error) {
-        if (!interrupted.aborted) throw error;
-      } finally {
-        record.wake = null;
-      }
+      if (performance.now() + wait >= queuedCutoff) return awaitCutoff();
+      await sleep(wait);
       if (!pending()) return;
-      if (last) {
-        state.metrics.count('send.queuedUnresolvedAtCutoff');
-        return;
-      }
+      if (performance.now() >= queuedCutoff) return awaitCutoff();
       state.metrics.count('send.queuedPolls');
-      const result = await reconcile(queuedCutoff).catch(error => {
-        if (signal.aborted || !transientStatusFailure(error)) throw error;
-        state.metrics.count('send.queuedUnresolvedAtCutoff');
-        return null;
-      });
+      let result;
+      try {
+        result = await reconcile(queuedCutoff);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (!transientStatusFailure(error)) throw error;
+        return awaitCutoff();
+      }
       if (result !== 'UNKNOWN') return;
     }
   };

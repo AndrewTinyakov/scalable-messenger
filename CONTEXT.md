@@ -51,5 +51,6 @@
 - **Active connection** is a connection whose client is in use. **Online** means the user has at least one active connection on any device.
 - **Last seen** is the most recent time a user was online.
 - **Presence visibility** is the level at which a viewer may observe another account's presence.
+- **Gateway authorization** checks sessions, group membership and presence visibility against the SQL primary through gRPC.
 - **Presence watch** is a connection's set of subjects whose presence it requests.
 - **Group online count** is the number of online group members whose presence the viewer may see.

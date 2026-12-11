@@ -9,18 +9,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.Primary
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnExpression($$"!'${messenger.database.replica.url:}'.isBlank()")
 class ReplicaRoutingConfiguration {
-    @Bean
-    @ConfigurationProperties("spring.datasource.hikari")
-    fun primaryPool(
-        properties: DataSourceProperties,
-    ): HikariDataSource =
-        properties.initializeDataSourceBuilder().type(HikariDataSource::class.java).build()
-
     @Bean
     @ConfigurationProperties("messenger.database.replica.hikari")
     fun replicaPool(
@@ -32,13 +24,6 @@ class ReplicaRoutingConfiguration {
                 poolName = "replica"
                 isReadOnly = true
             }
-
-    @Bean
-    @Primary
-    fun dataSource(
-        @Qualifier("primaryPool") primary: HikariDataSource,
-        @Qualifier("replicaPool") replica: HikariDataSource,
-    ) = ReplicaRoutingDataSource(primary, replica)
 
     @Bean
     fun replicaLagMonitor(
@@ -56,7 +41,7 @@ class ReplicaRoutingConfiguration {
 
     @Bean
     fun replicaRoute(
-        routing: ReplicaRoutingDataSource,
+        routing: ApiRoutingDataSource,
         lag: ReplicaLagMonitor,
     ): ReplicaRoute = object : ReplicaRoute {
         override fun servableUntilNanos(): Long? = lag.servableUntilNanos

@@ -102,6 +102,30 @@ test('the edge accepts bracketed IPv6 origins with or without a port and rejects
   }
 }))
 
+test('PgBouncer keeps HTTP, gRPC and worker pool sizes independent', () => temporary((directory) => {
+  writeFileSync(`${directory}/pgbouncer`, '#!/bin/sh\n[ "$1" = "$PGBOUNCER_CONFIG_DIR/pgbouncer.ini" ]\n', { mode: 0o700 })
+  const result = spawnSync('sh', [resolve(root, 'deploy/pgbouncer/entrypoint.sh')], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${directory}:${process.env.PATH}`,
+      PGBOUNCER_CONFIG_DIR: directory,
+      POSTGRES_API_PASSWORD: 'api',
+      POSTGRES_COMMAND_PASSWORD: 'command',
+      POSTGRES_PUBLISHER_PASSWORD: 'publisher',
+      PGBOUNCER_API_POOL_SIZE: '8',
+      PGBOUNCER_GRPC_POOL_SIZE: '12',
+      PGBOUNCER_POOL_SIZE: '20',
+    },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const config = readFileSync(`${directory}/pgbouncer.ini`, 'utf8')
+  assert.match(config, /^messenger = .*\bpool_size=8\b/m)
+  assert.match(config, /^messenger_grpc = .*\bpool_size=12\b.*\bmax_db_connections=12\b/m)
+  assert.match(config, /^messenger_command = pool_size=20$/m)
+  assert.match(config, /^messenger_publisher = pool_size=20$/m)
+  assert.doesNotMatch(config, /^messenger_api\s*=/m)
+}))
+
 test('development secrets persist across runs, preserve existing values and use restricted files', () => temporary((directory) => {
   const original = `WS_TICKET_SECRET=${'a'.repeat(64)}\nMESSENGER_API_PORT=18881\n`
   writeFileSync(`${directory}/.env`, original)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_TIMER_DELAY_MS,
   queuedPollDelay,
   reconciliationRetryDelay,
   reconnectDelay,
@@ -7,6 +8,7 @@ import {
   retryDelay,
   sendRetryDelay,
   settleDelay,
+  timerDelay,
 } from './retry'
 
 describe('WebSocket reconnect delay', () => {
@@ -83,5 +85,13 @@ describe('queued send poll delay', () => {
     expect(queuedPollDelay(1, () => 0.5)).toBeCloseTo(20000)
     expect(queuedPollDelay(2, () => 0.9)).toBeCloseTo(34800)
     expect(queuedPollDelay(7, () => 0.5)).toBeCloseTo(30000)
+  })
+})
+
+describe('timerDelay', () => {
+  it('keeps delays within the browser timer range', () => {
+    expect(timerDelay(-5)).toBe(0)
+    expect(timerDelay(1500)).toBe(1500)
+    expect(timerDelay(30 * 24 * 60 * 60 * 1000)).toBe(MAX_TIMER_DELAY_MS)
   })
 })

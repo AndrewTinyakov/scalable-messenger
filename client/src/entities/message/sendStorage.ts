@@ -41,6 +41,14 @@ function isStoredSend(value: unknown): value is PendingSend {
   if (value.reason !== undefined && typeof value.reason !== 'string') return false
   if (value.overdue !== undefined && (value.overdue !== true || value.status !== 'queued'))
     return false
+  if (
+    value.queuedAt !== undefined &&
+    (typeof value.queuedAt !== 'number' ||
+      !Number.isFinite(value.queuedAt) ||
+      value.queuedAt < 0 ||
+      value.status !== 'queued')
+  )
+    return false
   if (value.messageId !== undefined && !isId(value.messageId)) return false
   if (
     value.lane !== undefined &&

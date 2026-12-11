@@ -13,7 +13,7 @@ import {
 } from '../shared/api/socket'
 import { connectSocket, type ConnectionState } from '../shared/api/socketConnection'
 import { runtimeConfig } from '../shared/config/runtime'
-import { retryDelay, settleDelay } from '../shared/lib/retry'
+import { retryDelay, settleDelay, timerDelay } from '../shared/lib/retry'
 import type { RemovalPosition } from './membershipChecks'
 import type { PreviewFence, SupersededSummary } from './useChatDirectory'
 
@@ -141,10 +141,17 @@ export function useMessengerSocket({
     const summaryChats = new Map<string, string | null>()
     let summaryFailures = 0
     let summaryRetryAt = 0
-    const summaryDelay = (delay: number) => Math.max(delay, summaryRetryAt - Date.now())
+    const summaryDelay = (delay: number) => timerDelay(Math.max(delay, summaryRetryAt - Date.now()))
     let requestedSummaries = new Set<string>()
     const refreshSummaries = async () => {
       if (disposed() || summary.phase === 'refreshing') return
+      if (Date.now() < summaryRetryAt) {
+        summary = {
+          phase: 'scheduled',
+          timer: setTimeout(() => void refreshSummaries(), summaryDelay(0)),
+        }
+        return
+      }
       summary = { phase: 'refreshing' }
       const batch = [...summaryChats].slice(0, SUMMARY_BATCH)
       for (const [id] of batch) summaryChats.delete(id)

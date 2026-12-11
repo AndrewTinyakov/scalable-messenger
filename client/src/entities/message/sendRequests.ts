@@ -125,7 +125,6 @@ export class SendRequests {
   private readonly lanes = new Map<string, LaneState>()
   private readonly unverified = new Set<string>()
   private readonly backoffs = new Map<string, SendBackoff>()
-  private readonly queuedSince = new Map<string, number>()
   private pacer: Timer = { phase: 'idle' }
   private checker: Timer = { phase: 'idle' }
   private nextSendAt = 0
@@ -479,8 +478,7 @@ export class SendRequests {
   queued(requestId: string): void {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return
-    this.advance(requestId, 'queued')
-    if (!this.queuedSince.has(requestId)) this.queuedSince.set(requestId, this.adapters.now())
+    this.advance(requestId, 'queued', { queuedAt: send.queuedAt ?? this.adapters.now() })
     if (this.flights.get(requestId)?.phase === 'awaiting-answer')
       this.flights.set(requestId, {
         phase: 'awaiting-result',
@@ -593,11 +591,14 @@ export class SendRequests {
       !this.adapters.isConnected()
     )
       return undefined
+    if (current.status === 'queued') {
+      this.republish(current)
+      return undefined
+    }
     this.flights.delete(requestId)
     this.cycles.delete(requestId)
     this.unverified.delete(requestId)
     this.backoffs.delete(requestId)
-    this.queuedSince.delete(requestId)
     this.lane(laneOf(current)).lastDispatchAt = 0
     this.advance(requestId, 'sending', { reason: undefined, overdue: undefined })
     this.pump()
@@ -623,7 +624,6 @@ export class SendRequests {
       this.cycles.delete(send.requestId)
       this.unverified.delete(send.requestId)
       this.backoffs.delete(send.requestId)
-      this.queuedSince.delete(send.requestId)
     }
     this.pump()
   }
@@ -652,6 +652,7 @@ export class SendRequests {
 
   private step(): void {
     if (this.ownership !== 'running' && this.ownership !== 'memory') return
+    this.markOverdue(this.adapters.now())
     if (!this.adapters.isConnected()) return this.armPacer(Infinity)
     const now = this.adapters.now()
     const lanes = sendLanes(dispatchable(this.sends))
@@ -675,7 +676,7 @@ export class SendRequests {
         continue
       if (head.status === 'queued') {
         this.track(head.requestId, now)
-        if (!this.queuedSince.has(head.requestId)) this.queuedSince.set(head.requestId, now)
+        if (head.queuedAt === undefined) this.advance(head.requestId, 'queued', { queuedAt: now })
         this.flights.set(head.requestId, {
           phase: 'awaiting-result',
           checkAt: now + this.queuedPollDelay(head.requestId),
@@ -738,6 +739,7 @@ export class SendRequests {
 
   private async confirm(): Promise<void> {
     const session = this.session
+    this.markOverdue(this.adapters.now())
     if (!session || !this.adapters.isConnected()) return
     const now = this.adapters.now()
     const due: string[] = []
@@ -761,8 +763,6 @@ export class SendRequests {
       if (this.find(requestId)?.status === 'queued') {
         const cycle = this.cycles.get(requestId)
         if (cycle && outcome !== 'busy') cycle.queuedPolls += 1
-        if (later - (this.queuedSince.get(requestId) ?? later) >= QUEUED_RECOVERY_MS)
-          this.advance(requestId, 'queued', { overdue: true })
         this.flights.set(requestId, {
           phase: 'awaiting-result',
           checkAt:
@@ -895,7 +895,48 @@ export class SendRequests {
     this.cycles.delete(send.requestId)
     this.unverified.delete(send.requestId)
     this.backoffs.delete(send.requestId)
-    this.queuedSince.delete(send.requestId)
+    this.pump()
+  }
+
+  private markOverdue(now: number): void {
+    for (const send of this.sends)
+      if (
+        send.status === 'queued' &&
+        !send.overdue &&
+        send.queuedAt !== undefined &&
+        now - send.queuedAt >= QUEUED_RECOVERY_MS
+      )
+        this.advance(send.requestId, 'queued', { overdue: true })
+  }
+
+  private republish(target: PendingSend): void {
+    const key = laneOf(target)
+    const queue = sendLanes(dispatchable(this.sends)).get(key) ?? [target]
+    const through = queue.findIndex((send) => send.requestId === target.requestId)
+    const batch = queue
+      .slice(0, through < 0 ? 0 : through + 1)
+      .filter((send) => send.status === 'queued')
+    if (!batch.some((send) => send.requestId === target.requestId)) batch.push(target)
+    const now = this.adapters.now()
+    for (const send of batch) {
+      this.track(send.requestId, now)
+      this.unverified.delete(send.requestId)
+      this.backoffs.delete(send.requestId)
+      this.advance(send.requestId, 'queued', { overdue: undefined, queuedAt: now })
+      this.flights.set(send.requestId, {
+        phase: 'awaiting-result',
+        checkAt: now + this.queuedPollDelay(send.requestId),
+      })
+    }
+    this.lane(key).lastDispatchAt = now
+    const current = batch.map((send) => this.find(send.requestId) ?? send)
+    try {
+      if (current.length > 1 && this.adapters.sendBatch) this.adapters.sendBatch(current)
+      else for (const send of current) this.adapters.send(send)
+      if (!this.adapters.isConnected()) this.disconnected()
+    } catch {
+      this.disconnected()
+    }
     this.pump()
   }
 
@@ -930,6 +971,9 @@ export class SendRequests {
     if (this.adapters.isConnected())
       for (const flight of this.flights.values())
         if (flight.phase !== 'checking') at = Math.min(at, flight.checkAt)
+    for (const send of this.sends)
+      if (send.status === 'queued' && !send.overdue && send.queuedAt !== undefined)
+        at = Math.min(at, send.queuedAt + QUEUED_RECOVERY_MS)
     this.checker = this.rearm(this.checker, at, () => {
       this.checker = { phase: 'idle' }
       void this.confirm()

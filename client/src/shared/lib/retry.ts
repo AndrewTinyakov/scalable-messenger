@@ -1,5 +1,11 @@
 export type Random = () => number
 
+export const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+export function timerDelay(delay: number): number {
+  return Math.min(Math.max(0, delay), MAX_TIMER_DELAY_MS)
+}
+
 const MAX_DELAY_MS = 30000
 export const MAX_REQUEST_RETRY_AFTER_MS = MAX_DELAY_MS
 const MAX_DOUBLINGS = 5

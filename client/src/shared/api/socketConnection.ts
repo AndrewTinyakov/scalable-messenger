@@ -1,5 +1,5 @@
 import { isNetworkOnline, subscribeNetwork } from '../lib/network'
-import { reconnectDelay } from '../lib/retry'
+import { reconnectDelay, timerDelay } from '../lib/retry'
 import { ApiError, earliestRetryAt } from './http'
 import {
   COMMAND_ERRORS_OFFER,
@@ -77,8 +77,9 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
       phase: 'waiting',
       timer: setTimeout(() => {
         transition({ phase: 'idle' })
-        void connect('scheduledRetry')
-      }, delay),
+        if (Date.now() < ticketRetryAt) retry()
+        else void connect('scheduledRetry')
+      }, timerDelay(delay)),
     })
   }
 

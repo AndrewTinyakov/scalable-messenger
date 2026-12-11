@@ -112,6 +112,7 @@ export function setup(initial: PendingSend[] = [], options: { batching?: boolean
     isConnected: () => connected,
     createId: () => id(++nextId),
     now: () => time,
+    random: () => 0.5,
     onChange: (sends) => {
       changes.push(sends)
     },

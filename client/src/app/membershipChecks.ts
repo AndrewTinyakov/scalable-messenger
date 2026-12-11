@@ -1,6 +1,6 @@
 import type { Chat } from '../entities/chat/model'
 import { ApiError } from '../shared/api/http'
-import { reconnectDelay } from '../shared/lib/reconnect'
+import { retryDelay } from '../shared/lib/reconnect'
 import type { MembershipEvidence } from './useChatDirectory'
 
 export const MEMBERSHIP_CHECK_ATTEMPTS = 3
@@ -172,7 +172,7 @@ export class MembershipChecks {
         check.phase = 'checking'
         resolve()
       }
-      check.timer = setTimeout(() => check.wake?.(), reconnectDelay(check.attempts))
+      check.timer = setTimeout(() => check.wake?.(), retryDelay(check.attempts))
     })
   }
 }

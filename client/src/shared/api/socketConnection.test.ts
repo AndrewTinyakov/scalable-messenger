@@ -57,22 +57,22 @@ describe('socket connection lifecycle', () => {
 
   it('publishes the retry deadline and cancels the scheduled wait for retryNow', async () => {
     vi.useFakeTimers()
-    vi.spyOn(Math, 'random').mockReturnValue(0)
     const test = fixture()
+    test.options.random = () => 0.5
     test.options.onRetryScheduled = vi.fn()
     const close = test.start()
     await Promise.resolve()
     test.sockets[0].onclose?.({ code: 1006 })
-    expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(Date.now() + 500)
+    expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(Date.now() + 1000)
     close.retryNow()
     await Promise.resolve()
     expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(null)
     expect(test.sockets).toHaveLength(2)
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(1000)
     expect(test.sockets).toHaveLength(2)
     test.sockets[1].onclose?.({ code: 1006 })
-    expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(Date.now() + 1000)
-    await vi.advanceTimersByTimeAsync(1000)
+    expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(Date.now() + 2000)
+    await vi.advanceTimersByTimeAsync(2000)
     expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(null)
     expect(test.sockets).toHaveLength(3)
     close()
@@ -80,6 +80,88 @@ describe('socket connection lifecycle', () => {
     close.retryNow()
     expect(test.sockets).toHaveLength(3)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('spreads automatic reconnects from zero up to the full ceiling', async () => {
+    vi.useFakeTimers()
+    const test = fixture()
+    let draw = 0
+    test.options.random = () => draw
+    test.options.onRetryScheduled = vi.fn()
+    test.start()
+    await Promise.resolve()
+    test.sockets[0].onclose?.({ code: 1006 })
+    expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(Date.now())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.sockets).toHaveLength(2)
+    draw = 0.999
+    test.sockets[1].onclose?.({ code: 1006 })
+    expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(Date.now() + 3996)
+  })
+
+  it('holds an automatic reconnect announcement for the settle delay and replays its frames', async () => {
+    vi.useFakeTimers()
+    const test = fixture()
+    test.options.random = () => 0
+    test.options.settleDelay = vi.fn(() => 400)
+    test.start()
+    await Promise.resolve()
+    test.sockets[0].onopen?.()
+    expect(test.options.settleDelay).not.toHaveBeenCalled()
+    expect(test.options.onOpen).toHaveBeenCalledTimes(1)
+    test.sockets[0].onclose?.({ code: 1006 })
+    await vi.advanceTimersByTimeAsync(0)
+    test.sockets[1].onopen?.()
+    const frame = { type: 'error', version: 1, code: 'DEPENDENCY_UNAVAILABLE' }
+    test.sockets[1].onmessage?.({ data: JSON.stringify(frame) })
+    expect(test.options.settleDelay).toHaveBeenCalledOnce()
+    expect(test.options.onEvent).not.toHaveBeenCalled()
+    expect(test.options.onOpen).toHaveBeenCalledTimes(1)
+    expect(test.options.onState).toHaveBeenLastCalledWith('connecting')
+    await vi.advanceTimersByTimeAsync(399)
+    expect(test.options.onOpen).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(test.options.onState).toHaveBeenLastCalledWith('connected')
+    expect(test.options.onOpen).toHaveBeenLastCalledWith(test.sockets[1])
+    expect(test.options.onEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining(frame),
+      test.sockets[1],
+    )
+    expect(vi.mocked(test.options.onOpen).mock.invocationCallOrder[1]).toBeLessThan(
+      vi.mocked(test.options.onEvent).mock.invocationCallOrder[0],
+    )
+  })
+
+  it('announces a manual retry at once and keeps network-online reconnects immediate', async () => {
+    vi.useFakeTimers()
+    let online = true
+    const network = Object.assign(new EventTarget(), {
+      navigator: {
+        get onLine() {
+          return online
+        },
+      },
+    })
+    vi.stubGlobal('window', network)
+    const test = fixture()
+    test.options.random = () => 0.5
+    test.options.settleDelay = vi.fn(() => 400)
+    const close = test.start()
+    await Promise.resolve()
+    test.sockets[0].onclose?.({ code: 1006 })
+    close.retryNow()
+    await Promise.resolve()
+    test.sockets[1].onopen?.()
+    expect(test.options.onOpen).toHaveBeenLastCalledWith(test.sockets[1])
+    online = false
+    network.dispatchEvent(new Event('offline'))
+    online = true
+    network.dispatchEvent(new Event('online'))
+    await Promise.resolve()
+    expect(test.sockets).toHaveLength(3)
+    test.sockets[2].onopen?.()
+    expect(test.options.onOpen).toHaveBeenLastCalledWith(test.sockets[2])
+    expect(test.options.settleDelay).not.toHaveBeenCalled()
   })
 
   it('ignores manual retries while connecting, connected, offline, or revoked', async () => {

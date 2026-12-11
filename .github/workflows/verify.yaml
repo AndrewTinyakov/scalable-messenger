@@ -176,9 +176,13 @@ jobs:
         with:
           node-version: 24.21.0
           cache: npm
-          cache-dependency-path: client/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
       - name: Install JavaScript dependencies
-        run: npm --prefix client ci
+        run: |
+          npm ci
+          npm --prefix client ci
       - name: Validate deployment configuration
         run: |
           node scripts/prepare-dev-env.mjs

@@ -18,13 +18,14 @@ import org.jooq.ExecuteContext
 import org.jooq.ExecuteListener
 import org.jooq.impl.DSL
 import org.jooq.impl.DefaultExecuteListenerProvider
-import org.jooq.impl.SQLDataType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -71,13 +72,16 @@ class MessageSendBatchServiceTests
             val commands = (1..16).map {
                 command(sender, newId(), "message $it", chat = chat)
             }
+            val sendingThread = Thread.currentThread()
             val statements = AtomicInteger()
             val previous = db.configuration().executeListenerProviders()
             val listener = object : ExecuteListener {
                 override fun executeStart(
                     context: ExecuteContext,
                 ) {
-                    statements.incrementAndGet()
+                    if (Thread.currentThread() === sendingThread) {
+                        statements.incrementAndGet()
+                    }
                 }
             }
             db.configuration().set(*previous, DefaultExecuteListenerProvider(listener))
@@ -92,7 +96,7 @@ class MessageSendBatchServiceTests
                 db.configuration().set(*previous)
             }
 
-            assertTrue(statements.get() in 1..30, "Expected one to 30 SQL executions, observed ${statements.get()}")
+            assertTrue(statements.get() in 1..6, "Expected at most six SQL executions, observed ${statements.get()}")
             assertEquals(
                 (1L..16L).toList(),
                 db.select(MESSAGES.SEQUENCE).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chat))
@@ -162,26 +166,56 @@ class MessageSendBatchServiceTests
             val first = command(sender, newId(), "first", chat = chat)
             val second = command(sender, newId(), "second", chat = chat)
 
-            assertEquals(
-                listOf(CommandResult.SAVED, CommandResult.DUPLICATE, CommandResult.SAVED),
-                batches.process(listOf(first, first, second)),
-            )
-
+            val owner = Thread.currentThread()
+            var verified = false
+            val beforeCommit = object : TransactionSynchronization {
+                override fun beforeCommit(
+                    readOnly: Boolean,
+                ) {
+                    assertBatchCounts(chat, 2)
+                    concurrently {
+                        assertBatchCounts(chat, 0)
+                    }.get(10, TimeUnit.SECONDS)
+                    verified = true
+                }
+            }
+            val listener = object : ExecuteListener {
+                override fun executeStart(
+                    context: ExecuteContext,
+                ) {
+                    if (Thread.currentThread() == owner && beforeCommit !in TransactionSynchronizationManager.getSynchronizations()) {
+                        TransactionSynchronizationManager.registerSynchronization(beforeCommit)
+                    }
+                }
+            }
+            val previous = db.configuration().executeListenerProviders()
+            db.configuration().set(*previous, DefaultExecuteListenerProvider(listener))
+            try {
+                assertEquals(
+                    listOf(CommandResult.SAVED, CommandResult.DUPLICATE, CommandResult.SAVED),
+                    batches.process(listOf(first, first, second)),
+                )
+            } finally {
+                db.configuration().set(*previous)
+            }
+            assertTrue(verified)
+            assertBatchCounts(chat, 2)
             assertEquals(
                 listOf(1L, 2L),
                 db.select(MESSAGES.SEQUENCE).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chat))
                     .orderBy(MESSAGES.SEQUENCE)
                     .fetch(MESSAGES.SEQUENCE),
             )
-            assertEquals(3L, db.select(CHATS.NEXT_SEQUENCE).from(CHATS).where(CHATS.ID.eq(chat)).fetchSingle().value1())
-            val transactionId = DSL.field(DSL.name("xmin"), SQLDataType.OTHER).cast(SQLDataType.CLOB).`as`(DSL.name("transaction_id"))
-            val writes = db.select(transactionId).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chat))
-                .unionAll(db.select(transactionId).from(SEND_REQUESTS).where(SEND_REQUESTS.CHAT_ID.eq(chat)))
-                .unionAll(
-                    db.select(transactionId).from(MESSENGER_OUTBOX_EVENTS)
-                        .where(outboxChatId.eq(chat)),
-                ).asTable(DSL.name("writes"))
-            assertEquals(1, db.select(DSL.countDistinct(writes.field(transactionId)!!)).from(writes).fetchSingle().value1())
+        }
+
+        private fun assertBatchCounts(
+            chat: String,
+            messages: Int,
+        ) {
+            assertEquals(messages, db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat)))
+            assertEquals(messages, db.fetchCount(SEND_REQUESTS, SEND_REQUESTS.CHAT_ID.eq(chat)))
+            assertEquals(messages * 2, db.fetchCount(MESSENGER_OUTBOX_EVENTS, outboxChatId.eq(chat)))
+            assertEquals(messages + 1L, db.select(CHATS.NEXT_SEQUENCE).from(CHATS).where(CHATS.ID.eq(chat)).fetchSingle().value1())
         }
 
         @Test
@@ -193,7 +227,9 @@ class MessageSendBatchServiceTests
             val commands = listOf(command(sender, newId(), "first", chat = chat), command(sender, failingRequest, "fails", chat = chat))
             val constraint = "reject_${newId()}"
             db.alterTable(SEND_REQUESTS)
-                .add(DSL.constraint(DSL.name(constraint)).check(SEND_REQUESTS.REQUEST_ID.ne(failingRequest)))
+                .add(
+                    DSL.constraint(DSL.name(constraint)).check(SEND_REQUESTS.STATUS.isNull.or(SEND_REQUESTS.REQUEST_ID.ne(failingRequest))),
+                )
                 .execute()
             try {
                 assertThrows(RuntimeException::class.java) {

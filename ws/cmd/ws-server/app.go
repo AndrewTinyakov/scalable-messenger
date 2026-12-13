@@ -40,12 +40,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer groupAuth.Close()
-	publisher, err := rabbitmq.New(cfg.RabbitURLs, cfg.PublishConcurrency, cfg.ConfirmTimeout)
+	publisher, err := rabbitmq.NewConfigured(cfg.RabbitURLs, cfg.PublishConcurrency, cfg.ConfirmTimeout, cfg.SendPartitions, cfg.Protection)
 	if err != nil {
 		return err
 	}
 	defer publisher.Close()
-	redis, err := redisroom.New(cfg.RedisURL, cfg.RedisClusterNodes)
+	redis, err := redisroom.NewProtected(cfg.RedisURL, cfg.RedisClusterNodes, cfg.Protection)
 	if err != nil {
 		return err
 	}

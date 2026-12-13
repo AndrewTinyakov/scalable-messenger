@@ -4,6 +4,7 @@ import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
+import com.andrewtinyakov.messenger.message.model.ProtectedMessage
 import com.andrewtinyakov.messenger.message.model.RequestId
 import com.andrewtinyakov.messenger.message.model.SavedMessage
 import com.andrewtinyakov.messenger.message.model.SendResult
@@ -25,6 +26,18 @@ interface MessageRepository {
         messageId: MessageId,
     ): Message?
 
+    fun findProtectedMessagesByIds(
+        chatId: ChatId,
+        userId: UserId,
+        messageIds: List<MessageId>,
+    ): List<ProtectedMessage>
+
+    fun findProtectedMessage(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+    ): ProtectedMessage?
+
     fun findReply(
         chatId: ChatId,
         userId: UserId,
@@ -45,10 +58,9 @@ interface MessageRepository {
         limit: Int,
     ): List<Message>
 
-    fun lockSend(
-        senderId: UserId,
-        requestId: RequestId,
-    )
+    fun reserveSends(
+        requests: List<SendReservation>,
+    ): Set<Pair<UserId, RequestId>>
 
     fun findSendResult(
         senderId: UserId,
@@ -65,11 +77,6 @@ interface MessageRepository {
     ): List<SendResult>
 
     fun insertSendResult(
-        result: SendResult,
-    )
-
-    fun insertSavedMessage(
-        message: Message,
         result: SendResult,
     )
 

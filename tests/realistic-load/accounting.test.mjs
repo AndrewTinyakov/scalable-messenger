@@ -150,7 +150,10 @@ test('forwarding selects an immutable fixture source rather than a concurrently 
   device.get = async (path, args) => {
     assert.equal(path, '/chats/' + source + '/messages');
     assert.equal(args.beforeSeq, '101');
-    return { messages: [{ id: ulid(), chatId: source, senderId: user, sequence: '100', messageVersion: '1', body: 'stable seeded content' }] };
+    return { messages: [
+      { id: ulid(), chatId: source, senderId: user, sequence: '99', messageVersion: '1', body: 'older seeded content' },
+      { id: ulid(), chatId: source, senderId: user, sequence: '100', messageVersion: '1', body: 'stable seeded content' },
+    ] };
   };
   state.expected = () => [];
   state.send = async (_, due, id, frame) => {
@@ -159,7 +162,7 @@ test('forwarding selects an immutable fixture source rather than a concurrently 
     assert.equal(frame.forwardFromChatId, source);
     return { id: ulid(), chatId: chat, sequence: '101' };
   };
-  await state.perform({ type: 'forward', actor: 0, device: 0, chat: 0, source: 1, reference: { back: 1 } }, performance.now());
+  await state.perform({ type: 'forward', actor: 0, device: 0, chat: 0, source: 1 }, performance.now());
   assert.equal(device.selected, destination);
 });
 
@@ -529,4 +532,27 @@ test('only a scheduled app close can interrupt login without failing the gate', 
   state.http.request = async () => { throw new Fault('socketClosed'); };
   await state.dispatch(action, performance.now());
   assert.equal(state.failedActions, 1);
+});
+
+test('a missing send on a busy shard never redirects an edit or deletion to the latest message', async () => {
+  const { state, chat, device } = fixture();
+  state.shard = { index: 0, count: 2 };
+  const latest = { id: ulid(), chatId: chat, messageVersion: '2', body: 'previous edit' };
+  device.view(chat).messages = [latest];
+  const reference = { send: 42 };
+  for (const type of ['edit', 'deleteSelf', 'deleteEveryone', 'readers']) {
+    await assert.rejects(state.reference({ type, reference }, device, chat), { code: 'unresolvedReference' });
+  }
+  assert.equal(await state.reference({ type: 'send', reference }, device, chat), latest);
+});
+
+test('an uncertain second edit accepts only the exact previous or requested revision', async () => {
+  for (const [body, version, mismatches] of [['previous edit', '2', 0], ['fixture body', '2', 2], ['previous edit', '3', 2], ['next edit', '3', 0]]) {
+    const { state, chat, device, user } = fixture(async () => ({ messages: [{ id: record.saved.id, chatId: chat,
+      senderId: user, sequence: '1', messageVersion: version, body }] }));
+    const record = track(state, device, chat, '1');
+    state.mutations.set(record.saved.id, { kind: 'edit', device, status: 'uncertain', body: 'next edit', version: '3',
+      before: { body: 'previous edit', version: '2' } });
+    assert.equal((await state.verify()).durableMismatches, mismatches);
+  }
 });

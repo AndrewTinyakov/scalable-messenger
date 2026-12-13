@@ -151,8 +151,9 @@ export class Run {
   }
 
   async reference(action, device, id) {
-    const reference = action.reference?.send !== undefined && this.shard.count > 1 && !this.byAction.has(action.reference.send)
-      ? { back: 1 } : action.reference;
+    const remoteReply = action.type === 'send' && action.reference?.send !== undefined &&
+      this.shard.count > 1 && !this.byAction.has(action.reference.send);
+    const reference = remoteReply ? { back: 1 } : action.reference;
     const recent = device.view(id).messages;
     const candidates = action.type === 'send' && reference?.back !== undefined ? recent.filter(message => {
       const mutation = this.mutations.get(message.id);

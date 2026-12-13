@@ -8,6 +8,7 @@ import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStageRecorder
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
 import com.andrewtinyakov.messenger.infrastructure.outbox.publication.OutboxEventPublisher
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import jakarta.annotation.PreDestroy
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.stereotype.Component
@@ -23,6 +24,7 @@ class RoomEventPublisher(
     private val publicationHydration: PublicationHydration,
     chatRepository: ChatRepository,
     presenceRedis: PresenceRedis,
+    protection: MessageProtection,
 ) : OutboxEventPublisher,
     AutoCloseable {
     private val scheduler = Schedulers.newBoundedElastic(
@@ -30,7 +32,7 @@ class RoomEventPublisher(
         outboxPublisherProperties.roomPublicationQueueCapacity,
         "room-publication",
     )
-    private val publication = RoomPublicationScript(redis, presenceRedis.template, mapper, properties) { chatId ->
+    private val publication = RoomPublicationScript(redis, presenceRedis.template, mapper, properties, protection) { chatId ->
         chatRepository.findMemberIds(ChatId(chatId)).map(UserId::value)
     }
 

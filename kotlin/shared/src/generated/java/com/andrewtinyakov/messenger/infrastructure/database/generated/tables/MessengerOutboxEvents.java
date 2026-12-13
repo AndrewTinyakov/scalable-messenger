@@ -102,12 +102,17 @@ public class MessengerOutboxEvents extends TableImpl<MessengerOutboxEventsRecord
     /**
      * The column <code>public.messenger_outbox_events.publication_order</code>.
      */
-    public final TableField<MessengerOutboxEventsRecord, Long> PUBLICATION_ORDER = createField(DSL.name("publication_order"), SQLDataType.BIGINT.nullable(false).generatedAlwaysAsIdentity(), this, "");
+    public final TableField<MessengerOutboxEventsRecord, Long> PUBLICATION_ORDER = createField(DSL.name("publication_order"), SQLDataType.BIGINT.nullable(false).generatedByDefaultAsIdentity(), this, "");
 
     /**
      * The column <code>public.messenger_outbox_events.room_kind</code>.
      */
     public final TableField<MessengerOutboxEventsRecord, RoomKind> ROOM_KIND = createField(DSL.name("room_kind"), SQLDataType.VARCHAR.nullable(false).asEnumDataType(RoomKind.class), this, "");
+
+    /**
+     * The column <code>public.messenger_outbox_events.bucket</code>.
+     */
+    public final TableField<MessengerOutboxEventsRecord, Integer> BUCKET = createField(DSL.name("bucket"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("0"), SQLDataType.INTEGER)), this, "");
 
     private MessengerOutboxEvents(Name alias, Table<MessengerOutboxEventsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -147,7 +152,7 @@ public class MessengerOutboxEvents extends TableImpl<MessengerOutboxEventsRecord
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.MESSENGER_OUTBOX_EVENTS_PENDING_IDX, Indexes.MESSENGER_OUTBOX_EVENTS_PENDING_ROOM_ORDER_IDX, Indexes.MESSENGER_OUTBOX_EVENTS_PUBLICATION_ORDER_IDX);
+        return Arrays.asList(Indexes.MESSENGER_OUTBOX_EVENTS_PENDING_IDX, Indexes.MESSENGER_OUTBOX_EVENTS_PENDING_ROOM_ORDER_IDX, Indexes.OUTBOX_BUCKET_PENDING_IDX);
     }
 
     @Override

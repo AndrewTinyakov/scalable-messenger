@@ -8,7 +8,7 @@ internal data class AnchorNeighbours(
 ) {
     fun closestTo(
         anchorAt: Long,
-    ): Message? =
+    ): ProtectedMessage? =
         listOfNotNull(before.messages.lastOrNull(), after.messages.firstOrNull())
             .minByOrNull {
                 abs(it.sequence - anchorAt)

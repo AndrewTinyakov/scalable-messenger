@@ -1,0 +1,6 @@
+- targets: [ysql:7000]
+  labels: {component: master}
+- targets: [ysql:9000]
+  labels: {component: tserver}
+- targets: [ysql:13000]
+  labels: {component: ysql}

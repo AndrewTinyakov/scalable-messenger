@@ -1,0 +1,29 @@
+groups:
+  - name: messenger-postgres
+    rules:
+      - alert: MessengerPostgresUnavailable
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: PostgreSQL exporter cannot connect to the database
+          description: Check PostgreSQL and the exporter credentials.
+
+      - alert: MessengerPostgresConnectionsHigh
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: PostgreSQL connections exceed 80 percent of max_connections
+          description: Check Hikari pool sizes and connection leaks across all replicas.
+
+      - alert: MessengerPostgresLockWait
+        expr: messenger_postgres_activity_oldest_lock_query_age_seconds > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: PostgreSQL queries are persistently waiting for locks
+          description: Check transaction age, chat contention and the database wait panels. Query age includes time before the lock wait.

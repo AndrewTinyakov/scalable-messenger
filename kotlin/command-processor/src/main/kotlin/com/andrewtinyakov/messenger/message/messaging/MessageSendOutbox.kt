@@ -1,8 +1,8 @@
 package com.andrewtinyakov.messenger.message.messaging
 
+import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.Chat
 import com.andrewtinyakov.messenger.chat.model.ChatKind
-import com.andrewtinyakov.messenger.chat.repository.ChatRepository
 import com.andrewtinyakov.messenger.generated.messaging.event.SavedMessageReferenceV1
 import com.andrewtinyakov.messenger.generated.messaging.event.SendRejectedEventV1
 import com.andrewtinyakov.messenger.generated.messaging.event.SendRejectionReason
@@ -20,17 +20,17 @@ import tools.jackson.databind.ObjectMapper
 
 @Component
 class MessageSendOutbox(
-    private val chatRepository: ChatRepository,
     private val outboxRepository: OutboxRepository,
     private val mapper: ObjectMapper,
 ) {
     fun rooms(
         chat: Chat,
+        members: Set<UserId>,
     ): List<String> =
         if (chat.kind == ChatKind.GROUP) {
             listOf(RoomAddress.group(chat.id))
         } else {
-            chatRepository.findMemberIds(chat.id).map(RoomAddress::user)
+            members.map(RoomAddress::user)
         }
 
     internal fun savedReferences(

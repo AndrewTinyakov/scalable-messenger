@@ -1,0 +1,54 @@
+x-ysql: &ysql
+  SPRING_JOOQ_SQL_DIALECT: YUGABYTEDB
+  SPRING_DATASOURCE_URL: ${MESSENGER_YSQL_URL:?Set a verified YSQL JDBC cluster URL}
+  SPRING_DATASOURCE_DRIVER_CLASS_NAME: ${MESSENGER_YSQL_DRIVER:-org.postgresql.Driver}
+  SPRING_DATASOURCE_USERNAME: messenger_runtime
+  SPRING_DATASOURCE_PASSWORD: ${MESSENGER_YSQL_PASSWORD:?Supply the runtime role password}
+  SPRING_FLYWAY_ENABLED: 'false'
+  MESSENGER_API_GRPC_DB_URL: ${MESSENGER_YSQL_URL}
+  MESSENGER_DATABASE_REPLICA_URL: ${MESSENGER_YSQL_FOLLOWER_URL:-}
+  MESSENGER_BUCKETS_ENABLED: 'true'
+
+services:
+  postgres: !reset null
+  pgbouncer: !reset null
+  postgres-observability-init: !reset null
+  postgres-exporter: !reset null
+  postgres-replication-init: !reset null
+  postgres-replica-1: !reset null
+  postgres-replica-2: !reset null
+  grafana:
+    volumes:
+      - ./deploy/grafana/yugabyte:/var/lib/grafana/dashboards/engine:ro
+  prometheus:
+    networks: [cluster]
+    volumes:
+      - ./deploy/yugabyte/prometheus:/etc/prometheus/database:ro
+      - ${MESSENGER_YSQL_METRICS_TARGETS:-./deploy/yugabyte/cluster/targets.yaml}:/etc/prometheus/database/targets.yaml:ro
+      - ${MESSENGER_YSQL_METRICS_MINIMUM:-./deploy/yugabyte/cluster/minimum.yaml}:/etc/prometheus/database/minimum.yaml:ro
+  api-1:
+    environment: *ysql
+    networks:
+      cluster:
+    depends_on: !override
+      redis-cluster-init: { condition: service_completed_successfully }
+  api-2:
+    environment: *ysql
+    networks:
+      cluster:
+    depends_on: !override
+      redis-cluster-init: { condition: service_completed_successfully }
+  messenger-command-processor:
+    environment: *ysql
+    networks: [cluster]
+    depends_on: !override
+      rabbitmq-cluster-init: { condition: service_completed_successfully }
+      redis-cluster-init: { condition: service_completed_successfully }
+  messenger-outbox-publisher:
+    environment: *ysql
+    networks: [cluster]
+    depends_on: !override
+      redis-cluster-init: { condition: service_completed_successfully }
+
+networks:
+  cluster: {}

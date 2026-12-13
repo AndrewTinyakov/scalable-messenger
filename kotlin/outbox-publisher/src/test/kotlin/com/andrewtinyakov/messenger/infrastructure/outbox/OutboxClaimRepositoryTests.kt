@@ -2,9 +2,12 @@ package com.andrewtinyakov.messenger.infrastructure.outbox
 
 import com.andrewtinyakov.messenger.MessengerOutboxPublisherApplication
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSENGER_OUTBOX_EVENTS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.OUTBOX_BUCKET_LEASES
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowState
 import com.andrewtinyakov.messenger.infrastructure.outbox.publication.OutboxPublicationWorker
 import com.andrewtinyakov.messenger.shared.id.newId
+import io.lettuce.core.KillArgs
+import io.lettuce.core.RedisClient
 import org.jooq.DSLContext
 import org.jooq.ExecuteContext
 import org.jooq.ExecuteListener
@@ -13,29 +16,36 @@ import org.jooq.impl.DSL
 import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
+import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.PostgreSQLContainer
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.sql.DataSource
 
-@Testcontainers
 @SpringBootTest(classes = [MessengerOutboxPublisherApplication::class])
 class OutboxClaimRepositoryTests {
     @MockitoBean private lateinit var worker: OutboxPublicationWorker
@@ -47,6 +57,177 @@ class OutboxClaimRepositoryTests {
     @Autowired private lateinit var tx: TransactionTemplate
 
     @Autowired private lateinit var db: DSLContext
+
+    @Autowired private lateinit var redisConnections: LettuceConnectionFactory
+
+    @Autowired private lateinit var dataSource: DataSource
+
+    private val bucketProperties = BucketProperties(true, Duration.ofSeconds(60), Duration.ofSeconds(4))
+
+    @Test
+    fun `only live owners claim their buckets and takeover advances the fence`() {
+        val leases = OUTBOX_BUCKET_LEASES
+        val notifications = mock(BucketSubscriptions::class.java)
+        val first = BucketOwnership(db, bucketProperties, notifications, OutboxPublisherProperties())
+        val second = BucketOwnership(db, bucketProperties, notifications, OutboxPublisherProperties())
+        tx.executeWithoutResult { status ->
+            status.setRollbackOnly()
+            first.refresh()
+            val now = OffsetDateTime.now()
+            val initial = first.snapshot(now)
+            assertEquals(OutboxBuckets.COUNT, initial.size)
+            val cutoff = Instant.ofEpochMilli(initial.values.first().expiresAtMs)
+                .atOffset(now.offset).minus(bucketProperties.refresh)
+            assertTrue(first.snapshot(cutoff).isEmpty())
+            assertEquals(initial, first.snapshot(cutoff.minusNanos(1_000_000)))
+
+            second.refresh()
+            assertTrue(second.snapshot(now).isEmpty())
+            first.refresh()
+            val renewed = first.snapshot(now)
+            assertTrue(renewed.size in 1 until initial.size)
+            renewed.forEach { (bucket, fence) ->
+                assertEquals(initial.getValue(bucket).generation, fence.generation)
+            }
+            db.update(leases).set(leases.EXPIRES_AT, now.minusSeconds(1))
+                .where(leases.BUCKET.notIn(renewed.keys)).execute()
+            second.refresh()
+            val acquired = second.snapshot(now)
+            assertEquals(initial.keys - renewed.keys, acquired.keys)
+            acquired.forEach { (bucket, fence) ->
+                assertEquals(initial.getValue(bucket).generation + 1, fence.generation)
+            }
+
+            val hinted = outboxEvent().copy(bucket = renewed.keys.first())
+            val missed = outboxEvent().copy(bucket = renewed.keys.last())
+            val right = outboxEvent().copy(bucket = acquired.keys.first())
+            val events = listOf(hinted, missed, right)
+            outboxRepository.enqueue(events)
+
+            fun claimed(
+                owner: BucketOwnership,
+                at: OffsetDateTime = now,
+            ) = JooqOutboxClaimRepository(db, owner)
+                .claim(at, OutboxClaimLimits(1000, 1, 1000), newId(), at.plusSeconds(10))
+                .messages()
+                .filter { row ->
+                    events.any {
+                        it.id == row.id
+                    }
+                }
+            assertEquals(renewed, first.claimable(now))
+            `when`(notifications.drain()).thenReturn(setOf(hinted.bucket))
+            assertEquals(hinted.id, claimed(first).single().id)
+            assertTrue(claimed(first).isEmpty())
+            assertEquals(missed.id, claimed(first, now.plusSeconds(1)).single().id)
+            val transferred = claimed(second).single()
+            assertEquals(right.id, transferred.id)
+            assertEquals(acquired.getValue(right.bucket), transferred.fence)
+        }
+    }
+
+    @Test
+    fun `a stalled publisher cannot claim rows after expiry takeover or reacquisition`() {
+        val leases = OUTBOX_BUCKET_LEASES
+        val notifications = mock(BucketSubscriptions::class.java)
+        val stale = BucketOwnership(db, bucketProperties, notifications, OutboxPublisherProperties())
+        val successor = BucketOwnership(db, bucketProperties, notifications, OutboxPublisherProperties())
+        val claims = JooqOutboxClaimRepository(db, stale)
+        tx.executeWithoutResult { status ->
+            status.setRollbackOnly()
+            stale.refresh()
+            val sampled = OffsetDateTime.now()
+            val row = outboxEvent()
+            outboxRepository.enqueue(row)
+
+            fun claimed() = claims.claim(sampled, OutboxClaimLimits(1000, 1, 1000), newId(), sampled.plusSeconds(30))
+                .any {
+                    it.message.id == row.id
+                }
+
+            stale.claimable(sampled)
+            `when`(notifications.drain()).thenReturn(setOf(row.bucket))
+            val bucket = leases.BUCKET.eq(row.bucket)
+            db.update(leases).set(leases.EXPIRES_AT, sampled.minusSeconds(1)).where(bucket).execute()
+            assertFalse(claimed())
+            db.update(leases).set(leases.OWNER, successor.owner).set(leases.EXPIRES_AT, sampled.plusMinutes(1)).where(bucket).execute()
+            assertFalse(claimed())
+            db.update(leases).set(leases.OWNER, stale.owner).set(leases.GENERATION, leases.GENERATION.plus(1L)).where(bucket).execute()
+            assertFalse(claimed())
+            stale.refresh()
+            assertTrue(claimed())
+        }
+    }
+
+    @Test
+    fun `redis wakes only the subscribed bucket after commit and never on rollback`() {
+        val subscriptions = BucketSubscriptions(redisConnections, bucketProperties)
+        val wakeup = OutboxWakeup(dataSource, bucketProperties, StringRedisTemplate(redisConnections))
+        val events = JooqOutboxRepository(db, wakeup)
+        val signals = LinkedBlockingQueue<Unit>()
+        val watched = outboxEvent()
+        val other = outboxEvent().copy(bucket = (watched.bucket + 1) % OutboxBuckets.COUNT)
+        try {
+            subscriptions.follow(setOf(watched.bucket))
+            subscriptions.signal = { signals.add(Unit) }
+            tx.executeWithoutResult {
+                events.enqueue(other)
+            }
+            assertNull(signals.poll(300, TimeUnit.MILLISECONDS))
+            tx.executeWithoutResult {
+                events.enqueue(watched)
+                it.setRollbackOnly()
+            }
+            assertNull(signals.poll(300, TimeUnit.MILLISECONDS))
+            tx.executeWithoutResult {
+                events.enqueue(watched)
+                assertNull(signals.poll(300, TimeUnit.MILLISECONDS))
+            }
+            assertEquals(Unit, signals.poll(5, TimeUnit.SECONDS))
+            assertEquals(setOf(watched.bucket), subscriptions.drain())
+            assertTrue(subscriptions.drain().isEmpty())
+        } finally {
+            subscriptions.close()
+            wakeup.close()
+            db.deleteFrom(MESSENGER_OUTBOX_EVENTS).where(MESSENGER_OUTBOX_EVENTS.ID.`in`(watched.id.value, other.id.value)).execute()
+        }
+    }
+
+    @Test
+    fun `a disconnected owner restores its wakeup subscription without a lease change`() {
+        val name = "bucket-${newId()}"
+        val config = LettuceClientConfiguration.builder().clientName(name).build()
+        val factory = LettuceConnectionFactory(requireNotNull(redisConnections.standaloneConfiguration), config)
+        factory.afterPropertiesSet()
+        val subscriptions = BucketSubscriptions(factory, bucketProperties)
+        val watched = setOf(outboxEvent().bucket)
+        val signals = LinkedBlockingQueue<Unit>()
+        try {
+            subscriptions.follow(watched)
+            subscriptions.signal = { signals.add(Unit) }
+            val redis = redisConnections.nativeClient as RedisClient
+            redis.connect()
+                .use { connection ->
+                    val commands = connection.sync()
+                    val subscriber = commands.clientList().lineSequence()
+                        .single {
+                            it.contains(" name=$name ") && it.contains(" ssub=1 ")
+                        }
+                    val id = subscriber.substringAfter("id=").substringBefore(' ').toLong()
+                    assertEquals(1L, commands.clientKill(KillArgs.Builder.id(id)))
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (signals.poll(50, TimeUnit.MILLISECONDS) == null) {
+                        assertTrue(System.nanoTime() < deadline, "Owner did not refresh its subscriptions")
+                        subscriptions.follow(watched)
+                    }
+                    assertEquals(1L, commands.spublish(OutboxBuckets.channel(watched.single()), "1"))
+                    assertEquals(Unit, signals.poll(5, TimeUnit.SECONDS))
+                }
+        } finally {
+            subscriptions.close()
+            factory.destroy()
+        }
+    }
 
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
 
@@ -294,6 +475,33 @@ class OutboxClaimRepositoryTests {
     }
 
     @Test
+    fun `read hints and ordered prefixes share one group budget`() {
+        val room = "group:${newId()}"
+        val ordered = OutboxMessage(EventId(newId()), room, "{}", groupPublicationOrder = 2L)
+        val tail = ordered.copy(id = EventId(newId()), groupPublicationOrder = 4L)
+        val hint = ordered.copy(id = EventId(newId()), groupPublicationOrder = UNORDERED_GROUP_HINT)
+        val rows = listOf(ordered, hint, tail)
+        for (limit in 1..3) {
+            val claimed = claimInOrder(rows, OutboxClaimLimits(2, limit, 3))
+            assertEquals(
+                rows.take(limit).map(OutboxMessage::id),
+                claimed.map {
+                    it.first
+                },
+            )
+        }
+        assertEquals(listOf(hint.id to true), claimInOrder(listOf(hint, ordered, tail), OutboxClaimLimits(2, 1, 3)))
+        val hintsFirst = listOf(hint, hint.copy(id = EventId(newId())), ordered, tail)
+        assertEquals(
+            hintsFirst.take(3)
+                .map {
+                    it.id to true
+                },
+            claimInOrder(hintsFirst, OutboxClaimLimits(3, 4, 3)),
+        )
+    }
+
+    @Test
     fun `a busy user room is capped at the per-room row limit`() {
         val busy = "user:${newId()}"
         val other = "group:${newId()}"
@@ -325,7 +533,7 @@ class OutboxClaimRepositoryTests {
         try {
             return tx.execute {
                 claimRepository.claim(now, limits, "prefixes", now.plusSeconds(30))
-            }!!
+            }
                 .map {
                     it.message.id to it.anchor
                 }
@@ -612,23 +820,43 @@ class OutboxClaimRepositoryTests {
     }
 
     companion object {
-        @Container @JvmField
-        val postgres = PostgreSQLContainer("postgres:19-alpine")
+        private val postgres by lazy {
+            PostgreSQLContainer<Nothing>("postgres:19-alpine")
+                .apply {
+                    start()
+                }
+        }
 
-        @Container @JvmField
-        val redis = GenericContainer("redis:7.4-alpine").withExposedPorts(6379)
+        private val redis by lazy {
+            GenericContainer("redis:7.4-alpine").withExposedPorts(6379)
+                .apply {
+                    start()
+                }
+        }
 
         @JvmStatic
         @DynamicPropertySource
         fun properties(
             registry: DynamicPropertyRegistry,
         ) {
-            registry.add("spring.datasource.url", postgres::getJdbcUrl)
-            registry.add("spring.datasource.username", postgres::getUsername)
-            registry.add("spring.datasource.password", postgres::getPassword)
-            registry.add("spring.data.redis.host", redis::getHost)
-            registry.add("spring.data.redis.port") {
-                redis.getMappedPort(6379)
+            val externalUrl = System.getenv("MESSENGER_TEST_DATABASE_URL")
+            if (externalUrl == null) {
+                registry.add("spring.datasource.url", postgres::getJdbcUrl)
+                registry.add("spring.datasource.username", postgres::getUsername)
+                registry.add("spring.datasource.password", postgres::getPassword)
+            } else {
+                registry.add("spring.datasource.url") {
+                    externalUrl
+                }
+                registry.add("spring.datasource.username") {
+                    requireNotNull(System.getenv("MESSENGER_TEST_DATABASE_USER"))
+                }
+                registry.add("spring.datasource.password") {
+                    requireNotNull(System.getenv("MESSENGER_TEST_DATABASE_PASSWORD"))
+                }
+            }
+            registry.add("spring.data.redis.url") {
+                System.getenv("REDIS_TEST_URL") ?: "redis://${redis.host}:${redis.getMappedPort(6379)}"
             }
         }
     }

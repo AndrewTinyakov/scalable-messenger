@@ -4,11 +4,16 @@ import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
 import com.andrewtinyakov.messenger.generated.messaging.event.SendRejectionReason
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSENGER_OUTBOX_EVENTS
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyPause
+import com.andrewtinyakov.messenger.infrastructure.messaging.monitoring.CommandMetrics
 import com.andrewtinyakov.messenger.infrastructure.messaging.rabbit.DeadLetterReason
 import com.andrewtinyakov.messenger.message.model.RequestId
+import com.andrewtinyakov.messenger.message.service.MessageSendBatchService
+import com.andrewtinyakov.messenger.message.service.MessageSendService
 import com.andrewtinyakov.messenger.message.service.MessageSendStatusService
 import com.andrewtinyakov.messenger.message.web.payload.SendLookupStatus
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import com.andrewtinyakov.messenger.shared.id.newId
 import com.rabbitmq.client.Channel
 import org.jooq.impl.DSL
@@ -32,6 +37,8 @@ import java.net.URI
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class SendMessageListenerDeadLetterTests
     @Autowired
@@ -88,6 +95,53 @@ class SendMessageListenerDeadLetterTests
             assertRejectedThroughDeadQueue(queues, command, DeadLetterReason.REJECTED)
         }
 
+        @Test
+        fun `a failed authentication tag is rejected without requeue on both queues`(
+            @Autowired sends: MessageSendService,
+            @Autowired batches: MessageSendBatchService,
+            @Autowired metrics: CommandMetrics,
+            @Autowired pause: DependencyPause,
+        ) {
+            val key = ByteArray(32)
+            val protection = MessageProtection(mapOf(1 to key), key, 1, Duration.ofMinutes(1))
+            val encrypted = SendMessageListener(sends, batches, metrics, pause, mapper, protection)
+            val (queue, dead) = declareQueues()
+            val rejections = LinkedBlockingQueue<Pair<String, Boolean>>()
+
+            fun recording(
+                name: String,
+                delegate: Channel,
+            ) = object : Channel by delegate {
+                override fun basicReject(
+                    deliveryTag: Long,
+                    requeue: Boolean,
+                ) {
+                    delegate.basicReject(deliveryTag, requeue)
+                    rejections.add(name to requeue)
+                }
+            }
+
+            val letters = CopyOnWriteArrayList<MessageProperties>()
+            consume(dead, letters) { message, channel ->
+                encrypted.onDeadLetteredCommand(message, recording(dead, channel))
+            }
+                .use {
+                    consume(queue, CopyOnWriteArrayList()) { message, channel ->
+                        encrypted.onSendCommand(listOf(message), recording(queue, channel))
+                    }
+                        .use {
+                            template.send(queue, Message(ByteArray(MessageProtection.OVERHEAD)))
+                            val outcomes = List(2) {
+                                rejections.poll(10, TimeUnit.SECONDS)
+                            }
+                            assertEquals(setOf(queue to false, dead to false), outcomes.toSet())
+                        }
+                }
+            assertEquals(listOf(DeadLetterReason.REJECTED), letters.map(DeadLetterReason::of))
+            assertEquals(0L, admin.getQueueInfo(queue)?.messageCount)
+            assertEquals(0L, admin.getQueueInfo(dead)?.messageCount)
+        }
+
         private fun assertRejectedThroughDeadQueue(
             queues: Pair<String, String>,
             command: SendMessageCommandV1,
@@ -137,6 +191,7 @@ class SendMessageListenerDeadLetterTests
         private fun consume(
             queue: String,
             deliveries: MutableList<MessageProperties>,
+            receive: (Message, Channel) -> Unit = listener::onDeadLetteredCommand,
         ): AutoCloseable {
             val container = SimpleMessageListenerContainer(connectionFactory)
                 .apply {
@@ -152,7 +207,7 @@ class SendMessageListenerDeadLetterTests
                                 channel: Channel?,
                             ) {
                                 deliveries += message.messageProperties
-                                listener.onDeadLetteredCommand(message, requireNotNull(channel))
+                                receive(message, requireNotNull(channel))
                             }
                         },
                     )

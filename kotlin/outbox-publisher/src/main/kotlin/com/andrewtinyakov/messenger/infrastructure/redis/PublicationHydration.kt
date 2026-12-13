@@ -98,7 +98,7 @@ class PublicationHydration(
     ): OutboxMessage {
         val hint = recoveryHint(row, reference)
         val message = current?.takeIf {
-            it.matches(reference)
+            it.matches(reference) && (!RoomAddress.isGroup(row.room) || it.messageVersion == 1L)
         }
         if (message == null) {
             metrics.absent()

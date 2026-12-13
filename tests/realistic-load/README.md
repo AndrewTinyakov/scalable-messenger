@@ -53,3 +53,46 @@ Quiet presence probe:
 ```sh
 node tests/realistic-load/presence-probe.mjs "$api" "$ws" "$origin"
 ```
+
+## Compare SQL delivery and encryption
+
+Use a fresh project and data volumes for every arm. Keep the same application revision, driver, plan, host budgets, partition count, publisher count and gateway authorization slots. Start with the smoke profile. For the peak comparison use revision 13, seed 1118 and the stress-peak profile. Raise the proxy connection and request limits for the planned concurrency on each arm. Keep the session manifest outside the checkout.
+
+This example uses the local single-node YSQL arm with encryption. It requires Compose with support for `!override`. Run the preparation step before loading the environment file. The OpenBao setup is for disposable, private tests only. It uses a single unseal share, a file store and HTTP on a private network. The ignored project directory contains the test root token, unseal material and transport secret. Keep it private. Run the preparation script again after the OpenBao container restarts to unseal it.
+
+```sh
+sh scripts/dev-up.sh --prepare-only
+export COMPOSE_PROJECT_NAME=benchmark--scalable-messenger--ysql-encrypted
+export COMPOSE_FILE=compose.yaml:compose.ysql.yaml:compose.bao.yaml
+export MESSENGER_BUCKETS_ENABLED=true MESSENGER_SEND_PARTITIONS=8 WS_MAX_GROUP_AUTHS=24
+export MESSENGER_COMMAND_REPLICAS=2 MESSENGER_PUBLISHER_REPLICAS=2 MESSENGER_WS_REPLICAS=2
+docker compose up -d bao
+node scripts/prepare-test-keys.mjs
+export COMPOSE_ENV_FILES=".env,.local/$COMPOSE_PROJECT_NAME/keys.env"
+export COMPOSE_FILE="$COMPOSE_FILE:compose.encrypted.yaml"
+docker compose up -d --build api-proxy ws-proxy messenger-command-processor messenger-outbox-publisher
+```
+
+Wait for both API instances and publishers to start and the leases to settle. Use the commands at the top of this page with `--seed-via-socket` on setup for **both** arms. It creates the same seeded history through the broker, including reply references. Setup traffic and its time are outside the measurement interval. Use `--api`, `--ws` and `--origin` to target the actual deployment. Supply `--remote` for non-loopback endpoints. A fresh application database alone is insufficient when reusing broker and Redis state.
+
+For PostgreSQL omit `compose.ysql.yaml`. For plaintext omit the two OpenBao and encryption files, the key preparation commands and the extra environment file. Keep bucket mode enabled for a database comparison. For the PostgreSQL notification control disable buckets. Change one variable per comparison. Drain RabbitMQ and stop publishers before reconfiguring queues or key material.
+
+For three local nodes, use a fresh project name and set the following variables before the OpenBao step. Keep the same service counts and seed. The first boot joins nodes in order. Subsequent starts let all three come up together to restore quorum. Check for three rows in `yb_servers()` and a replication factor of three before load. A single host shares CPU, memory and storage across nodes.
+
+```sh
+export COMPOSE_PROJECT_NAME=benchmark--scalable-messenger--three
+export COMPOSE_FILE=compose.yaml:compose.ysql.yaml:compose.ysql-cluster.yaml:compose.bao.yaml
+docker compose up -d ysql-init
+docker compose exec -T ysql ysqlsh -h ysql -d yugabyte -c 'select host, port from yb_servers()'
+docker compose exec -T ysql yb-admin --master_addresses ysql:7100,ysql-2:7100,ysql-3:7100 get_universe_config
+```
+
+The cluster uses the smart driver. To measure follower reads separately, set `MESSENGER_YSQL_FOLLOWER_URL='jdbc:yugabytedb://ysql:5433,ysql-2:5433,ysql-3:5433/messenger?load-balance=true&options=-c%20yb_read_from_followers=on%20-c%20yb_follower_read_staleness_ms=1000'` before starting the APIs. Leave it unset for fresh reads only. Check the replica heartbeat age, served and rejected counters. Never put these options on the writer URL. The extra pool adds up to eight connections per API.
+
+To use an existing isolated multi-machine YSQL cluster, enable real read committed isolation on every tablet server and confirm it for the runtime account. Run `bash deploy/yugabyte/bootstrap.sh` once from an administrative host with GNU sort, ysqlsh, libpq connection settings including PGHOST, PGUSER and TLS verification, and MIGRATIONS_DIR set to the absolute path of the shared Flyway migration directory. The script expects a fresh cluster and creates the messenger database and messenger_runtime login. Set its password through the cluster's administration interface. A partially applied schema needs a fresh target. Use `compose.ysql-external.yaml` in place of the local YSQL file. Set MESSENGER_YSQL_PASSWORD and MESSENGER_YSQL_URL to the runtime credential and the cluster JDBC endpoint, for example `jdbc:postgresql://db1:5433,db2:5433,db3:5433/messenger?loadBalanceHosts=true&sslmode=verify-full`. For the [smart driver](https://docs.yugabyte.com/stable/develop/drivers-orms/java/yugabyte-jdbc-reference/), set `MESSENGER_YSQL_DRIVER=com.yugabyte.Driver` and use `jdbc:yugabytedb:` URLs with `load-balance=true` and verified TLS. Make the trusted CA available to the JDBC driver on each service. Use a secured external Transit endpoint and separate secret delivery outside disposable tests.
+
+Budget all database pools across replicas. With the defaults each API can open 16 HTTP and 6 authorization connections, and each command processor and publisher can open 10. Two of each use up to 84 before administration and monitoring. Tune MESSENGER_API_DB_POOL, MESSENGER_API_GRPC_DB_POOL, MESSENGER_COMMAND_DB_POOL and MESSENGER_PUBLISHER_DB_POOL together.
+
+For failure testing, remove one publisher during group sends and observe the pending rows, recovery time, duplicate count and revoked member access. Restore it and check that all 1,024 leases have live owners. Collect sender and live recipient p99, saves per second, outbox publication age, oldest pending age and pool checkout p99 with the same Prometheus scrape settings. Publication age includes transaction time. Use correlated send-stage recordings to isolate the interval after commit. Reject runs with durable mismatches or saturated generators.
+
+For horizontal capacity, repeat on separate hosts with fixed per-host budgets. Keep one plan within the driver's 10,000-user limit. For larger populations, start multiple independently seeded populations together on separate generators. For example, ten 8,000-user plans offer 80,000 users in separate chat graphs. Use a different manifest for each and repeat the same seeds on both arms. Report each population separately and aggregate counters across hosts. Averaging p99s gives an incorrect combined percentile. Exercise a single hot group separately because independent populations cannot reproduce that contention.

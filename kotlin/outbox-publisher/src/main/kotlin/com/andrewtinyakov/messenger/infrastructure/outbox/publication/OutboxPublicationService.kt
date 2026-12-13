@@ -149,10 +149,9 @@ class OutboxPublicationService(
         reservation: RoomReservation,
     ): List<ClaimedRoom> {
         val attempt = ClaimAttempt(++claims, trigger, idleWait, anchorLimit = reservation.rooms)
-        val now = OffsetDateTime.now(clock)
         val limits = OutboxClaimLimits(rooms = reservation.rooms, roomRows = properties.roomBatchSize, rows = reservation.rows)
         val rooms = runCatching {
-            claimInTransaction(attempt, now, limits)
+            claimInTransaction(attempt, limits)
         }
             .onFailure { error ->
                 if (error is Exception) {
@@ -176,13 +175,13 @@ class OutboxPublicationService(
 
     private fun claimInTransaction(
         attempt: ClaimAttempt,
-        now: OffsetDateTime,
         limits: OutboxClaimLimits,
     ): List<ClaimedRoom> = observePhase(OutboxStage.CLAIM) {
         try {
             tx.execute {
                 attempt.timing.began()
-                attempt.statementsStartedAt = OffsetDateTime.now(clock)
+                val now = OffsetDateTime.now(clock)
+                attempt.statementsStartedAt = now
                 try {
                     claimedRooms(outboxClaimRepository.claim(now, limits, owner, now.plus(properties.lease)))
                 } finally {

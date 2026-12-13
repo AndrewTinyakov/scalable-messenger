@@ -423,7 +423,7 @@
       },
       "targets": [
         {
-          "expr": "max by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~\"messenger.send.[0-3]\"})",
+          "expr": "max by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~\"messenger[.]send[.][0-9]+\"})",
           "legendFormat": "{{queue}}",
           "refId": "A",
           "instant": false
@@ -471,7 +471,7 @@
       },
       "targets": [
         {
-          "expr": "max by (queue) (rabbitmq_detailed_queue_consumers{queue=~\"messenger.send.[0-3]\"})",
+          "expr": "max by (queue) (rabbitmq_detailed_queue_consumers{queue=~\"messenger[.]send[.][0-9]+\"})",
           "legendFormat": "{{queue}}",
           "refId": "A",
           "instant": false
@@ -519,7 +519,7 @@
       },
       "targets": [
         {
-          "expr": "max by (queue) (rabbitmq_detailed_queue_messages_unacked{queue=~\"messenger.send.[0-3]\"})",
+          "expr": "max by (queue) (rabbitmq_detailed_queue_messages_unacked{queue=~\"messenger[.]send[.][0-9]+\"})",
           "legendFormat": "{{queue}}",
           "refId": "A",
           "instant": false
@@ -975,7 +975,7 @@
     {
       "id": 54,
       "title": "Consumers paused for an unavailable dependency",
-      "description": "Command consumers holding deliveries while PostgreSQL or another dependency is unavailable, and pauses taken per interval. Held commands keep their delivery attempts; the dependency_unavailable outcome on Command outcomes counts them.",
+      "description": "Command consumers holding deliveries while the primary database or another dependency is unavailable, and pauses taken per interval. Held commands keep their delivery attempts; the dependency_unavailable outcome on Command outcomes counts them.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -1499,7 +1499,7 @@
     },
     {
       "id": 24,
-      "title": "RabbitMQ, Redis and PostgreSQL",
+      "title": "RabbitMQ and Redis",
       "type": "row",
       "collapsed": false,
       "gridPos": {
@@ -1798,341 +1798,6 @@
       ]
     },
     {
-      "id": 31,
-      "title": "PostgreSQL connections",
-      "description": "Use the selected time range to correlate this signal with workload, scrape health and related stages. Idle event counters may have no series until their first event.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 110,
-        "w": 8,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (state) (pg_stat_activity_count)",
-          "legendFormat": "{{state}}",
-          "refId": "A",
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 32,
-      "title": "PostgreSQL committed transactions per second",
-      "description": "Use the selected time range to correlate this signal with workload, scrape health and related stages. Idle event counters may have no series until their first event.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 110,
-        "w": 8,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(rate(pg_stat_database_xact_commit{datname=\"messenger\"}[$__rate_interval]))",
-          "legendFormat": "commits",
-          "refId": "A",
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 33,
-      "title": "PostgreSQL deadlocks per second",
-      "description": "Use the selected time range to correlate this signal with workload, scrape health and related stages. Idle event counters may have no series until their first event.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 110,
-        "w": 8,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(rate(pg_stat_database_deadlocks{datname=\"messenger\"}[$__rate_interval]))",
-          "legendFormat": "deadlocks",
-          "refId": "A",
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 34,
-      "title": "PostgreSQL locks by mode",
-      "description": "Use the selected time range to correlate this signal with workload, scrape health and related stages. Idle event counters may have no series until their first event.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 117,
-        "w": 12,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (mode) (pg_locks_count{datname=\"messenger\"})",
-          "legendFormat": "{{mode}}",
-          "refId": "A",
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 35,
-      "title": "PostgreSQL database size",
-      "description": "Use the selected time range to correlate this signal with workload, scrape health and related stages. Idle event counters may have no series until their first event.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 117,
-        "w": 12,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "pg_database_size_bytes{datname=\"messenger\"}",
-          "legendFormat": "{{datname}}",
-          "refId": "A",
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 43,
-      "title": "PostgreSQL WAL synchronization mean",
-      "description": "Global WAL activity, including send, outbox and other SQL transactions. Requires WAL I/O timing.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 124,
-        "w": 8,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(rate(messenger_postgres_wal_sync_seconds_total[$__rate_interval])) / clamp_min(sum(rate(messenger_postgres_wal_syncs_total[$__rate_interval])),0.000001)",
-          "legendFormat": "sync duration",
-          "refId": "A",
-          "instant": false
-        }
-      ]
-    },
-    {
-      "id": 44,
-      "title": "PostgreSQL WAL operations",
-      "description": "Global WAL activity, including send, outbox and other SQL transactions. Requires WAL I/O timing.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 124,
-        "w": 8,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(rate(messenger_postgres_wal_syncs_total[$__rate_interval]))",
-          "legendFormat": "syncs/s",
-          "refId": "A",
-          "instant": false
-        }
-      ]
-    },
-    {
       "id": 48,
       "title": "Broker acknowledgement attempts",
       "description": "ACK success follows completed action or SQL commit. ACK transport failure can follow committed work and never triggers rejection. Reject failures are separate from action failures.",
@@ -2393,7 +2058,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 131,
+        "y": 110,
         "w": 24,
         "h": 8
       },
@@ -2455,6 +2120,12 @@
       "url": "/d/messenger-backend/messenger-backend",
       "type": "link",
       "includeVars": true,
+      "keepTime": true
+    },
+    {
+      "title": "Database engine",
+      "url": "/d/messenger-engine",
+      "type": "link",
       "keepTime": true
     },
     {

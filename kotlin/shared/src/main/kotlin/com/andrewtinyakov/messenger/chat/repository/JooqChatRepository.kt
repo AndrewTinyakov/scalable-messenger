@@ -12,6 +12,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.ChatsRecord
 import com.andrewtinyakov.messenger.infrastructure.database.postgresFunction
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
+import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxWakeup
 import com.andrewtinyakov.messenger.message.model.SendBatch
 import org.jooq.DSLContext
 import org.jooq.JSONB
@@ -27,6 +28,7 @@ private const val MAX_CREATION_EVENT_BYTES = 1_048_576L
 @Repository
 class JooqChatRepository(
     private val db: DSLContext,
+    private val wakeup: OutboxWakeup,
 ) : ChatRepository {
     override fun existingMemberIds(
         chatId: ChatId,
@@ -177,12 +179,14 @@ class JooqChatRepository(
                     MESSENGER_OUTBOX_EVENTS.ID,
                     MESSENGER_OUTBOX_EVENTS.ROOM,
                     MESSENGER_OUTBOX_EVENTS.PAYLOAD,
+                    MESSENGER_OUTBOX_EVENTS.BUCKET,
                 )
                 chunk.forEach {
                     insert.values(
                         it.id.value,
                         it.room,
                         JSONB.valueOf(it.payload),
+                        it.bucket,
                     )
                 }
                 statements.add(insert)
@@ -193,6 +197,7 @@ class JooqChatRepository(
         check(actualCounts.toList() == expectedCounts) {
             "Chat creation affected unexpected row counts: ${actualCounts.toList()}"
         }
+        wakeup.afterCommit(events)
     }
 
     override fun isMember(

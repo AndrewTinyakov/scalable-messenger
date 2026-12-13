@@ -139,6 +139,19 @@ function retryBudget(path, method) {
   return method === 'GET' || (method === 'POST' && /\/(deletions|chats\/summaries)$/.test(path)) ? 3 : 0;
 }
 
+const networkCodes = new Set([
+  'EADDRNOTAVAIL', 'ECONNREFUSED', 'ECONNRESET', 'EMFILE', 'ENFILE', 'ENOBUFS', 'ENOTFOUND', 'EPIPE',
+  'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+
+function networkReason(error) {
+  if (error?.name === 'TimeoutError') return 'timeout';
+  const code = error?.cause?.code ?? error?.code;
+  if (networkCodes.has(code)) return code;
+  const status = /^Unexpected server response: ([1-5][0-9]{2})$/.exec(error?.message);
+  return status ? 'http' + status[1] : 'other';
+}
+
 export class Http {
   controller = new AbortController();
   inflight = 0;
@@ -267,7 +280,9 @@ export class Http {
       return JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch (error) {
       if (error instanceof Fault || signal.aborted) throw error;
-      throw new Fault(error instanceof SyntaxError ? 'invalidJson' : 'network');
+      if (error instanceof SyntaxError) throw new Fault('invalidJson');
+      this.metrics.count('http.network.' + networkReason(error));
+      throw new Fault('network');
     } finally {
       this.release();
     }
@@ -375,17 +390,21 @@ export class Socket {
         httpSignal.removeEventListener('abort', abort);
         capacitySignal?.removeEventListener('abort', abort);
       };
-      const done = error => {
+      let settled = false;
+      const done = (error, reason) => {
+        if (settled) return;
+        settled = true;
+        if (reason) this.http.metrics.count('socket.upgrade.' + reason);
         cleanup();
         if (error) reject(error);
         else resolve();
       };
-      const timer = setTimeout(() => done(new Fault('upgradeTimeout')), 15000);
+      const timer = setTimeout(() => done(new Fault('upgradeTimeout'), 'timeout'), 15000);
       httpSignal.addEventListener('abort', abort, { once: true });
       capacitySignal?.addEventListener('abort', abort, { once: true });
       ws.addEventListener('open', () => done(), { once: true });
-      ws.addEventListener('error', () => done(new Fault('upgradeFailed')), { once: true });
-      ws.addEventListener('close', () => done(new Fault('upgradeClosed')), { once: true });
+      ws.addEventListener('error', event => done(new Fault('upgradeFailed'), networkReason(event.error)), { once: true });
+      ws.addEventListener('close', () => done(new Fault('upgradeClosed'), 'closed'), { once: true });
       if (httpSignal.aborted || capacitySignal?.aborted) abort();
     });
     this.opened = true;

@@ -95,6 +95,26 @@ class PublicationHydrationTests {
     }
 
     @Test
+    fun `a delayed group save cannot disclose a later edit before membership revocation`() {
+        val sender = UserId(newId())
+        val edited = Message(id, chat, 8, sender, "after removal", OffsetDateTime.now(), messageVersion = 2)
+        `when`(repository.findMessagesForPublication(listOf(id))).thenReturn(listOf(edited))
+        `when`(users.findSummaries(setOf(sender))).thenReturn(listOf(UserSummary(sender, "ada_lovelace")))
+
+        val row = hydration.prepare(listOf(reference("group:${chat.value}"))).single()
+
+        assertEquals(row.payload, row.replayPayload)
+        val hint = mapper.readValue(row.payload, Map::class.java)
+        assertEquals("history_changed", hint["type"])
+        assertEquals("8", hint["sequence"])
+        assertFalse(hint.containsKey("body"))
+        assertEquals(
+            mapOf("data" to mapOf("chatId" to chat.value, "sequence" to "8")),
+            mapper.readValue(row.latestPayload, Map::class.java),
+        )
+    }
+
+    @Test
     fun `a deleted group message gets a bodyless latest value`() {
         `when`(repository.findMessagesForPublication(listOf(id))).thenReturn(emptyList())
         `when`(users.findSummaries(emptySet())).thenReturn(emptyList())

@@ -4,6 +4,7 @@ import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageComma
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStage
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStageRecorder
 import com.andrewtinyakov.messenger.message.model.CommandResult
+import com.andrewtinyakov.messenger.message.model.PreparedSend
 import com.andrewtinyakov.messenger.message.model.SendBatch
 import com.andrewtinyakov.messenger.message.model.SendTarget
 import com.andrewtinyakov.messenger.message.model.toSendRequest
@@ -17,6 +18,7 @@ import java.time.Duration
 @Service
 class MessageSendBatchService(
     private val messageSendService: MessageSendService,
+    private val preparation: MessageSendPreparationService,
     private val tx: TransactionTemplate,
     private val metrics: MessageSendMetrics,
 ) {
@@ -24,7 +26,7 @@ class MessageSendBatchService(
         commands: List<SendMessageCommandV1>,
     ): List<CommandResult> {
         validateBatch(commands)
-        val results = processInOwnTransaction(commands)
+        val results = processInOwnTransaction(commands, preparation.prepare(commands))
         results.forEach(metrics::commandCompleted)
         return results
     }
@@ -49,6 +51,7 @@ class MessageSendBatchService(
 
     private fun processInOwnTransaction(
         commands: List<SendMessageCommandV1>,
+        sends: List<PreparedSend>,
     ): List<CommandResult> {
         val started = System.nanoTime()
         var callbackFinished = started
@@ -66,7 +69,7 @@ class MessageSendBatchService(
                 )
             }
             try {
-                messageSendService.processBatchInTransaction(commands)
+                messageSendService.processBatchInTransaction(sends)
             } finally {
                 callbackFinished = System.nanoTime()
                 SendStageRecorder.requests(SendStage.TRANSACTION_CALLBACK_FINISHED, commands) {

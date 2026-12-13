@@ -1,0 +1,405 @@
+{
+  "uid": "messenger-engine",
+  "title": "Messenger YugabyteDB",
+  "tags": [
+    "messenger"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "editable": false,
+  "graphTooltip": 1,
+  "description": "YSQL connections and statement timings, tablet server RPCs and master heartbeat health. Server latency is the mean per operation. Open Database operations for client latency and pool waits.",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Scrape health by node and component",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"yugabyte\"}",
+          "legendFormat": "{{component}} {{instance}}"
+        }
+      ],
+      "description": "One series per endpoint. A zero means Prometheus could not scrape that node and component."
+    },
+    {
+      "id": 2,
+      "title": "Tablet servers reported by the master",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(num_tablet_servers_live{job=\"yugabyte\"})",
+          "legendFormat": "Live"
+        },
+        {
+          "refId": "B",
+          "expr": "max(num_tablet_servers_dead{job=\"yugabyte\"})",
+          "legendFormat": "Unavailable"
+        }
+      ],
+      "description": "The master reports cluster totals. Multiple masters can report the same servers."
+    },
+    {
+      "id": 3,
+      "title": "YSQL connections",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "yb_ysqlserver_connection_total{job=\"yugabyte\"}",
+          "legendFormat": "Open {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "yb_ysqlserver_active_connection_total{job=\"yugabyte\"}",
+          "legendFormat": "Active {{instance}}"
+        }
+      ],
+      "description": "Open and active SQL connections by node, including clients outside the application pools."
+    },
+    {
+      "id": 4,
+      "title": "YSQL transactions per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_Transactions_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "All {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_SingleShardTransactions_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Single shard {{instance}}"
+        }
+      ],
+      "description": "Compare total and single-shard transactions on each YSQL server."
+    },
+    {
+      "id": 5,
+      "title": "YSQL statements per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Select {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_InsertStmt_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Insert {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_UpdateStmt_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Update {{instance}}"
+        },
+        {
+          "refId": "D",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_DeleteStmt_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Delete {{instance}}"
+        },
+        {
+          "refId": "E",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_CommitStmt_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Commit {{instance}}"
+        },
+        {
+          "refId": "F",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_RollbackStmt_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Rollback {{instance}}"
+        }
+      ],
+      "description": "Statement rates by node and SQL operation, including commits and rollbacks."
+    },
+    {
+      "id": 6,
+      "title": "Mean YSQL statement duration",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_sum{job=\"yugabyte\"}[$__rate_interval]) / (rate(handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_count{job=\"yugabyte\"}[$__rate_interval]) > 0) / 1000",
+          "legendFormat": "Select {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_InsertStmt_sum{job=\"yugabyte\"}[$__rate_interval]) / (rate(handler_latency_yb_ysqlserver_SQLProcessor_InsertStmt_count{job=\"yugabyte\"}[$__rate_interval]) > 0) / 1000",
+          "legendFormat": "Insert {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_UpdateStmt_sum{job=\"yugabyte\"}[$__rate_interval]) / (rate(handler_latency_yb_ysqlserver_SQLProcessor_UpdateStmt_count{job=\"yugabyte\"}[$__rate_interval]) > 0) / 1000",
+          "legendFormat": "Update {{instance}}"
+        },
+        {
+          "refId": "D",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_DeleteStmt_sum{job=\"yugabyte\"}[$__rate_interval]) / (rate(handler_latency_yb_ysqlserver_SQLProcessor_DeleteStmt_count{job=\"yugabyte\"}[$__rate_interval]) > 0) / 1000",
+          "legendFormat": "Delete {{instance}}"
+        },
+        {
+          "refId": "E",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_CommitStmt_sum{job=\"yugabyte\"}[$__rate_interval]) / (rate(handler_latency_yb_ysqlserver_SQLProcessor_CommitStmt_count{job=\"yugabyte\"}[$__rate_interval]) > 0) / 1000",
+          "legendFormat": "Commit {{instance}}"
+        },
+        {
+          "refId": "F",
+          "expr": "rate(handler_latency_yb_ysqlserver_SQLProcessor_RollbackStmt_sum{job=\"yugabyte\"}[$__rate_interval]) / (rate(handler_latency_yb_ysqlserver_SQLProcessor_RollbackStmt_count{job=\"yugabyte\"}[$__rate_interval]) > 0) / 1000",
+          "legendFormat": "Rollback {{instance}}"
+        }
+      ],
+      "description": "Mean server execution time in milliseconds. This excludes time waiting for an application connection."
+    },
+    {
+      "id": 7,
+      "title": "Tablet server requests per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(handler_latency_yb_tserver_TabletServerService_Read_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Read {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(handler_latency_yb_tserver_TabletServerService_Write_count{job=\"yugabyte\"}[$__rate_interval])",
+          "legendFormat": "Write {{instance}}"
+        }
+      ],
+      "description": "Read and write RPCs by node. A single SQL statement can issue many storage requests."
+    },
+    {
+      "id": 8,
+      "title": "Mean tablet server RPC duration",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(handler_latency_yb_tserver_TabletServerService_Read_sum{job=\"yugabyte\"}[$__rate_interval]) / (rate(handler_latency_yb_tserver_TabletServerService_Read_count{job=\"yugabyte\"}[$__rate_interval]) > 0) / 1000",
+          "legendFormat": "Read {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(handler_latency_yb_tserver_TabletServerService_Write_sum{job=\"yugabyte\"}[$__rate_interval]) / (rate(handler_latency_yb_tserver_TabletServerService_Write_count{job=\"yugabyte\"}[$__rate_interval]) > 0) / 1000",
+          "legendFormat": "Write {{instance}}"
+        }
+      ],
+      "description": "Mean time per storage RPC in milliseconds. Idle operations have no duration sample."
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "Overview",
+      "url": "/d/messenger-overview/messenger-overview",
+      "type": "link",
+      "includeVars": true,
+      "keepTime": true
+    },
+    {
+      "title": "WebSocket delivery",
+      "url": "/d/messenger-websocket/messenger-websocket",
+      "type": "link",
+      "includeVars": true,
+      "keepTime": true
+    },
+    {
+      "title": "SQL and brokers",
+      "url": "/d/messenger-backend/messenger-backend",
+      "type": "link",
+      "includeVars": true,
+      "keepTime": true
+    },
+    {
+      "title": "Database engine",
+      "url": "/d/messenger-engine",
+      "type": "link",
+      "keepTime": true
+    },
+    {
+      "title": "Database operations",
+      "url": "/d/messenger-database/messenger-database",
+      "type": "link",
+      "includeVars": true,
+      "keepTime": true
+    },
+    {
+      "title": "Prometheus targets",
+      "url": "http://localhost:9090/targets",
+      "type": "link",
+      "targetBlank": true
+    },
+    {
+      "title": "Alertmanager",
+      "url": "http://localhost:9093/#/alerts",
+      "type": "link",
+      "targetBlank": true
+    },
+    {
+      "type": "link",
+      "title": "Chat features",
+      "url": "/d/messenger-features/messenger-chat-features",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Redis",
+      "url": "/d/messenger-redis/messenger-redis",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ]
+}

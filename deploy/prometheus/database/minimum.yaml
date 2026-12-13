@@ -1,0 +1,7 @@
+groups:
+  - name: messenger-database-targets
+    rules:
+      - record: messenger:minimum_scrape_targets
+        expr: vector(1)
+        labels:
+          job: postgres

@@ -3,7 +3,6 @@ package com.andrewtinyakov.messenger.message.repository
 import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.generated.messaging.event.SendRejectionReason
-import com.andrewtinyakov.messenger.infrastructure.database.generated.Routines
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.SEND_REQUESTS
@@ -11,12 +10,15 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.rec
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.SendRequestsRecord
 import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
+import com.andrewtinyakov.messenger.message.model.ProtectedMessage
 import com.andrewtinyakov.messenger.message.model.RequestId
 import com.andrewtinyakov.messenger.message.model.SavedMessage
 import com.andrewtinyakov.messenger.message.model.SendBatch
 import com.andrewtinyakov.messenger.message.model.SendResult
 import com.andrewtinyakov.messenger.message.model.SendResultStatus
-import com.andrewtinyakov.messenger.message.model.asReply
+import com.andrewtinyakov.messenger.message.model.open
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
+import com.andrewtinyakov.messenger.shared.crypto.ProtectedBody
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -26,6 +28,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.Send
 @Repository
 class JooqMessageRepository(
     private val db: DSLContext,
+    private val protection: MessageProtection,
 ) : MessageRepository {
     override fun findMessagesForPublication(
         messageIds: List<MessageId>,
@@ -46,15 +49,31 @@ class JooqMessageRepository(
             )
             .fetchInto(MESSAGES)
             .map {
-                it.toModel()
+                protection.open(it.toModel())
             }
     }
 
-    override fun lockSend(
-        senderId: UserId,
-        requestId: RequestId,
-    ) =
-        Routines.acquireTransactionLock(db.configuration(), "send:${senderId.value}:${requestId.value}")
+    override fun reserveSends(
+        requests: List<SendReservation>,
+    ): Set<Pair<UserId, RequestId>> {
+        val insert = db.insertInto(
+            SEND_REQUESTS,
+            SEND_REQUESTS.SENDER_ID,
+            SEND_REQUESTS.REQUEST_ID,
+            SEND_REQUESTS.CHAT_ID,
+            SEND_REQUESTS.RECIPIENT_ID,
+            SEND_REQUESTS.FINGERPRINT,
+        )
+        requests.sortedWith(compareBy({ it.senderId.value }, { it.requestId.value }))
+            .forEach {
+                insert.values(it.senderId.value, it.requestId.value, it.chatId?.value, it.recipientId?.value, it.fingerprint)
+            }
+        return insert.onConflict(SEND_REQUESTS.SENDER_ID, SEND_REQUESTS.REQUEST_ID).doNothing()
+            .returningResult(SEND_REQUESTS.SENDER_ID, SEND_REQUESTS.REQUEST_ID)
+            .fetchSet {
+                UserId(it.get(SEND_REQUESTS.SENDER_ID)!!) to RequestId(it.get(SEND_REQUESTS.REQUEST_ID)!!)
+            }
+    }
 
     override fun findSendResult(
         senderId: UserId,
@@ -90,7 +109,7 @@ class JooqMessageRepository(
     override fun insertSendResult(
         result: SendResult,
     ) =
-        check(sendResultsInsert(listOf(result)).execute() == 1)
+        check(finalizeResults(listOf(result)).execute() == 1)
 
     override fun findSendResults(
         requests: Map<UserId, List<RequestId>>,
@@ -112,7 +131,7 @@ class JooqMessageRepository(
             }
     }
 
-    private fun sendResultsInsert(
+    private fun finalizeResults(
         results: List<SendResult>,
     ) = results.fold(
         db.insertInto(
@@ -141,13 +160,13 @@ class JooqMessageRepository(
                 DbSendRejectionReason.valueOf(it.name)
             },
         )
-    }
-
-    override fun insertSavedMessage(
-        message: Message,
-        result: SendResult,
-    ) =
-        insertSavedMessages(listOf(SavedMessage(message, result)))
+    }.onConflict(SEND_REQUESTS.SENDER_ID, SEND_REQUESTS.REQUEST_ID).doUpdate()
+        .set(SEND_REQUESTS.CHAT_ID, DSL.excluded(SEND_REQUESTS.CHAT_ID))
+        .set(SEND_REQUESTS.STATUS, DSL.excluded(SEND_REQUESTS.STATUS))
+        .set(SEND_REQUESTS.MESSAGE_ID, DSL.excluded(SEND_REQUESTS.MESSAGE_ID))
+        .set(SEND_REQUESTS.SEQUENCE, DSL.excluded(SEND_REQUESTS.SEQUENCE))
+        .set(SEND_REQUESTS.REASON, DSL.excluded(SEND_REQUESTS.REASON))
+        .where(SEND_REQUESTS.STATUS.isNull)
 
     override fun insertSavedMessages(
         messages: List<SavedMessage>,
@@ -175,13 +194,13 @@ class JooqMessageRepository(
                 message.chatId.value,
                 message.sequence,
                 message.senderId.value,
-                message.body,
+                message.body.stored,
                 message.createdAt,
-                message.reply?.messageId?.value,
+                message.replyToMessageId?.value,
                 message.forwardedFromUserId?.value,
             )
         }
-        val resultInsert = sendResultsInsert(
+        val resultInsert = finalizeResults(
             messages.map {
                 it.result
             },
@@ -242,7 +261,13 @@ class JooqMessageRepository(
         chatId: ChatId,
         userId: UserId,
         messageIds: List<MessageId>,
-    ): List<Message> {
+    ): List<Message> = findProtectedMessagesByIds(chatId, userId, messageIds).map(protection::open)
+
+    override fun findProtectedMessagesByIds(
+        chatId: ChatId,
+        userId: UserId,
+        messageIds: List<MessageId>,
+    ): List<ProtectedMessage> {
         require(messageIds.size <= Message.MAX_LOOKUP_IDS)
         if (messageIds.isEmpty()) {
             return emptyList()
@@ -259,7 +284,7 @@ class JooqMessageRepository(
             )
             .fetch()
             .let {
-                hydrate(it, userId)
+                hydrateProtected(it, userId)
             }
     }
 
@@ -268,11 +293,18 @@ class JooqMessageRepository(
         userId: UserId,
         messageId: MessageId,
     ): Message? =
+        findProtectedMessage(chatId, userId, messageId)?.let(protection::open)
+
+    override fun findProtectedMessage(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+    ): ProtectedMessage? =
         db.selectFrom(MESSAGES)
             .where(MESSAGES.CHAT_ID.eq(chatId.value), MESSAGES.ID.eq(messageId.value), visibleToMember(chatId, userId))
             .fetch()
             .let {
-                hydrate(it, userId)
+                hydrateProtected(it, userId)
             }.singleOrNull()
 
     override fun findReply(
@@ -288,7 +320,12 @@ class JooqMessageRepository(
     private fun hydrate(
         rows: List<MessagesRecord>,
         userId: UserId,
-    ): List<Message> {
+    ): List<Message> = hydrateProtected(rows, userId).map(protection::open)
+
+    private fun hydrateProtected(
+        rows: List<MessagesRecord>,
+        userId: UserId,
+    ): List<ProtectedMessage> {
         val targets = rows.filter {
             it.deletedAt == null
         }
@@ -314,17 +351,17 @@ class JooqMessageRepository(
             } else {
                 null
             }
-            row.toModel().copy(reply = parent?.toModel()?.asReply())
+            row.toModel().copy(reply = parent?.toModel())
         }
     }
 
-    private fun MessagesRecord.toModel(): Message =
-        Message(
+    private fun MessagesRecord.toModel(): ProtectedMessage =
+        ProtectedMessage(
             id = MessageId(id!!),
             chatId = ChatId(chatId!!),
             sequence = sequence!!,
             senderId = UserId(senderId!!),
-            body = body!!,
+            body = ProtectedBody.fromStorage(chatId!!, id!!, messageVersion!!, body!!),
             createdAt = createdAt!!,
             messageVersion = messageVersion!!,
             editedAt = editedAt,

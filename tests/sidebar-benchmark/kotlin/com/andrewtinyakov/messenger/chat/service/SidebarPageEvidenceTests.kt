@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.PostgresStatements
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.HIDDEN_MESSAGE_RANGES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGES
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.jooq.ExecuteContext
 import org.jooq.ExecuteListener
 import org.jooq.Query
@@ -47,7 +48,7 @@ class SidebarPageEvidenceTests {
                     }
                 val db = DSL.using(connection, SQLDialect.POSTGRES)
                 val serverVersion = connection.metaData.databaseProductVersion
-                val repository = JooqChatDirectoryRepository(DSL.using(db.configuration().derive(listener)))
+                val repository = JooqChatDirectoryRepository(DSL.using(db.configuration().derive(listener)), MessageProtection.plaintext)
                 val viewer = UserId("00000000000000000000000001")
 
                 fun page() {

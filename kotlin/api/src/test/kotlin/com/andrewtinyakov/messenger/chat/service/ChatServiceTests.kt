@@ -560,6 +560,27 @@ class ChatServiceTests
             )
         }
 
+        private fun currentTransactionBlocker(): () -> Boolean {
+            val version = db.fetchValue(postgresFunction("version", SQLDataType.VARCHAR))!!
+            if ("-YB-" in version) {
+                val transaction = db.fetchValue(postgresFunction("yb_get_current_transaction", SQLDataType.UUID))!!
+                val locks = DSL.table(DSL.name("pg_catalog", "pg_locks"))
+                val details = DSL.field(DSL.name("ybdetails"), SQLDataType.JSONB)
+                val blocked = DSL.jsonbGetAttribute(details, "blocked_by")
+                return {
+                    db.fetchExists(
+                        locks,
+                        postgresFunction("jsonb_exists", SQLDataType.BOOLEAN, blocked, DSL.inline(transaction.toString())).isTrue,
+                    )
+                }
+            }
+            val activity = DSL.table(DSL.name("pg_catalog", "pg_stat_activity"))
+            val pid = DSL.field(DSL.name("pid"), SQLDataType.INTEGER)
+            val blockers = postgresFunction("pg_blocking_pids", SQLDataType.INTEGER.arrayDataType, pid)
+            val removalPid = DSL.inline(db.fetchValue(postgresFunction("pg_backend_pid", SQLDataType.INTEGER))!!)
+            return { db.fetchExists(activity, removalPid.eq(DSL.any(blockers))) }
+        }
+
         @Test
         fun `send waiting behind removal rejects without allocating a sequence`() {
             val owner = user("remove-before-send-owner")
@@ -568,14 +589,14 @@ class ChatServiceTests
             val request = newId()
             val deleted = CountDownLatch(1)
             val release = CountDownLatch(1)
-            val removalBackend = CompletableFuture<Int>()
+            val blocker = CompletableFuture<() -> Boolean>()
             val paused = object : GroupMembershipRepository by groupMembershipRepository {
                 override fun deleteMemberAndDecrementCount(
                     chatId: ChatId,
                     userId: UserId,
                 ): Boolean {
                     val result = groupMembershipRepository.deleteMemberAndDecrementCount(chatId = chatId, userId = userId)
-                    removalBackend.complete(db.fetchValue(postgresFunction("pg_backend_pid", SQLDataType.INTEGER))!!)
+                    blocker.complete(currentTransactionBlocker())
                     deleted.countDown()
                     check(release.await(10, TimeUnit.SECONDS))
                     return result
@@ -597,11 +618,8 @@ class ChatServiceTests
                     messageSendService.process(command(member, request, "racing removal", chat = chat.id))
                 }
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                val statActivity = DSL.table(DSL.name("pg_catalog", "pg_stat_activity"))
-                val pid = DSL.field(DSL.name("pid"), SQLDataType.INTEGER)
-                val blockers = postgresFunction("pg_blocking_pids", SQLDataType.INTEGER.arrayDataType, pid)
-                val removalPid = DSL.inline(removalBackend.get(10, TimeUnit.SECONDS))
-                while (!db.fetchExists(statActivity, removalPid.eq(DSL.any(blockers)))) {
+                val sendIsBlocked = blocker.get(10, TimeUnit.SECONDS)
+                while (!sendIsBlocked()) {
                     check(System.nanoTime() < deadline) {
                         "Send did not wait for the removal transaction"
                     }

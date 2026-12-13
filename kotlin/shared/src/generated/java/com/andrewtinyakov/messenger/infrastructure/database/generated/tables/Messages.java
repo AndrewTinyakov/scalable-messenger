@@ -84,7 +84,7 @@ public class Messages extends TableImpl<MessagesRecord> {
     /**
      * The column <code>public.messages.body</code>.
      */
-    public final TableField<MessagesRecord, String> BODY = createField(DSL.name("body"), SQLDataType.VARCHAR(4000).nullable(false), this, "");
+    public final TableField<MessagesRecord, String> BODY = createField(DSL.name("body"), SQLDataType.CLOB.nullable(false), this, "");
 
     /**
      * The column <code>public.messages.created_at</code>.
@@ -260,7 +260,7 @@ public class Messages extends TableImpl<MessagesRecord> {
     @Override
     public List<Check<MessagesRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("messages_body_check"), "((((deleted_at IS NULL) AND ((length((body)::text) >= 1) AND (length((body)::text) <= 4000))) OR ((deleted_at IS NOT NULL) AND ((body)::text = ''::text))))", true),
+            Internal.createCheck(this, DSL.name("messages_body_check"), "((((deleted_at IS NULL) AND (((length(body) >= 1) AND (length(body) <= 4000)) OR ((body ~~ 'gcm1.%'::text) AND ((length(body) >= 4001) AND (length(body) <= 24000))))) OR ((deleted_at IS NOT NULL) AND (body = ''::text))))", true),
             Internal.createCheck(this, DSL.name("messages_message_version_check"), "((message_version > 0))", true),
             Internal.createCheck(this, DSL.name("messages_sequence_check"), "((sequence > 0))", true)
         );

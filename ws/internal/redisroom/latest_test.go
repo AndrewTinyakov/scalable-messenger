@@ -11,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"messenger/ws/internal/latest"
+	"messenger/ws/internal/protection"
 )
 
 func readLatestFixture(t *testing.T, name string) string {
@@ -41,6 +42,34 @@ func TestLatestEnvelopeDecodesSharedFixtures(t *testing.T) {
 	stale, err := decodeLatest(readLatestFixture(t, "latest-envelope-stale.json"))
 	if err != nil || !stale.Latest.Stale || stale.Latest.Data != nil || stale.Latest.Control != latest.ControlNone || stale.Latest.StreamID != "1732874130125-0" {
 		t.Fatalf("decoded stale marker = %+v (%v)", stale.Latest, err)
+	}
+}
+
+func TestSealedLatestAuthenticatesRoomAndRestoresPreview(t *testing.T) {
+	raw, err := os.ReadFile("../../../contracts/fixtures/transport.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct{ Key, Latest string }
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	transport, err := protection.New(true, fixture.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const room = "group:01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	payload := `{"epoch":"e","streamId":"2-0","previousStreamId":"1-0","sealed":"` + fixture.Latest + `"}`
+	live, err := decodeProtectedLatest(room, payload, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := decodeLatest(readLatestFixture(t, "latest-envelope.json"))
+	if err != nil || string(live.Latest.Data) != string(want.Latest.Data) {
+		t.Fatalf("latest preview = %s, expected shared fixture (%v)", live.Latest.Data, err)
+	}
+	if _, err := decodeProtectedLatest("user:01ARZ3NDEKTSV4RRFFQ69G5FAV", payload, transport); err == nil {
+		t.Fatal("accepted latest preview for a different room")
 	}
 }
 

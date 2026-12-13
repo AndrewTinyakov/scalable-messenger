@@ -6,6 +6,7 @@ import java.time.Duration
 
 @ConfigurationProperties("messenger.messaging")
 data class RabbitProperties(
+    val partitions: Int = CommandTopology.DEFAULT_PARTITIONS,
     val deliveryLimit: Int = 20,
     val maxQueueLength: Int = 10000,
     val sendBatchSize: Int = SendBatch.MAX_SIZE,
@@ -16,6 +17,9 @@ data class RabbitProperties(
     val failedDeliveryRetryMaxDelay: Duration = Duration.ofSeconds(30),
 ) {
     init {
+        require(partitions in 1..256) {
+            "Send partition count must be between 1 and 256"
+        }
         require(deliveryLimit > 0) {
             "Delivery limit must be positive"
         }

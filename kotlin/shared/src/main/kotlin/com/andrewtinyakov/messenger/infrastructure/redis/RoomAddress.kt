@@ -15,6 +15,14 @@ object RoomAddress {
         chatId: ChatId,
     ): String = "$GROUP_PREFIX${chatId.value}"
 
+    fun groupChatId(
+        room: String,
+    ): String? = if (isGroup(room)) {
+        room.removePrefix(GROUP_PREFIX)
+    } else {
+        null
+    }
+
     fun isGroup(
         room: String,
     ): Boolean = room.startsWith(GROUP_PREFIX)

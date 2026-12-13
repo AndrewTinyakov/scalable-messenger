@@ -3,28 +3,30 @@ package messaging
 import "testing"
 
 func TestRouteStablePartition(t *testing.T) {
+	topology := Topology{Partitions: DefaultPartitions}
 	cases := []struct{ id, want string }{
 		{"01ARZ3NDEKTSV4RRFFQ69G5FAV", "messenger.send.0"},
 		{"01ARZ3NDEKTSV4RRFFQ69G5FAW", "messenger.send.3"},
 	}
 	for _, tc := range cases {
-		if got := Route(tc.id); got != tc.want {
+		if got := topology.Route(tc.id); got != tc.want {
 			t.Errorf("Route(%q) = %q, want %q", tc.id, got, tc.want)
 		}
 	}
 }
 
 func TestDirectPairUsesOnePartition(t *testing.T) {
+	topology := Topology{Partitions: 32}
 	left := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	right := "01ARZ3NDEKTSV4RRFFQ69G5FAW"
-	want := Route(left + ":" + right)
-	if RouteForTarget(left, "", right) != want || RouteForTarget(right, "", left) != want {
+	want := topology.Route(left + ":" + right)
+	if topology.RouteForTarget(left, "", right) != want || topology.RouteForTarget(right, "", left) != want {
 		t.Fatal("opposite first sends routed to different partitions")
 	}
 }
 
 func TestQueueArgumentsMatchKotlinTopology(t *testing.T) {
-	if Exchange != "messenger.commands" || DeadExchange != "messenger.commands.dead" || DeadQueue != "messenger.send.dead" || Partitions != 4 {
+	if Exchange != "messenger.commands" || DeadExchange != "messenger.commands.dead" || DeadQueue != "messenger.send.dead" || DefaultPartitions != 4 {
 		t.Fatal("command topology names changed")
 	}
 	args := QueueArguments()

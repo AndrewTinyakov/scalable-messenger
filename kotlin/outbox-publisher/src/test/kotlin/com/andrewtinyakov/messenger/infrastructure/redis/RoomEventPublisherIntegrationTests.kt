@@ -8,6 +8,7 @@ import com.andrewtinyakov.messenger.generated.messaging.event.ChatDeletedEventV1
 import com.andrewtinyakov.messenger.generated.messaging.event.HistoryChangedEventV1
 import com.andrewtinyakov.messenger.generated.messaging.event.MemberRemovedEventV1
 import com.andrewtinyakov.messenger.generated.messaging.event.PinsChangedEventV1
+import com.andrewtinyakov.messenger.infrastructure.outbox.BucketFence
 import com.andrewtinyakov.messenger.infrastructure.outbox.EventId
 import com.andrewtinyakov.messenger.infrastructure.outbox.MemoryOutbox
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
@@ -20,6 +21,7 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.publication.OutboxPubl
 import com.andrewtinyakov.messenger.infrastructure.outbox.publication.publishAndWait
 import com.andrewtinyakov.messenger.infrastructure.redis.monitoring.PublicationHydrationMetrics
 import com.andrewtinyakov.messenger.message.repository.MessageRepository
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import com.andrewtinyakov.messenger.shared.id.newId
 import com.fasterxml.jackson.annotation.JsonInclude
 import io.lettuce.core.RedisClient
@@ -54,6 +56,29 @@ import kotlin.io.path.readText
 
 class RoomEventPublisherIntegrationTests {
     private val publishers = mutableListOf<RoomEventPublisher>()
+
+    @Test
+    fun `retries and read hints preserve the ordered watermark and stale owners cannot append`() {
+        withRedis { factory ->
+            val publisher = roomPublisher(ReactiveStringRedisTemplate(factory))
+            val room = "group:${newId()}"
+            val fence = BucketFence(3, System.currentTimeMillis() + 60000)
+            val first = outboxEvent(room).copy(fence = fence, groupPublicationOrder = 10L)
+            val hint = outboxEvent(room).copy(fence = fence, groupPublicationOrder = null)
+            publisher.publish(first)
+            publisher.publish(hint)
+            publisher.publish(hint)
+            publisher.publish(outboxEvent(room).copy(fence = fence, groupPublicationOrder = 9L))
+            assertThrows(RuntimeException::class.java) {
+                publisher.publish(outboxEvent(room).copy(fence = fence.copy(generation = 2), groupPublicationOrder = 11L))
+            }
+            assertThrows(RuntimeException::class.java) {
+                publisher.publish(outboxEvent(room).copy(fence = fence.copy(expiresAtMs = 1), groupPublicationOrder = 11L))
+            }
+            publisher.publish(outboxEvent(room).copy(fence = fence, groupPublicationOrder = 11L))
+            assertEquals(3L, StringRedisTemplate(factory).opsForStream<String, String>().size("messenger:{$room}:stream"))
+        }
+    }
 
     @Test
     fun `a member removal asks the removed user's presence bucket to recheck once`() {
@@ -800,6 +825,7 @@ class RoomEventPublisherIntegrationTests {
                 PublicationHydrationMetrics(SimpleMeterRegistry()),
             ),
             chatRepository = chatRepository,
+            protection = MessageProtection.plaintext,
             presenceRedis = PresenceRedis.of(RedisPresenceProperties(), redis, mock(ClientResources::class.java)),
         )
             .also {

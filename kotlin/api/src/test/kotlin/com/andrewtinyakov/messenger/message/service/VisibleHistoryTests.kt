@@ -96,6 +96,48 @@ class VisibleHistoryTests
         }
 
         @Test
+        fun `both directions honor clear cutoffs and cursors inside hidden ranges without exposing reply text`() {
+            val owner = user("visible-cutoff-owner")
+            val member = user("visible-cutoff-member")
+            val chat = chats.createGroup(UserId(owner), "Visible cutoffs", listOf(UserId(member))).id
+            seed(chat, owner, 12)
+            db.update(CHATS).set(CHATS.CLEARED_THROUGH_SEQUENCE, 2L).where(CHATS.ID.eq(chat)).execute()
+            db.update(CHAT_MEMBERS)
+                .set(CHAT_MEMBERS.CLEARED_THROUGH_SEQUENCE, 3L)
+                .where(CHAT_MEMBERS.CHAT_ID.eq(chat), CHAT_MEMBERS.USER_ID.eq(member))
+                .execute()
+            hide(chat, member, 5L, 8L)
+            reply(chat, from = 9L, to = 2L)
+            reply(chat, from = 10L, to = 3L)
+            reply(chat, from = 11L, to = 7L)
+            reply(chat, from = 12L, to = 5L)
+
+            val after = history.messages(ChatId(chat), UserId(member), 6L, null, 10)
+            val before = history.messages(ChatId(chat), UserId(member), null, 8L, 10)
+            val all = history.messages(ChatId(chat), UserId(member), null, null, 10)
+
+            assertEquals(
+                listOf("4", "5"),
+                before.messages.map {
+                    it.sequence
+                },
+            )
+            assertEquals(
+                listOf("9", "10", "11", "12"),
+                after.messages.map {
+                    it.sequence
+                },
+            )
+            assertEquals(
+                listOf(null, null, null, "fixture 5"),
+                after.messages.map {
+                    it.replyBody
+                },
+            )
+            assertEquals(before.messages + after.messages, all.messages)
+        }
+
+        @Test
         fun `a page that fills exactly certifies the hidden ranges behind it`() {
             val owner = user("visible-exact-owner")
             val member = user("visible-exact-member")

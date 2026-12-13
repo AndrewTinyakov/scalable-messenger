@@ -17,6 +17,8 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Mes
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.MessagePins;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Messages;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.MessengerOutboxEvents;
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.OutboxBucketLeases;
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.OutboxPublishers;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.PendingReadNotifications;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.ReplicaHeartbeats;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.SendRequests;
@@ -95,6 +97,16 @@ public class Tables {
      * The table <code>public.messenger_outbox_events</code>.
      */
     public static final MessengerOutboxEvents MESSENGER_OUTBOX_EVENTS = MessengerOutboxEvents.MESSENGER_OUTBOX_EVENTS;
+
+    /**
+     * The table <code>public.outbox_bucket_leases</code>.
+     */
+    public static final OutboxBucketLeases OUTBOX_BUCKET_LEASES = OutboxBucketLeases.OUTBOX_BUCKET_LEASES;
+
+    /**
+     * The table <code>public.outbox_publishers</code>.
+     */
+    public static final OutboxPublishers OUTBOX_PUBLISHERS = OutboxPublishers.OUTBOX_PUBLISHERS;
 
     /**
      * The table <code>public.pending_read_notifications</code>.

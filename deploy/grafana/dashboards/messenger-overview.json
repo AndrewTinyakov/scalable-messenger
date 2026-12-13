@@ -449,7 +449,7 @@
       },
       "targets": [
         {
-          "expr": "sum(max by(queue)(rabbitmq_detailed_queue_messages_ready{queue=~\"messenger.send.[0-3]\"}))",
+          "expr": "sum(max by(queue)(rabbitmq_detailed_queue_messages_ready{queue=~\"messenger[.]send[.][0-9]+\"}))",
           "legendFormat": "ready",
           "refId": "A",
           "instant": true,
@@ -1345,14 +1345,14 @@
       },
       "targets": [
         {
-          "expr": "max by(queue)(rabbitmq_detailed_queue_messages_ready{queue=~\"messenger.send.[0-3]\"})",
+          "expr": "max by(queue)(rabbitmq_detailed_queue_messages_ready{queue=~\"messenger[.]send[.][0-9]+\"})",
           "legendFormat": "{{queue}} ready",
           "refId": "A",
           "instant": false,
           "range": true
         },
         {
-          "expr": "max by(queue)(rabbitmq_detailed_queue_messages_unacked{queue=~\"messenger.send.[0-3]\"})",
+          "expr": "max by(queue)(rabbitmq_detailed_queue_messages_unacked{queue=~\"messenger[.]send[.][0-9]+\"})",
           "legendFormat": "{{queue}} processing",
           "refId": "B",
           "instant": false,
@@ -1742,6 +1742,12 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false
+    },
+    {
+      "title": "Database engine",
+      "url": "/d/messenger-engine",
+      "type": "link",
+      "keepTime": true
     }
   ],
   "description": "Operational triage for the local Messenger deployment. Scrape coverage, workload and timing boundaries are distinct signals."

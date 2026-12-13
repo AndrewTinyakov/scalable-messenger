@@ -14,6 +14,7 @@ import com.andrewtinyakov.messenger.message.model.asReply
 import com.andrewtinyakov.messenger.message.model.pin.PinScope
 import com.andrewtinyakov.messenger.message.model.pin.PinnedMessageView
 import com.andrewtinyakov.messenger.message.model.pin.VisiblePins
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Repository
 @Repository
 class JooqMessagePinRepository(
     private val db: DSLContext,
+    private val protection: MessageProtection,
 ) : MessagePinRepository {
     override fun lock(
         chatId: ChatId,
@@ -176,7 +178,7 @@ class JooqMessagePinRepository(
         chatId = ChatId(get(table.CHAT_ID)!!),
         sequence = get(table.SEQUENCE)!!,
         senderId = UserId(get(table.SENDER_ID)!!),
-        body = get(table.BODY)!!,
+        body = protection.decrypt(get(table.CHAT_ID)!!, get(table.ID)!!, get(table.MESSAGE_VERSION)!!, get(table.BODY)!!),
         createdAt = get(table.CREATED_AT)!!,
         messageVersion = get(table.MESSAGE_VERSION)!!,
         editedAt = get(table.EDITED_AT),

@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { expectedScrapeTargets } from './topology.mjs';
+import { databaseMonitoring, expectedScrapeTargets } from './topology.mjs';
 
 const prometheus = process.env.PROMETHEUS_URL ?? 'http://localhost:9090';
 const grafana = process.env.GRAFANA_URL ?? 'http://localhost:3000';
 const password = process.env.GRAFANA_ADMIN_PASSWORD ?? 'admin';
-const { expected } = expectedScrapeTargets();
+const { expected } = expectedScrapeTargets({ env: process.env });
+const { engine, targets: databaseTargets } = databaseMonitoring(process.env);
+const postgres = engine === 'postgres';
 
 assert.ok(Number.isSafeInteger(expected.ws) && expected.ws > 0, 'MESSENGER_WS_REPLICAS must be a positive integer');
 
@@ -48,13 +50,17 @@ for (const metric of [
   'redis_up',
   'redis_instance_info{maxmemory_policy="noeviction"}',
   'redis_commands_latencies_usec_bucket',
-  'pg_up',
-  'messenger_postgres_wal_syncs_total',
-  'messenger_postgres_wal_sync_seconds_total',
-  'messenger_postgres_activity_lock_waiting',
-  'messenger_postgres_activity_oldest_lock_query_age_seconds',
-  'messenger_postgres_statements_deallocations_total',
-  'messenger_postgres_statements_reset_timestamp_seconds',
+  ...(postgres ? [
+    'pg_up',
+    'messenger_postgres_wal_syncs_total',
+    'messenger_postgres_wal_sync_seconds_total',
+    'messenger_postgres_activity_lock_waiting',
+    'messenger_postgres_activity_oldest_lock_query_age_seconds',
+    'messenger_postgres_statements_deallocations_total',
+    'messenger_postgres_statements_reset_timestamp_seconds',
+  ] : [
+    'num_tablet_servers_live',
+  ]),
   'nginx_up',
   'container_cpu_usage_seconds_total{image!=""}',
   'container_memory_working_set_bytes{image!=""}',
@@ -65,13 +71,6 @@ for (const metric of [
   url.searchParams.set('query', metric);
   const result = await getJson(url);
   assert.ok(result.data.result.length > 0, `${metric} has no series`);
-}
-
-for (const metric of ['pg_settings_track_io_timing', 'pg_settings_track_wal_io_timing', 'messenger_postgres_statements_preloaded', 'messenger_postgres_statements_installed', 'messenger_postgres_statements_planning_disabled', 'pg_scrape_collector_success{collector="stat_statements"}']) {
-  const url = new URL('/api/v1/query', prometheus);
-  url.searchParams.set('query', metric);
-  const result = await getJson(url);
-  assert.ok(result.data.result.length > 0 && result.data.result.every((series) => Number(series.value[1]) === 1), `${metric} must be enabled`);
 }
 
 async function query(expression) {
@@ -95,9 +94,6 @@ for (const metric of [
     assert.ok(series.every((sample) => Number(sample.value[1]) === 0), 'Database instrumentation has failed to record observations');
   }
 }
-const customQueryHealth = await query('pg_exporter_last_scrape_error{job="postgres"}');
-assert.ok(customQueryHealth.length > 0 && customQueryHealth.every((sample) => Number(sample.value[1]) === 0), 'PostgreSQL custom query scrape failed or is missing');
-
 const entryPointKinds = ['route', 'job', 'rpc', 'thread'];
 const requestData = /[0-7][0-9A-HJKMNP-TV-Z]{25}|[0-9a-f]{8}-[0-9a-f]{4}-|\d{4,}/i;
 for (const [name, outcomes] of [
@@ -118,17 +114,46 @@ for (const [name, outcomes] of [
     assert.ok(series.some(({ metric, value }) => metric.__name__.endsWith('_count') && metric.job === target.metric.job && metric.instance === target.metric.instance && metric.entrypoint_kind === 'thread' && metric.entrypoint === 'outbox-publisher' && Number(value[1]) > 0), `${name}: publisher polling has no outbox-publisher observations on ${target.metric.instance}`);
   }
 }
-const digests = await query('pg_stat_statements_calls_total{job="postgres"}');
-assert.ok(digests.length > 0 && digests.length <= 25, 'Statement collector must expose a nonempty subset of at most 25 entries');
-for (const { metric: labels } of digests) {
-  assert.ok(Object.keys(labels).every((label) => ['__name__', 'job', 'instance', 'user', 'datname', 'queryid'].includes(label)), 'Statement collector exposes an unexpected label');
-  assert.match(labels.queryid, /^-?\d+$/, 'Statement collector query ID must be numeric');
+if (postgres) {
+  for (const metric of ['pg_settings_track_io_timing', 'pg_settings_track_wal_io_timing', 'messenger_postgres_statements_preloaded', 'messenger_postgres_statements_installed', 'messenger_postgres_statements_planning_disabled', 'pg_scrape_collector_success{collector="stat_statements"}']) {
+    const url = new URL('/api/v1/query', prometheus);
+    url.searchParams.set('query', metric);
+    const result = await getJson(url);
+    assert.ok(result.data.result.length > 0 && result.data.result.every((series) => Number(series.value[1]) === 1), `${metric} must be enabled`);
+  }
+  const customQueryHealth = await query('pg_exporter_last_scrape_error{job="postgres"}');
+  assert.ok(customQueryHealth.length > 0 && customQueryHealth.every((sample) => Number(sample.value[1]) === 0), 'PostgreSQL custom query scrape failed or is missing');
+  const digests = await query('pg_stat_statements_calls_total{job="postgres"}');
+  assert.ok(digests.length > 0 && digests.length <= 25, 'Statement collector must expose a nonempty subset of at most 25 entries');
+  for (const { metric: labels } of digests) {
+    assert.ok(Object.keys(labels).every((label) => ['__name__', 'job', 'instance', 'user', 'datname', 'queryid'].includes(label)), 'Statement collector exposes an unexpected label');
+    assert.match(labels.queryid, /^-?\d+$/, 'Statement collector query ID must be numeric');
+  }
+  assert.equal((await query('pg_stat_statements_query_id{job="postgres"}')).length, 0, 'Statement collector must not export query text mappings');
+} else {
+  assert.equal((await query('up{job="postgres"}')).length, 0, 'Unexpected PostgreSQL exporter');
+  const endpoints = await query('up{job="yugabyte"}');
+  for (const component of ['master', 'tserver', 'ysql']) {
+    const nodes = endpoints.filter(({ metric }) => metric.component === component);
+    const configured = databaseTargets.filter(group => group.labels.component === component).flatMap(group => group.targets);
+    assert.ok(configured.length > 0, `Missing ${component} target`);
+    assert.deepEqual(nodes.map(({ metric }) => metric.instance).sort(), configured.sort(), `Unexpected ${component} targets`);
+    if (component === 'master') continue;
+    const required = component === 'ysql'
+      ? ['yb_ysqlserver_connection_total', 'handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_count']
+      : ['handler_latency_yb_tserver_TabletServerService_Read_count'];
+    for (const name of required) {
+      const series = await query(name + '{job="yugabyte"}');
+      for (const { metric } of nodes) {
+        assert.ok(series.some(row => row.metric.instance === metric.instance), name + ' missing on ' + metric.instance);
+      }
+    }
+  }
 }
-assert.equal((await query('pg_stat_statements_query_id{job="postgres"}')).length, 0, 'Statement collector must not export query text mappings');
 
-const dashboardNames = ['messenger-overview', 'messenger-websocket', 'messenger-backend', 'messenger-database', 'messenger-features', 'messenger-redis'];
+const dashboardNames = ['messenger-overview', 'messenger-websocket', 'messenger-backend', 'messenger-database', 'messenger-features', 'messenger-redis', 'messenger-engine'];
 for (const name of dashboardNames) {
-  const path = join(import.meta.dirname, '..', '..', 'deploy', 'grafana', 'dashboards', `${name}.json`);
+  const path = join(import.meta.dirname, '..', '..', 'deploy', 'grafana', name === 'messenger-engine' ? engine : 'dashboards', `${name}.json`);
   const dashboard = JSON.parse(await readFile(path, 'utf8'));
   const remote = await getJson(`${grafana}/api/dashboards/uid/${dashboard.uid}`, {
     headers: { authorization: `Basic ${Buffer.from(`admin:${password}`).toString('base64')}` },

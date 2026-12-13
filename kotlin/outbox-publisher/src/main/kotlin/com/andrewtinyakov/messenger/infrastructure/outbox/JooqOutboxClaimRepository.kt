@@ -1,7 +1,9 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox
 
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSENGER_OUTBOX_EVENTS
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.OUTBOX_BUCKET_LEASES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.RoomKind
+import com.andrewtinyakov.messenger.infrastructure.database.postgresFunction
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowState
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowStates
@@ -19,6 +21,7 @@ import java.time.OffsetDateTime
 @Repository
 class JooqOutboxClaimRepository(
     private val db: DSLContext,
+    private val ownership: BucketOwnership? = null,
 ) : OutboxClaimRepository {
     override fun claim(
         now: OffsetDateTime,
@@ -27,7 +30,11 @@ class JooqOutboxClaimRepository(
         leaseUntil: OffsetDateTime,
     ): List<ClaimedOutboxMessage> {
         val events = MESSENGER_OUTBOX_EVENTS
-        val heads = claimableHeads(now, limits.rooms)
+        val fences = ownership?.claimable(now)
+        if (fences != null && fences.isEmpty()) {
+            return emptyList()
+        }
+        val heads = claimableHeads(now, limits.rooms, fences)
         val ranked = rankedHeads(heads)
         val candidates = claimCandidates(ranked, groupTails(ranked, now, limits.roomRows), limits.roomRows)
         val picked = pickedInClaimOrder(candidates)
@@ -48,6 +55,7 @@ class JooqOutboxClaimRepository(
                 events.ID,
                 events.ROOM,
                 events.PAYLOAD,
+                events.BUCKET,
                 events.CREATED_AT,
                 events.PUBLICATION_ORDER,
                 events.ROOM_KIND,
@@ -56,7 +64,7 @@ class JooqOutboxClaimRepository(
                 anchor,
             )
             .fetch {
-                it.toModel(previousLeaseUntil, anchor)
+                it.toModel(previousLeaseUntil, anchor, fences?.getValue(it.get(events.BUCKET)!!))
             }
             .let(::inClaimOrder)
     }
@@ -64,6 +72,7 @@ class JooqOutboxClaimRepository(
     private fun claimableHeads(
         now: OffsetDateTime,
         rooms: Int,
+        fences: Map<Int, BucketFence>?,
     ): CommonTableExpression<*> {
         val events = MESSENGER_OUTBOX_EVENTS
         return DSL.name("heads").asMaterialized(
@@ -71,12 +80,39 @@ class JooqOutboxClaimRepository(
                 .from(events)
                 .where(
                     events.PUBLISHED_AT.isNull,
+                    fences?.let(::liveBuckets) ?: DSL.noCondition(),
                     available(events.LEASE_UNTIL, now),
                     events.ROOM_KIND.eq(RoomKind.USER).or(nextGroupEvent(events.ROOM, events.PUBLICATION_ORDER)),
                 ).orderBy(events.CREATED_AT, events.ID)
                 .limit(rooms)
                 .forUpdate()
                 .skipLocked(),
+        )
+    }
+
+    private fun liveBuckets(
+        fences: Map<Int, BucketFence>,
+    ): Condition {
+        val leases = OUTBOX_BUCKET_LEASES
+        val bucket = MESSENGER_OUTBOX_EVENTS.BUCKET
+        val currentGeneration = DSL.field(
+            db.select(leases.GENERATION).from(leases).where(
+                leases.BUCKET.eq(bucket),
+                leases.OWNER.eq(requireNotNull(ownership).owner),
+                leases.EXPIRES_AT.gt(postgresFunction("statement_timestamp", SQLDataType.TIMESTAMPWITHTIMEZONE)),
+            ),
+        )
+        if (fences.size == 1) {
+            val (id, fence) = fences.entries.single()
+            return bucket.eq(id).and(currentGeneration.eq(fence.generation))
+        }
+        val generations = fences.keys.groupBy {
+            fences.getValue(it).generation
+        }
+        return DSL.or(
+            generations.map { (generation, buckets) ->
+                bucket.eq(DSL.any(DSL.`val`(buckets.toTypedArray()))).and(currentGeneration.eq(generation))
+            },
         )
     }
 
@@ -93,6 +129,7 @@ class JooqOutboxClaimRepository(
                 heads.field(events.PUBLICATION_ORDER)!!,
                 heads.field(PREVIOUS_LEASE_UNTIL)!!,
                 DSL.rowNumber().over().orderBy(heads.field(events.CREATED_AT)!!, headId).`as`(HEAD_RANK),
+                DSL.count().over().partitionBy(heads.field(events.ROOM)!!).`as`(ROOM_HEADS),
                 DSL.rowNumber().over().partitionBy(heads.field(events.ROOM)!!).orderBy(heads.field(events.CREATED_AT)!!, headId)
                     .minus(1)
                     .`as`(DEPTH),
@@ -110,6 +147,7 @@ class JooqOutboxClaimRepository(
             .from(TAIL)
             .where(
                 ranked.field(events.ROOM_KIND)!!.eq(RoomKind.GROUP),
+                ranked.field(events.PUBLICATION_ORDER)!!.gt(UNORDERED_GROUP_HINT),
                 TAIL.ROOM.eq(ranked.field(events.ROOM)!!),
                 TAIL.PUBLISHED_AT.isNull,
                 TAIL.PUBLICATION_ORDER.gt(ranked.field(events.PUBLICATION_ORDER)!!),
@@ -138,6 +176,7 @@ class JooqOutboxClaimRepository(
         roomRows: Int,
     ): CommonTableExpression<*> {
         val rank = ranked.field(HEAD_RANK)!!
+        val tailDepth = tails.field(DEPTH)!!.plus(ranked.field(ROOM_HEADS)!!).minus(1L)
         return DSL.name("candidates").`as`(
             db.select(
                 ranked.field(MESSENGER_OUTBOX_EVENTS.ID)!!,
@@ -152,10 +191,11 @@ class JooqOutboxClaimRepository(
                         tails.field(TAIL.ID)!!,
                         tails.field(PREVIOUS_LEASE_UNTIL)!!,
                         rank,
-                        tails.field(DEPTH)!!,
+                        tailDepth,
                         DSL.inline(false),
                     ).from(ranked)
-                        .crossJoin(tails),
+                        .crossJoin(tails)
+                        .where(tailDepth.lt(roomRows.toLong())),
                 ),
         )
     }
@@ -194,6 +234,7 @@ class JooqOutboxClaimRepository(
         return DSL.notExists(
             DSL.selectOne().from(earlier).where(
                 earlier.ROOM.eq(room),
+                earlier.PUBLICATION_ORDER.gt(UNORDERED_GROUP_HINT),
                 earlier.PUBLICATION_ORDER.lt(publicationOrder),
                 earlier.PUBLISHED_AT.isNull,
             ),
@@ -296,6 +337,7 @@ class JooqOutboxClaimRepository(
     private companion object {
         val PREVIOUS_LEASE_UNTIL: Field<OffsetDateTime?> = MESSENGER_OUTBOX_EVENTS.LEASE_UNTIL.`as`("previous_lease_until")
         val HEAD_RANK: Field<Long> = DSL.field(DSL.name("head_rank"), SQLDataType.BIGINT.notNull())
+        val ROOM_HEADS: Field<Int> = DSL.field(DSL.name("room_heads"), SQLDataType.INTEGER.notNull())
         val DEPTH: Field<Long> = DSL.field(DSL.name("depth"), SQLDataType.BIGINT.notNull())
         val BLOCKED: Field<Boolean> = DSL.field(DSL.name("blocked"), SQLDataType.BOOLEAN.notNull())
         val ANCHOR: Field<Boolean?> = DSL.field(DSL.name("anchor"), SQLDataType.BOOLEAN)
@@ -307,6 +349,7 @@ class JooqOutboxClaimRepository(
 private fun Record.toModel(
     previousLeaseUntil: Field<OffsetDateTime?>,
     anchor: Field<Boolean?>,
+    fence: BucketFence?,
 ): ClaimedOutboxMessage {
     val roomKind = get(MESSENGER_OUTBOX_EVENTS.ROOM_KIND)
     return ClaimedOutboxMessage(
@@ -316,10 +359,15 @@ private fun Record.toModel(
             payload = get(MESSENGER_OUTBOX_EVENTS.PAYLOAD)!!.data(),
             groupPublicationOrder = if (roomKind == RoomKind.GROUP) {
                 get(MESSENGER_OUTBOX_EVENTS.PUBLICATION_ORDER)
+                    ?.takeIf {
+                        it > UNORDERED_GROUP_HINT
+                    }
             } else {
                 null
             },
             createdAt = get(MESSENGER_OUTBOX_EVENTS.CREATED_AT),
+            bucket = get(MESSENGER_OUTBOX_EVENTS.BUCKET)!!,
+            fence = fence,
         ),
         attempt = get(MESSENGER_OUTBOX_EVENTS.ATTEMPTS)!!,
         previousLeaseUntil = get(previousLeaseUntil),

@@ -22,6 +22,7 @@ import com.andrewtinyakov.messenger.message.model.toCommands
 import com.andrewtinyakov.messenger.message.model.toSendRequest
 import com.andrewtinyakov.messenger.message.service.MessageSendBatchService
 import com.andrewtinyakov.messenger.message.service.MessageSendService
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import com.rabbitmq.client.Channel
 import org.slf4j.LoggerFactory
 import org.springframework.amqp.core.Message
@@ -30,6 +31,7 @@ import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
 import java.time.Duration
 import java.time.OffsetDateTime
+import javax.crypto.AEADBadTagException
 
 @Component
 class SendMessageListener(
@@ -38,7 +40,12 @@ class SendMessageListener(
     private val metrics: CommandMetrics,
     private val dependencyPause: DependencyPause,
     mapper: ObjectMapper,
+    private val protection: MessageProtection,
 ) {
+    init {
+        protection.requireTransport()
+    }
+
     private val reader = mapper.readerFor(SendMessageCommandV1::class.java)
     private val envelopeReader = mapper.readerFor(SendMessageBatchCommandV1::class.java)
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -128,6 +135,24 @@ class SendMessageListener(
             }
     }
 
+    private fun payload(
+        message: Message,
+    ): ByteArray {
+        val decoded = runCatching {
+            protection.openCommand(message.body, message.messageProperties.type == SendBatch.ENVELOPE_TYPE)
+        }
+            .getOrElse { error ->
+                if (error is AEADBadTagException) {
+                    throw IllegalArgumentException("Command authentication failed", error)
+                }
+                throw error
+            }
+        require(decoded.size <= MAX_COMMAND_BYTES) {
+            "Command exceeds byte limit"
+        }
+        return decoded
+    }
+
     private fun decodeDelivery(
         fragments: List<Message>,
         received: Map<Long, SendStageEvent?>,
@@ -137,13 +162,13 @@ class SendMessageListener(
         require(fragments.size == 1) {
             "Producer command batches are unsupported"
         }
-        require(message.body.size <= MAX_COMMAND_BYTES) {
+        require(message.body.size <= MAX_COMMAND_BYTES + MessageProtection.OVERHEAD) {
             "Command exceeds wire byte limit"
         }
         if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) {
             return decodeEnvelope(message, received, started)
         }
-        val command: SendMessageCommandV1 = reader.readValue(message.body)
+        val command: SendMessageCommandV1 = reader.readValue(payload(message))
         SendStageRecorder.commit(received[message.messageProperties.deliveryTag], command.requestId)
         val target = SendTarget.from(command.toSendRequest())
         metrics.commandDequeued(Duration.between(command.sentAt, OffsetDateTime.now()))
@@ -155,7 +180,7 @@ class SendMessageListener(
         received: Map<Long, SendStageEvent?>,
         started: Long,
     ): PendingDelivery {
-        val envelope: SendMessageBatchCommandV1 = envelopeReader.readValue(message.body)
+        val envelope: SendMessageBatchCommandV1 = envelopeReader.readValue(payload(message))
         val commands = envelope.toCommands()
         require(
             commands.map {
@@ -284,13 +309,13 @@ class SendMessageListener(
         message: Message,
     ) {
         val reason = DeadLetterReason.of(message.messageProperties)
-        require(message.body.size <= MAX_COMMAND_BYTES) {
+        require(message.body.size <= MAX_COMMAND_BYTES + MessageProtection.OVERHEAD) {
             "Command exceeds wire byte limit"
         }
         val commands = if (message.messageProperties.type == SendBatch.ENVELOPE_TYPE) {
-            envelopeReader.readValue<SendMessageBatchCommandV1>(message.body).toCommands()
+            envelopeReader.readValue<SendMessageBatchCommandV1>(payload(message)).toCommands()
         } else {
-            listOf(reader.readValue<SendMessageCommandV1>(message.body))
+            listOf(reader.readValue<SendMessageCommandV1>(payload(message)))
         }
         logger.warn("Rejecting dead-lettered send commands: reason={}, commands={}", reason.wireValue, commands.size)
         commands.forEach(messageSendService::rejectDeadLettered)

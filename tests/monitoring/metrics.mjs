@@ -94,7 +94,7 @@ export function registeredMetrics() {
   return series;
 }
 
-export function queriedMetrics(paths = tracked('deploy/grafana/dashboards/*.json', 'deploy/prometheus/alerts.yaml')) {
+export function queriedMetrics(paths = tracked('deploy/grafana/*/*.json', 'deploy/prometheus/alerts.yaml', 'deploy/prometheus/database/rules.yaml', 'deploy/yugabyte/prometheus/rules.yaml')) {
   const queried = new Map();
   for (const path of paths) {
     for (const [, name] of read(path).matchAll(/\b(messenger_[a-z0-9_]+)\b/g)) {

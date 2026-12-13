@@ -2,7 +2,7 @@ package com.andrewtinyakov.messenger.read.service
 
 import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.chat.model.ChatId
-import com.andrewtinyakov.messenger.chat.repository.JooqChatRepository
+import com.andrewtinyakov.messenger.chat.repository.ChatRepository
 import com.andrewtinyakov.messenger.chat.service.ChatService
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
@@ -46,6 +46,7 @@ class ReadServiceTests
     @Autowired
     constructor(
         private val chatService: ChatService,
+        private val chats: ChatRepository,
         private val outbox: OutboxRepository,
         private val mapper: ObjectMapper,
         private val tx: TransactionTemplate,
@@ -83,7 +84,7 @@ class ReadServiceTests
             registry: SimpleMeterRegistry = SimpleMeterRegistry(),
         ): ReadService = ReadService(
             JooqReadRepository(db, clock),
-            JooqChatRepository(db),
+            chats,
             ReadOutbox(outbox, mapper),
             ReadProperties(),
             tx,

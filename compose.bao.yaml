@@ -1,0 +1,13 @@
+services:
+  bao:
+    image: openbao/openbao:2.5.0
+    networks: [data]
+    cap_add: [IPC_LOCK]
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+      BAO_LOCAL_CONFIG: '{"storage":{"file":{"path":"/openbao/file"}},"listener":{"tcp":{"address":"0.0.0.0:8200","tls_disable":true}},"api_addr":"http://bao:8200"}'
+    command: server
+    volumes:
+      - bao-data:/openbao/file
+volumes:
+  bao-data:

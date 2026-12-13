@@ -279,13 +279,15 @@ class Planner {
     if (rng.chance(persona.sendChance)) this.planBurst(session, persona, chat, at + CLIENT.firstSendAfter, usable);
 
     const preferencesAt = at + CLIENT.preferencesAfter;
-    if (rng.chance(rates.pinMessage * (persona.admin ? 2 : 1))) this.offer(session, preferencesAt, 'pinMessage', { chat, reference: { back: 5 } });
+    if (rng.chance(rates.pinMessage * (persona.admin ? 2 : 1))) {
+      this.offer(session, preferencesAt, 'pinMessage', { chat, reference: { back: Math.min(5, this.chats[chat].history.length) } });
+    }
     if (rng.chance(rates.mute)) this.offer(session, preferencesAt, 'mute', { chat });
     if (rng.chance(rates.pinChat)) this.offer(session, preferencesAt, 'pinChat', { chat });
     if (rng.chance(rates.unread)) this.offer(session, preferencesAt, 'unread', { chat });
     const source = chats.find(id => id !== chat);
     if (source !== undefined && rng.chance(rates.forward) && at + CLIENT.forwardAfter < usable) {
-      this.offer(session, at + CLIENT.forwardAfter, 'forward', { chat, source, reference: { back: 6 }, bytes: 32, textSeed: session.id });
+      this.offer(session, at + CLIENT.forwardAfter, 'forward', { chat, source, bytes: 32, textSeed: session.id });
     }
     if (until - at > 9000 && (!blip || until - 500 > blip.to)) this.offer(session, until - 500, 'read', { chat });
   }

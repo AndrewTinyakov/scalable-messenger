@@ -12,6 +12,7 @@ import com.andrewtinyakov.messenger.chat.repository.preferences.ChatPreferenceFi
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHATS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.CHAT_MEMBERS
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
@@ -27,6 +28,7 @@ private const val MEMBER_PREVIEW_LIMIT = 50
 @Repository
 class JooqChatDirectoryRepository(
     private val db: DSLContext,
+    private val protection: MessageProtection,
 ) : ChatDirectoryRepository {
     override fun findByMember(
         userId: UserId,
@@ -35,7 +37,7 @@ class JooqChatDirectoryRepository(
         limit: Int,
         pinned: Boolean,
     ): List<MemberChat> {
-        val summary = chatSummary(userId, CHAT_MEMBERS)
+        val summary = chatSummary(userId, CHAT_MEMBERS, protection)
         val activityAt = DSL.coalesce(CHATS.LAST_ACTIVITY_AT, CHAT_MEMBERS.JOINED_AT)
         val preferences = ChatPreferenceFields(CHAT_MEMBERS)
         return db.select(memberChatFields(summary, activityAt, preferences))
@@ -60,7 +62,7 @@ class JooqChatDirectoryRepository(
         if (chatIds.isEmpty()) {
             return emptyList()
         }
-        val summary = chatSummary(userId, CHAT_MEMBERS)
+        val summary = chatSummary(userId, CHAT_MEMBERS, protection)
         val activityAt = DSL.coalesce(CHATS.LAST_ACTIVITY_AT, CHAT_MEMBERS.JOINED_AT)
         val preferences = ChatPreferenceFields(CHAT_MEMBERS)
         return db.select(memberChatFields(summary, activityAt, preferences))
@@ -219,7 +221,7 @@ class JooqChatDirectoryRepository(
     ): MemberChatDetails? {
         val members = memberPreview()
         val viewer = CHAT_MEMBERS.`as`("viewer")
-        val summary = chatSummary(userId, viewer)
+        val summary = chatSummary(userId, viewer, protection)
         val preferences = ChatPreferenceFields(viewer)
         val activityAt = DSL.coalesce(CHATS.LAST_ACTIVITY_AT, viewer.JOINED_AT)
         return db.select(

@@ -49,7 +49,9 @@ data class Message(
 }
 
 val Message.preview: String
-    get() = body.substring(0, body.offsetByCodePoints(0, minOf(Message.PREVIEW_LENGTH, body.codePointCount(0, body.length))))
+    get() = body.messagePreview()
+
+fun String.messagePreview(): String = substring(0, offsetByCodePoints(0, minOf(Message.PREVIEW_LENGTH, codePointCount(0, length))))
 
 fun Message.asReply(): MessageReply = MessageReply(
     messageId = id,

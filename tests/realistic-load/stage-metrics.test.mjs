@@ -24,6 +24,8 @@ test('server metrics use the common traffic windows and distinguish idle, absent
     time === 129.999 && query.includes('[20000ms')));
   assert.ok(calls.some(([, query]) => query.includes('messenger_database_query_seconds_bucket{job="api"}')));
   assert.ok(calls.some(([, query]) => query.includes('messenger_outbox_publication_age_seconds_bucket')));
+  assert.ok(calls.some(([, query]) => query.includes('messenger_postgres_wal_sync_seconds_total')));
+  assert.ok(calls.some(([, query]) => query.includes('handler_latency_yb_tserver_TabletServerService_Read_count')));
   const metrics = stages[0].metrics;
   assert.deepEqual(metrics['messenger_ws_command_items.peak'].series, [{ labels: {}, value: 0 }]);
   assert.deepEqual(metrics['messenger_ws_dependency_failures_total.increase'].series, []);

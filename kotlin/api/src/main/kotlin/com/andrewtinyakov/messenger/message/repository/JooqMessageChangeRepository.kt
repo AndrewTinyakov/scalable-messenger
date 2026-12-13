@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
 import com.andrewtinyakov.messenger.message.model.change.MessageChangePage
 import com.andrewtinyakov.messenger.message.model.change.cutChangePage
+import com.andrewtinyakov.messenger.shared.crypto.ProtectedBody
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.impl.DSL
@@ -71,15 +72,24 @@ class JooqMessageChangeRepository(
     override fun edit(
         chatId: ChatId,
         messageId: MessageId,
-        body: String,
+        body: ProtectedBody,
         now: OffsetDateTime,
         seq: Long,
     ) {
+        val version = body.revision
+        require(body.isBoundTo(chatId.value, messageId.value, version)) {
+            "Edited body must be protected for its chat, message and revision"
+        }
         check(
-            db.update(MESSAGES).set(MESSAGES.BODY, body)
-                .set(MESSAGES.MESSAGE_VERSION, MESSAGES.MESSAGE_VERSION.plus(1L))
+            db.update(MESSAGES).set(MESSAGES.BODY, body.stored)
+                .set(MESSAGES.MESSAGE_VERSION, version)
                 .set(MESSAGES.EDITED_AT, now)
-                .where(MESSAGES.CHAT_ID.eq(chatId.value), MESSAGES.ID.eq(messageId.value)).execute() == 1,
+                .where(
+                    MESSAGES.CHAT_ID.eq(chatId.value),
+                    MESSAGES.ID.eq(messageId.value),
+                    MESSAGES.MESSAGE_VERSION.eq(version - 1),
+                ).execute() ==
+                1,
         )
         check(
             db.insertInto(MESSAGE_CHANGES).set(MESSAGE_CHANGES.CHAT_ID, chatId.value)

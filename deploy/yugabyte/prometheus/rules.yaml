@@ -1,0 +1,23 @@
+groups:
+  - name: messenger-yugabyte
+    rules:
+      - alert: MessengerYugabyteTabletServerDown
+        expr: max(num_tablet_servers_dead{job="yugabyte"}) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: YugabyteDB reports an unavailable tablet server
+          description: Check tablet server heartbeats, node health and replication before moving traffic.
+      - alert: MessengerYugabyteMetricsMissing
+        expr: |
+          absent(num_tablet_servers_live{job="yugabyte"})
+          or ((up{job="yugabyte",component="ysql"} == 1) unless on(instance) yb_ysqlserver_connection_total{job="yugabyte"})
+          or ((up{job="yugabyte",component="ysql"} == 1) unless on(instance) handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_count{job="yugabyte"})
+          or ((up{job="yugabyte",component="tserver"} == 1) unless on(instance) handler_latency_yb_tserver_TabletServerService_Read_count{job="yugabyte"})
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: YugabyteDB metrics are missing
+          description: Check the master, tablet server and YSQL targets and their metric filters.

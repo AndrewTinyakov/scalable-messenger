@@ -41,6 +41,12 @@ const counters = {
   messenger_outbox_publish_total: 'result',
   messenger_outbox_retained_total: 'reason',
   hikaricp_connections_timeout_total: 'pool',
+  messenger_postgres_wal_syncs_total: '',
+  messenger_postgres_wal_sync_seconds_total: '',
+  handler_latency_yb_tserver_TabletServerService_Read_count: 'instance',
+  handler_latency_yb_tserver_TabletServerService_Write_count: 'instance',
+  handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_count: 'instance',
+  handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_sum: 'instance',
 };
 
 const peaks = {
@@ -79,7 +85,7 @@ function queries(window) {
     ...Object.entries(counters).map(([metric, labels]) => [metric + '.increase', sum(labels, `increase(${selector(metric)}[${window}])`)]),
     ...Object.entries(peaks).map(([metric, aggregate]) => [metric + '.peak',
       `max_over_time((${aggregate} (${selector(metric)}))[${window}:${scrapeStep}])`]),
-    ['scrapeHealth.minimum', `min by (job) (min_over_time(up{job=~"ws|api|rabbitmq-queues|command-processor|outbox-publisher"}[${window}]))`],
+    ['scrapeHealth.minimum', `min by (job) (min_over_time(up{job=~"ws|api|rabbitmq-queues|command-processor|outbox-publisher|postgres|yugabyte"}[${window}]))`],
     ['outboxBacklogSampleHealth.minimum', `min(min_over_time(messenger_outbox_backlog_sample_healthy[${window}]))`],
   ];
 }

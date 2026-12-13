@@ -9,12 +9,14 @@ import com.andrewtinyakov.messenger.message.messaging.MessageOutbox
 import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
 import com.andrewtinyakov.messenger.message.model.RequestId
+import com.andrewtinyakov.messenger.message.model.open
 import com.andrewtinyakov.messenger.message.monitoring.MessageEditFailure
 import com.andrewtinyakov.messenger.message.monitoring.MessageMetrics
 import com.andrewtinyakov.messenger.message.repository.MessageChangeRepository
 import com.andrewtinyakov.messenger.message.repository.MessageRepository
 import com.andrewtinyakov.messenger.message.web.payload.MessageResponse
 import com.andrewtinyakov.messenger.message.web.payload.toResponse
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import com.andrewtinyakov.messenger.shared.id.newId
 import com.andrewtinyakov.messenger.shared.web.ApiErrorCode
 import com.andrewtinyakov.messenger.shared.web.ApiException
@@ -38,6 +40,7 @@ class MessageMutationService(
     private val tx: TransactionTemplate,
     private val clock: Clock,
     private val metrics: MessageMetrics,
+    private val protection: MessageProtection,
 ) {
     fun edit(
         chatId: ChatId,
@@ -47,7 +50,11 @@ class MessageMutationService(
         expectedVersion: Long,
     ): MessageResponse {
         val response = runCatching {
-            tx.execute {
+            val sealed = body.takeIf(::isValidBody)
+                ?.let {
+                    protection.seal(chatId.value, messageId.value, expectedVersion + 1, it)
+                }
+            val updated = tx.execute {
                 val chat = chatRepository.findByIdForUpdate(chatId) ?: notFound()
                 requireEditableMessage(
                     chatId = chatId,
@@ -55,13 +62,14 @@ class MessageMutationService(
                     messageId = messageId,
                     expectedVersion = expectedVersion,
                 )
-                requireValidBody(body)
+                val revision = sealed ?: invalidBody()
                 val seq = chatRepository.allocateEventSequence(chatId, userId) ?: notFound()
-                messageChangeRepository.edit(chatId, messageId, body, OffsetDateTime.now(clock), seq)
-                val updated = checkNotNull(messageRepository.findMessage(chatId, userId, messageId))
+                messageChangeRepository.edit(chatId, messageId, revision, OffsetDateTime.now(clock), seq)
+                val updated = checkNotNull(messageRepository.findProtectedMessage(chatId, userId, messageId))
                 messageOutbox.enqueueHistoryChanged(chat, seq)
-                updated.toResponse()
+                updated
             }
+            protection.open(checkNotNull(updated)).toResponse()
         }
             .onFailure { failure ->
                 if (failure is Exception) {
@@ -105,7 +113,7 @@ class MessageMutationService(
         messageId: MessageId,
         expectedVersion: Long,
     ) {
-        val message = messageRepository.findMessage(chatId, userId, messageId) ?: notFound()
+        val message = messageRepository.findProtectedMessage(chatId, userId, messageId) ?: notFound()
         if (message.senderId != userId) {
             forbidden("Only the author can change a message")
         }
@@ -117,13 +125,12 @@ class MessageMutationService(
         }
     }
 
-    private fun requireValidBody(
+    private fun isValidBody(
         body: String,
-    ) {
-        if (body.isBlank() || body.codePointCount(0, body.length) !in 1..Message.MAX_BODY_LENGTH || !Message.isStorable(body)) {
-            invalidInput("body", "body must contain 1 to ${Message.MAX_BODY_LENGTH} characters, cannot be blank and cannot contain NUL")
-        }
-    }
+    ): Boolean = body.isNotBlank() && body.codePointCount(0, body.length) in 1..Message.MAX_BODY_LENGTH && Message.isStorable(body)
+
+    private fun invalidBody(): Nothing =
+        invalidInput("body", "body must contain 1 to ${Message.MAX_BODY_LENGTH} characters, cannot be blank and cannot contain NUL")
 
     private fun editFailure(
         failure: Exception,

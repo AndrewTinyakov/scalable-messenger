@@ -1,7 +1,23 @@
 package com.andrewtinyakov.messenger.infrastructure.database
 
 import com.andrewtinyakov.messenger.ApiApplication
+import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.auth.service.UserSearchService
+import com.andrewtinyakov.messenger.chat.model.ChatId
+import com.andrewtinyakov.messenger.chat.service.ChatMembershipService
+import com.andrewtinyakov.messenger.chat.service.ChatService
+import com.andrewtinyakov.messenger.deletion.model.DeletionScope
+import com.andrewtinyakov.messenger.deletion.service.DeletionService
+import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGES
+import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USERS
+import com.andrewtinyakov.messenger.message.model.MessageId
+import com.andrewtinyakov.messenger.message.model.RequestId
+import com.andrewtinyakov.messenger.message.service.MessageHistoryService
+import com.andrewtinyakov.messenger.message.service.MessageMutationService
+import com.andrewtinyakov.messenger.message.service.MessageSendService
+import com.andrewtinyakov.messenger.shared.id.newId
+import com.andrewtinyakov.messenger.shared.web.ApiException
 import io.micrometer.core.instrument.MeterRegistry
 import org.jooq.DSLContext
 import org.jooq.SQLDialect
@@ -13,12 +29,14 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.dao.PessimisticLockingFailureException
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.support.TransactionTemplate
@@ -27,7 +45,9 @@ import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.images.builder.Transferable
 import java.sql.DriverManager
+import java.sql.SQLException
 import java.time.Duration
+import java.time.OffsetDateTime
 
 @SpringBootTest(
     classes = [ApiApplication::class],
@@ -133,6 +153,27 @@ class ReplicaReadsTests {
     }
 
     @Test
+    fun `a replica page expires while the primary validates it`() {
+        val expired = registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.EXPIRED.metricValue)
+        val before = expired.count()
+        val result = reads.replica(
+            validateOnPrimary = {
+                assertFalse(
+                    reads.primaryStatement {
+                        recovering()
+                    },
+                )
+                Thread.sleep(1_100)
+                true
+            },
+        ) {
+            recovering()
+        }
+        assertNull(result)
+        assertEquals(before + 1, expired.count())
+    }
+
+    @Test
     fun `user search is served by a healthy replica`() {
         val served = registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.SERVED.metricValue).count()
 
@@ -142,6 +183,96 @@ class ReplicaReadsTests {
             served + 1,
             registry.counter("messenger.database.replica.reads", "outcome", ReplicaReadOutcome.SERVED.metricValue).count(),
         )
+    }
+
+    @Test
+    fun `a serialization failure restarts the entire read snapshot only once`() {
+        var attempts = 0
+        val result = reads.primary(snapshot = true) {
+            attempts++
+            assertFalse(recovering())
+            if (attempts == 1) {
+                throw PessimisticLockingFailureException("restart read", SQLException("restart", "40001"))
+            }
+            attempts
+        }
+        assertEquals(2, result)
+
+        attempts = 0
+        assertThrows(PessimisticLockingFailureException::class.java) {
+            reads.primary<Unit>(snapshot = true) {
+                attempts++
+                throw PessimisticLockingFailureException("restart read", SQLException("restart", "40001"))
+            }
+        }
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `older history validates the replica snapshot against current edits and membership`(
+        @Autowired chats: ChatService,
+        @Autowired sends: MessageSendService,
+        @Autowired history: MessageHistoryService,
+        @Autowired mutations: MessageMutationService,
+        @Autowired membership: ChatMembershipService,
+        @Autowired deletion: DeletionService,
+    ) {
+        val owner = UserId(newId())
+        val reader = UserId(newId())
+        val other = UserId(newId())
+        db.insertInto(USERS, USERS.ID, USERS.USERNAME, USERS.PASSWORD_HASH)
+            .values(owner.value, owner.value, "x")
+            .values(reader.value, reader.value, "x")
+            .values(other.value, other.value, "x")
+            .execute()
+        val chat = ChatId(chats.createGroup(owner, "History", listOf(reader, other)).id)
+        for (body in listOf("original", "recent")) {
+            sends.process(
+                SendMessageCommandV1(
+                    version = 1,
+                    chatId = chat.value,
+                    recipientId = null,
+                    requestId = newId(),
+                    senderId = owner.value,
+                    body = body,
+                    sentAt = OffsetDateTime.now(),
+                ),
+            )
+        }
+        awaitHealthy {
+            db.fetchCount(MESSAGES, MESSAGES.CHAT_ID.eq(chat.value)) == 2
+        }
+
+        fun older() = history.messages(chat, reader, afterSeq = null, beforeSeq = 2, limit = 10).messages.single()
+
+        fun count(
+            outcome: ReplicaReadOutcome,
+        ) = registry.counter("messenger.database.replica.reads", "outcome", outcome.metricValue).count()
+
+        val served = count(ReplicaReadOutcome.SERVED)
+        history.messages(chat, reader, afterSeq = null, beforeSeq = null, limit = 10)
+        history.messages(chat, reader, afterSeq = 0, beforeSeq = null, limit = 10)
+        assertEquals(served, count(ReplicaReadOutcome.SERVED))
+        lag.check()
+        val original = older()
+        assertEquals("original", original.body)
+        assertEquals(served + 1, count(ReplicaReadOutcome.SERVED))
+
+        replicaAdmin("pg_wal_replay_pause")
+        lag.check()
+        val invalidated = count(ReplicaReadOutcome.INVALIDATED)
+        deletion.deleteMessages(chat, other, RequestId(newId()), DeletionScope.SELF, listOf(MessageId(original.id)))
+        assertTrue(history.messages(chat, other, afterSeq = null, beforeSeq = 2, limit = 10).messages.isEmpty())
+        assertEquals(invalidated + 1, count(ReplicaReadOutcome.INVALIDATED))
+
+        mutations.edit(chat, owner, MessageId(original.id), "edited", 1)
+        assertEquals("edited", older().body)
+        assertEquals(invalidated + 2, count(ReplicaReadOutcome.INVALIDATED))
+
+        membership.removeMember(chat, owner, reader)
+        assertThrows(ApiException::class.java) {
+            older()
+        }
     }
 
     @Test
@@ -192,13 +323,15 @@ class ReplicaReadsTests {
         id: Int,
     ): Boolean = db.fetchExists(db.selectOne().from(probeTable).where(probeId.eq(id)))
 
-    private fun awaitHealthy() {
+    private fun awaitHealthy(
+        ready: () -> Boolean = { true },
+    ) {
         val tableExists = DSL.field(postgresFunction("to_regclass", OTHER, DSL.`val`(probeTable.name)).isNotNull)
         val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
         while (true) {
             lag.check()
             if (lag.healthy && reads.replica {
-                    db.fetchValue(tableExists)
+                    db.fetchValue(tableExists) == true && ready()
                 } == true
             ) {
                 return

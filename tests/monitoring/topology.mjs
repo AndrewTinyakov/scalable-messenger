@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { delimiter } from 'node:path';
 import { parse } from 'yaml';
 
 const root = new URL('../../', import.meta.url);
@@ -7,12 +8,50 @@ function readYaml(path) {
   return parse(readFileSync(new URL(path, root), 'utf8'), { merge: true });
 }
 
+export function databaseMonitoring(env = {}) {
+  const files = (env.COMPOSE_FILE ?? '').split(delimiter).map(path => path.split('/').at(-1));
+  const external = files.includes('compose.ysql-external.yaml');
+  const cluster = external || files.includes('compose.ysql-cluster.yaml');
+  if (!cluster && !files.includes('compose.ysql.yaml')) {
+    return { files, engine: 'postgres', path: 'deploy/prometheus/database' };
+  }
+  const path = 'deploy/yugabyte/prometheus';
+  const topology = cluster ? 'deploy/yugabyte/cluster' : path;
+  const targets = external && env.MESSENGER_YSQL_METRICS_TARGETS || topology + '/targets.yaml';
+  const minimum = external && env.MESSENGER_YSQL_METRICS_MINIMUM || topology + '/minimum.yaml';
+  return { files, engine: 'yugabyte', path, targets: readYaml(targets), minimum };
+}
+
+export function scrapeConfig(env = {}) {
+  const config = readYaml('deploy/prometheus/prometheus.yaml');
+  const { path, targets } = databaseMonitoring(env);
+  const { scrape_configs: jobs } = readYaml(path + '/scrape.yaml');
+  if (targets) jobs[0].static_configs = targets;
+  config.scrape_configs.push(...jobs);
+  return config;
+}
+
 function resolveVariables(value, env) {
   return String(value).replace(/\$\{([A-Z0-9_]+)(?::-([^}]*))?\}/g, (_, name, fallback = '') => env[name] ?? fallback);
 }
 
 function serviceNetworks(service) {
   return Array.isArray(service.networks) ? service.networks : Object.keys(service.networks ?? { default: null });
+}
+
+function monitoringCompose(env) {
+  const compose = readYaml('compose.yaml');
+  const { engine, files } = databaseMonitoring(env);
+  if (engine === 'postgres') return compose;
+  for (const file of ['compose.ysql.yaml', 'compose.ysql-cluster.yaml']) {
+    if (!files.includes(file)) continue;
+    const { services } = parse(readFileSync(new URL(file, root), 'utf8'), { merge: true, logLevel: 'silent' });
+    for (const [name, service] of Object.entries(services)) {
+      if (name.startsWith('ysql') && service.networks) compose.services[name] = service;
+    }
+    if (services.prometheus.networks) compose.services.prometheus.networks.push(...services.prometheus.networks);
+  }
+  return compose;
 }
 
 function composeHosts(compose, env) {
@@ -47,7 +86,7 @@ function literalRelay(rule) {
   return !rule.source_labels && !rule.regex && !String(rule.replacement).includes('$');
 }
 
-export function expectedScrapeTargets({ compose = readYaml('compose.yaml'), prometheus = readYaml('deploy/prometheus/prometheus.yaml'), env = process.env } = {}) {
+export function expectedScrapeTargets({ env = {}, compose = monitoringCompose(env), prometheus = scrapeConfig(env) } = {}) {
   const hosts = composeHosts(compose, env);
   const [scraper] = hosts.get('prometheus');
   const expected = {};
@@ -88,9 +127,11 @@ export function expectedScrapeTargets({ compose = readYaml('compose.yaml'), prom
   return { expected, unknownHosts, unreachable, unsupported };
 }
 
-export function minimumScrapeTargets(rules = readYaml('deploy/prometheus/alerts.yaml')) {
+export function minimumScrapeTargets(env = {}) {
+  const { path, minimum } = databaseMonitoring(env);
+  const groups = [...readYaml('deploy/prometheus/alerts.yaml').groups, ...readYaml(minimum ?? path + '/minimum.yaml').groups];
   const minimums = {};
-  for (const rule of rules.groups.flatMap((group) => group.rules)) {
+  for (const rule of groups.flatMap((group) => group.rules)) {
     if (rule.record === 'messenger:minimum_scrape_targets') {
       minimums[rule.labels.job] = Number(rule.expr.match(/^vector\((\d+)\)$/)?.[1]);
     }

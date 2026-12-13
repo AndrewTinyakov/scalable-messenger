@@ -17,6 +17,8 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Mes
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.MessagePins;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Messages;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.MessengerOutboxEvents;
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.OutboxBucketLeases;
+import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.OutboxPublishers;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.PendingReadNotifications;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.ReplicaHeartbeats;
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.SendRequests;
@@ -112,6 +114,16 @@ public class Public extends SchemaImpl {
     public final MessengerOutboxEvents MESSENGER_OUTBOX_EVENTS = MessengerOutboxEvents.MESSENGER_OUTBOX_EVENTS;
 
     /**
+     * The table <code>public.outbox_bucket_leases</code>.
+     */
+    public final OutboxBucketLeases OUTBOX_BUCKET_LEASES = OutboxBucketLeases.OUTBOX_BUCKET_LEASES;
+
+    /**
+     * The table <code>public.outbox_publishers</code>.
+     */
+    public final OutboxPublishers OUTBOX_PUBLISHERS = OutboxPublishers.OUTBOX_PUBLISHERS;
+
+    /**
      * The table <code>public.pending_read_notifications</code>.
      */
     public final PendingReadNotifications PENDING_READ_NOTIFICATIONS = PendingReadNotifications.PENDING_READ_NOTIFICATIONS;
@@ -170,6 +182,8 @@ public class Public extends SchemaImpl {
             MessagePins.MESSAGE_PINS,
             Messages.MESSAGES,
             MessengerOutboxEvents.MESSENGER_OUTBOX_EVENTS,
+            OutboxBucketLeases.OUTBOX_BUCKET_LEASES,
+            OutboxPublishers.OUTBOX_PUBLISHERS,
             PendingReadNotifications.PENDING_READ_NOTIFICATIONS,
             ReplicaHeartbeats.REPLICA_HEARTBEATS,
             SendRequests.SEND_REQUESTS,

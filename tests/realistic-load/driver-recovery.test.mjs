@@ -641,3 +641,41 @@ test('a send acknowledged as queued during a status retry and then closed is lef
   assert.deepEqual(Object.keys(metrics.failures), []);
   await device.close();
 });
+
+test('a reply selects its visible target after waiting for its first socket', { timeout: 2000 }, async () => {
+  const { state, device, ids, sent, attach } = forwardFixture();
+  const chat = ids[0];
+  const visible = device.view(chat).messages[0];
+  const hidden = { ...visible, id: ulid(), sequence: '2' };
+  device.view(chat).messages.push(hidden);
+  device.socket = null;
+  const waiting = deferred();
+  const ready = deferred();
+  device.waitForConnection = async () => {
+    waiting.resolve();
+    await ready.promise;
+  };
+  const reply = state.perform(action('send', 0, { reference: { back: 1 }, bytes: 24, textSeed: 1 }), performance.now());
+  await waiting.promise;
+  state.mutations.set(hidden.id, { kind: 'SELF', device: { actor: device.actor }, status: 'pending' });
+  attach();
+  ready.resolve();
+  await reply;
+  assert.equal(sent.find(frame => frame.type === 'send').replyToMessageId, visible.id);
+  await device.close();
+});
+
+test('a scheduled read waits for its chat lookup to finish', async () => {
+  const { state, device, ids, rows } = fixture();
+  const available = deferred();
+  const reading = [];
+  state.knownChat = () => available.promise;
+  device.selectChat = async chat => { device.selected = chat; };
+  state.read = async (_, id) => reading.push(id);
+  const opening = state.perform(action('chatOpen', 1), performance.now());
+  const read = state.perform(action('read', 1), performance.now());
+  assert.deepEqual(reading, []);
+  available.resolve(rows[1]);
+  await Promise.all([opening, read]);
+  assert.deepEqual(reading, [ids[1]]);
+});

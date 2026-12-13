@@ -216,7 +216,7 @@ test('a slot wait past its bound reports generator saturation apart from server 
   assert.deepEqual(attempts, ['/v1/hold', sessionPath]);
   assert.deepEqual(requests, ['/v1/hold']);
   assert.equal(report.passed, false);
-  assert.equal(report.driverRevision, 12);
+  assert.equal(report.driverRevision, 13);
   assert.equal(report.metrics.generatorSaturation['action.appOpen/generatorSaturated'], 1);
   assert.deepEqual(Object.keys(report.metrics.failures), []);
   assert.equal(report.metrics.counts['completed.appOpen'], undefined);

@@ -44,7 +44,10 @@ jobs:
       - name: Compile, lint and test Kotlin
         env:
           RABBITMQ_TEST_URL: amqp://messenger:messenger@localhost:${{ job.services.rabbitmq.ports['5672'] }}
-        run: ./kotlin/gradlew -p kotlin --build-cache --parallel verifyKotlin -PapiTestShard=remaining
+        run: >-
+          ./kotlin/gradlew -p kotlin --build-cache --parallel --max-workers=2
+          -Dorg.gradle.jvmargs=-Xmx3g -Pkotlin.compiler.execution.strategy=in-process
+          verifyKotlin -PapiTestShard=remaining
 
   kotlin-api-auth-and-infrastructure:
     runs-on: ubuntu-latest

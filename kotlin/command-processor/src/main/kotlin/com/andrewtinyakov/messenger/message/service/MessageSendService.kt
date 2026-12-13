@@ -58,7 +58,7 @@ class MessageSendService(
         }
     }
 
-    fun rejectExhausted(
+    fun rejectDeadLettered(
         command: SendMessageCommandV1,
     ) {
         val request = command.toSendRequest()

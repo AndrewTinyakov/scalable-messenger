@@ -25,13 +25,12 @@ internal class SessionCacheScripts(
         keys.scriptKeys,
         listOf(authority.value, deadline.toEpochMilli().toString(), payload),
     ).next()
-        .map {
-            if (it == FILL_ACCEPTED) {
-                FillReply.ACCEPTED
-            } else {
-                FillReply.REJECTED
-            }
-        }
+        .map(::decodeFill)
+        .switchIfEmpty(
+            Mono.error {
+                IllegalStateException("Redis returned no session cache fill reply")
+            },
+        )
 
     fun fence(
         keys: SessionCacheKeys,
@@ -45,6 +44,14 @@ internal class SessionCacheScripts(
             }
         }
         .defaultIfEmpty(FenceReply.UNCONFIRMED)
+
+    private fun decodeFill(
+        reply: Long,
+    ): FillReply = when (reply) {
+        FILL_ACCEPTED -> FillReply.ACCEPTED
+        FILL_REJECTED -> FillReply.REJECTED
+        else -> throw IllegalStateException("Redis returned an unexpected session cache fill reply")
+    }
 
     private fun decodeLookup(
         reply: String,
@@ -61,6 +68,7 @@ internal class SessionCacheScripts(
     private companion object {
         const val ENTRY_SEPARATOR = '\n'
         const val FILL_ACCEPTED = 1L
+        const val FILL_REJECTED = 0L
         const val FENCE_CONFIRMED = 1L
 
         val redisAuthority =

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PendingSend } from './model'
-import { SendRequests, type SendResult } from './sendRequests'
+import { QUEUED_RECOVERY_MS, SendRequests, type SendResult } from './sendRequests'
 import {
   chatId,
   draftChatId,
@@ -106,6 +106,7 @@ describe('send requests', () => {
     vi.useFakeTimers()
     const fixture = setup()
     fixture.adapters.now = Date.now
+    await fixture.requests.reconcile(true)
     const start = Date.now()
     const polledAt: number[] = []
     fixture.statuses.mockImplementation(async (ids: string[]) => {
@@ -116,14 +117,15 @@ describe('send requests', () => {
     fixture.requests.queued(id(1))
     await vi.advanceTimersByTimeAsync(120000)
     expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1)])
-    expect([...new Set(polledAt)]).toEqual([10000, 30000, 60000, 90000, 120000])
+    expect(polledAt).toEqual([10000, 30000, 60000, 90000, 120000])
     expect(fixture.requests.list()[0].status).toBe('queued')
   })
 
-  it('jitters queued polls within a fifth of the interval', async () => {
+  it('jitters queued polls within a fifth of the interval from the queued frame', async () => {
     vi.useFakeTimers()
     const fixture = setup()
     fixture.adapters.now = Date.now
+    await fixture.requests.reconcile(true)
     fixture.adapters.random = () => 0
     const start = Date.now()
     const polledAt: number[] = []
@@ -132,9 +134,201 @@ describe('send requests', () => {
       return ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } }))
     })
     fixture.requests.start(chatId, 'first')
+    await vi.advanceTimersByTimeAsync(1000)
     fixture.requests.queued(id(1))
     await vi.advanceTimersByTimeAsync(60000)
-    expect([...new Set(polledAt)]).toEqual([10000, 26000, 50000])
+    expect(polledAt).toEqual([9000, 25000, 49000])
+  })
+
+  it('spreads the first check after a queued frame instead of keeping the dispatch deadline', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    await fixture.requests.reconcile(true)
+    fixture.adapters.random = () => 0.9
+    const start = Date.now()
+    const polledAt: number[] = []
+    fixture.statuses.mockImplementation(async (ids: string[]) => {
+      polledAt.push(Date.now() - start)
+      return ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } }))
+    })
+    fixture.requests.start(chatId, 'first')
+    await vi.advanceTimersByTimeAsync(2000)
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(11599)
+    expect(polledAt).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(polledAt).toEqual([13600])
+  })
+
+  it('offers Send again for a send queued past the recovery bound and keeps polling meanwhile', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    await fixture.requests.reconcile(true)
+    const start = Date.now()
+    const polledAt: number[] = []
+    fixture.statuses.mockImplementation(async (ids: string[]) => {
+      polledAt.push(Date.now() - start)
+      return ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } }))
+    })
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.start(chatId, 'second')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS - 1)
+    expect(fixture.requests.list()[0]).toMatchObject({ status: 'queued' })
+    expect(fixture.requests.list()[0].overdue).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fixture.requests.list().map((send) => [send.status, send.overdue])).toEqual([
+      ['queued', true],
+      ['sending', undefined],
+    ])
+    expect(storedSends(fixture.values)[0]).toMatchObject({ status: 'queued', overdue: true })
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(polledAt).toEqual([10000, 30000, 60000, 90000, 120000, 150000])
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1)])
+  })
+
+  it('resends an overdue queued send with its request ID ahead of later sends in its lane', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.start(chatId, 'second')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS)
+    await fixture.requests.retry(id(1))
+    expect(fixture.status).toHaveBeenCalledWith(id(1))
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1), id(1)])
+    expect(fixture.requests.list().map((send) => [send.status, send.overdue])).toEqual([
+      ['queued', undefined],
+      ['sending', undefined],
+    ])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1), id(1)])
+    fixture.requests.queued(id(1))
+    fixture.requests.saved(id(1), chatId, messageId)
+    expect(fixture.requests.list()[0]).not.toHaveProperty('overdue')
+    await vi.advanceTimersByTimeAsync(75)
+    expect(fixture.sent.map((send) => send.body)).toEqual(['first', 'first', 'second'])
+  })
+
+  it('resends an overdue lane head even while a queued sibling is being polled', async () => {
+    vi.useFakeTimers()
+    const fixture = setup([], { batching: true })
+    fixture.adapters.now = Date.now
+    fixture.statuses.mockImplementation(async (ids: string[]) =>
+      ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } })),
+    )
+    fixture.disconnect()
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.start(chatId, 'second')
+    fixture.connect()
+    await fixture.requests.reconcile()
+    await vi.advanceTimersByTimeAsync(75)
+    expect(fixture.frames).toEqual([['first', 'second']])
+    fixture.requests.queued(id(1))
+    fixture.requests.queued(id(2))
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS)
+    const before = fixture.sent.length
+    await fixture.requests.retry(id(1))
+    expect(fixture.sent.slice(before).map((send) => send.requestId)).toEqual([id(1)])
+  })
+
+  it('republishes a queued lane prefix as ordered single frames', async () => {
+    vi.useFakeTimers()
+    const fixture = setup([], { batching: true })
+    fixture.adapters.now = Date.now
+    fixture.disconnect()
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.start(chatId, 'second')
+    fixture.connect()
+    await fixture.requests.reconcile()
+    await vi.advanceTimersByTimeAsync(75)
+    fixture.requests.queued(id(1))
+    fixture.requests.queued(id(2))
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS)
+    const before = fixture.frames.length
+    await fixture.requests.retry(id(2))
+    expect(fixture.frames.slice(before)).toEqual([['first'], ['second']])
+  })
+
+  it('keeps a republished queued send polling when the gateway rejects the frame', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    fixture.statuses.mockImplementation(async (ids: string[]) =>
+      ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } })),
+    )
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS)
+    await fixture.requests.retry(id(1))
+    fixture.requests.retryable(id(1), 'Invalid frame')
+    const afterManual = fixture.sent.length
+    await fixture.requests.reconcile(true)
+    const polls = fixture.statuses.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5 * 60000)
+    expect(fixture.requests.list()[0].status).toBe('queued')
+    expect(fixture.sent).toHaveLength(afterManual)
+    expect(fixture.statuses.mock.calls.length).toBeGreaterThan(polls)
+    expect(fixture.statuses.mock.calls.at(-1)?.[0]).toContain(id(1))
+  })
+
+  it('returns a lost manual resend to polling without resending automatically', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    fixture.statuses.mockImplementation(async (ids: string[]) =>
+      ids.map((requestId) => ({ requestId, result: { status: 'UNKNOWN' as const } })),
+    )
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS)
+    await fixture.requests.retry(id(1))
+    const afterManual = fixture.sent.length
+    await vi.advanceTimersByTimeAsync(5 * 60000)
+    expect(fixture.sent).toHaveLength(afterManual)
+    expect(fixture.requests.list()[0].status).toBe('queued')
+    expect(fixture.statuses).toHaveBeenCalled()
+  })
+
+  it('keeps the recovery clock of a queued send across a reload', async () => {
+    vi.useFakeTimers()
+    const first = setup()
+    first.adapters.now = Date.now
+    first.requests.start(chatId, 'first')
+    first.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(60000)
+    const reloaded = setup(storedSends(first.values))
+    reloaded.adapters.now = Date.now
+    expect(reloaded.requests.list()[0].queuedAt).toBe(storedSends(first.values)[0].queuedAt)
+    await vi.advanceTimersByTimeAsync(QUEUED_RECOVERY_MS - 60000)
+    expect(reloaded.requests.list()[0]).toMatchObject({ status: 'queued', overdue: true })
+  })
+
+  it('does not resend a queued send before the recovery bound', async () => {
+    vi.useFakeTimers()
+    const fixture = setup()
+    fixture.adapters.now = Date.now
+    fixture.requests.start(chatId, 'first')
+    fixture.requests.queued(id(1))
+    await vi.advanceTimersByTimeAsync(60000)
+    await fixture.requests.retry(id(1))
+    expect(fixture.status).not.toHaveBeenCalled()
+    expect(fixture.sent).toHaveLength(1)
+  })
+
+  it('restores an overdue queued send and polls it after reload', async () => {
+    vi.useFakeTimers()
+    const fixture = setup([{ ...pending(id(1), 'queued'), overdue: true }, pending(id(2))])
+    fixture.adapters.now = Date.now
+    expect(fixture.requests.list()[0]).toMatchObject({ status: 'queued', overdue: true })
+    await fixture.requests.reconcile(true)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fixture.sent).toEqual([])
+    await fixture.requests.retry(id(1))
+    expect(fixture.sent.map((send) => send.requestId)).toEqual([id(1)])
   })
 
   it('keeps a queued send pending past the confirmation window and saves it when SQL does', async () => {

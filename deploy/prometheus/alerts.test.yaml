@@ -369,8 +369,14 @@ tests:
               severity: warning
               instance: redis://redis-1:6379
             exp_annotations:
-              summary: Redis memory use is between 80 and 95 percent of its configured limit
+              summary: Redis memory use exceeds 80 percent of its configured limit
               description: Inspect stream retention, evictions, and memory growth on redis://redis-1:6379.
+          - exp_labels:
+              severity: warning
+              instance: redis://redis-2:6379
+            exp_annotations:
+              summary: Redis memory use exceeds 80 percent of its configured limit
+              description: Inspect stream retention, evictions, and memory growth on redis://redis-2:6379.
       - eval_time: 2m
         alertname: MessengerRedisEvictions
         exp_alerts: []
@@ -383,6 +389,30 @@ tests:
             exp_annotations:
               summary: Redis has evicted keys
               description: redis://redis-2:6379 evicted keys. Evicted session revocation fences void the session cache guarantee and short history may disappear early. Restore noeviction, then turn off session cache reads and fills until fenced entries expire.
+
+  - name: Redis memory crossing 95 percent repeatedly keeps the high memory warning firing
+    interval: 1m
+    input_series:
+      - series: 'redis_memory_used_bytes{instance="redis://redis-3:6379"}'
+        values: '90 96 90 96 90 96 90 96 90 96 90 96 90'
+      - series: 'redis_memory_max_bytes{instance="redis://redis-3:6379"}'
+        values: '100x12'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: MessengerRedisMemoryHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: MessengerRedisMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: redis://redis-3:6379
+            exp_annotations:
+              summary: Redis memory use exceeds 80 percent of its configured limit
+              description: Inspect stream retention, evictions, and memory growth on redis://redis-3:6379.
+      - eval_time: 12m
+        alertname: MessengerRedisMemoryCritical
+        exp_alerts: []
 
   - name: Redis replication alerts name the broken link and ignore healthy replicas
     interval: 1m

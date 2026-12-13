@@ -13,6 +13,7 @@ import io.micrometer.core.instrument.Timer
 import org.springframework.stereotype.Component
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @Component
@@ -62,7 +63,7 @@ class CommandMetrics(
                 Gauge.builder("messenger.command.dependency.paused.consumers", paused) {
                     it.get().toDouble()
                 }
-                    .description("Consumers currently paused while a dependency is unavailable.")
+                    .description("Consumers holding deliveries through a dependency outage until processing resumes.")
                     .tags("kind", kind.metricValue)
                     .register(registry)
             }
@@ -121,17 +122,35 @@ class CommandMetrics(
         condition: DependencyCondition,
         pause: () -> Unit,
     ) {
-        val (counter, consumers) = when (condition) {
-            DependencyCondition.UNAVAILABLE -> pauses to pausedConsumers
-            DependencyCondition.SATURATED -> saturationPauses to saturatedConsumers
+        when (condition) {
+            DependencyCondition.UNAVAILABLE -> {
+                pauses.getValue(kind).increment()
+                pause()
+            }
+
+            DependencyCondition.SATURATED -> {
+                saturationPauses.getValue(kind).increment()
+                val paused = saturatedConsumers.getValue(kind)
+                paused.incrementAndGet()
+                try {
+                    pause()
+                } finally {
+                    paused.decrementAndGet()
+                }
+            }
         }
-        counter.getValue(kind).increment()
-        val paused = consumers.getValue(kind)
+    }
+
+    internal fun outageHeld(
+        kind: CommandKind,
+    ): AutoCloseable {
+        val paused = pausedConsumers.getValue(kind)
         paused.incrementAndGet()
-        try {
-            pause()
-        } finally {
-            paused.decrementAndGet()
+        val released = AtomicBoolean()
+        return AutoCloseable {
+            if (released.compareAndSet(false, true)) {
+                paused.decrementAndGet()
+            }
         }
     }
 

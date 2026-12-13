@@ -9,7 +9,7 @@ import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
 import com.andrewtinyakov.messenger.message.model.change.MessageChangePage
 import com.andrewtinyakov.messenger.message.model.change.cutChangePage
-import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
+import com.andrewtinyakov.messenger.shared.crypto.ProtectedBody
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.impl.DSL
@@ -19,7 +19,6 @@ import java.time.OffsetDateTime
 @Repository
 class JooqMessageChangeRepository(
     private val db: DSLContext,
-    private val protection: MessageProtection,
 ) : MessageChangeRepository {
     override fun page(
         chatId: ChatId,
@@ -73,13 +72,16 @@ class JooqMessageChangeRepository(
     override fun edit(
         chatId: ChatId,
         messageId: MessageId,
-        body: String,
-        version: Long,
+        body: ProtectedBody,
         now: OffsetDateTime,
         seq: Long,
     ) {
+        val version = body.revision
+        require(body.isBoundTo(chatId.value, messageId.value, version)) {
+            "Edited body must be protected for its chat, message and revision"
+        }
         check(
-            db.update(MESSAGES).set(MESSAGES.BODY, protection.encrypt(chatId.value, messageId.value, version, body))
+            db.update(MESSAGES).set(MESSAGES.BODY, body.stored)
                 .set(MESSAGES.MESSAGE_VERSION, version)
                 .set(MESSAGES.EDITED_AT, now)
                 .where(

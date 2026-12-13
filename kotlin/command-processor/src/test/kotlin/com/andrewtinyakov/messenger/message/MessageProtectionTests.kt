@@ -3,8 +3,10 @@ package com.andrewtinyakov.messenger.message
 import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
 import java.nio.file.Path
@@ -45,9 +47,10 @@ class MessageProtectionTests {
     @Test
     fun `rotation preserves historical reads and retry checks without allowing ciphertext swaps`() {
         val body = "界".repeat(4000)
-        val encrypted = protection.encrypt("chat", "id", 1, body)
+        val sealed = protection.seal("chat", "id", 1, body)
+        val encrypted = sealed.stored
         assertNotEquals(body, encrypted)
-        assertNotEquals(encrypted, protection.encrypt("chat", "id", 1, body))
+        assertNotEquals(encrypted, protection.seal("chat", "id", 1, body).stored)
         val rotated = MessageProtection(
             roots + (
                 2 to ByteArray(32) {
@@ -61,7 +64,10 @@ class MessageProtectionTests {
         val fingerprint = protection.fingerprint("hash")
         assertNotEquals(fingerprint, rotated.fingerprint("hash"))
         assertEquals(fingerprint, rotated.fingerprint("hash", fingerprint))
+        assertTrue(rotated.fingerprintMatches("hash", rotated.fingerprint("hash"), fingerprint))
+        assertFalse(rotated.fingerprintMatches("other", rotated.fingerprint("other"), fingerprint))
         assertEquals(body, rotated.decrypt("chat", "id", 1, encrypted))
+        assertEquals(body, rotated.open(sealed))
         assertThrows(AEADBadTagException::class.java) {
             rotated.decrypt("other", "id", 1, encrypted)
         }

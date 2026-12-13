@@ -10,13 +10,15 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.rec
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.records.SendRequestsRecord
 import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
+import com.andrewtinyakov.messenger.message.model.ProtectedMessage
 import com.andrewtinyakov.messenger.message.model.RequestId
 import com.andrewtinyakov.messenger.message.model.SavedMessage
 import com.andrewtinyakov.messenger.message.model.SendBatch
 import com.andrewtinyakov.messenger.message.model.SendResult
 import com.andrewtinyakov.messenger.message.model.SendResultStatus
-import com.andrewtinyakov.messenger.message.model.asReply
+import com.andrewtinyakov.messenger.message.model.open
 import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
+import com.andrewtinyakov.messenger.shared.crypto.ProtectedBody
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -47,7 +49,7 @@ class JooqMessageRepository(
             )
             .fetchInto(MESSAGES)
             .map {
-                it.toModel()
+                protection.open(it.toModel())
             }
     }
 
@@ -166,12 +168,6 @@ class JooqMessageRepository(
         .set(SEND_REQUESTS.REASON, DSL.excluded(SEND_REQUESTS.REASON))
         .where(SEND_REQUESTS.STATUS.isNull)
 
-    override fun insertSavedMessage(
-        message: Message,
-        result: SendResult,
-    ) =
-        insertSavedMessages(listOf(SavedMessage(message, result)))
-
     override fun insertSavedMessages(
         messages: List<SavedMessage>,
     ) {
@@ -198,9 +194,9 @@ class JooqMessageRepository(
                 message.chatId.value,
                 message.sequence,
                 message.senderId.value,
-                protection.encrypt(message.chatId.value, message.id.value, message.messageVersion, message.body),
+                message.body.stored,
                 message.createdAt,
-                message.reply?.messageId?.value,
+                message.replyToMessageId?.value,
                 message.forwardedFromUserId?.value,
             )
         }
@@ -265,7 +261,13 @@ class JooqMessageRepository(
         chatId: ChatId,
         userId: UserId,
         messageIds: List<MessageId>,
-    ): List<Message> {
+    ): List<Message> = findProtectedMessagesByIds(chatId, userId, messageIds).map(protection::open)
+
+    override fun findProtectedMessagesByIds(
+        chatId: ChatId,
+        userId: UserId,
+        messageIds: List<MessageId>,
+    ): List<ProtectedMessage> {
         require(messageIds.size <= Message.MAX_LOOKUP_IDS)
         if (messageIds.isEmpty()) {
             return emptyList()
@@ -282,7 +284,7 @@ class JooqMessageRepository(
             )
             .fetch()
             .let {
-                hydrate(it, userId)
+                hydrateProtected(it, userId)
             }
     }
 
@@ -291,11 +293,18 @@ class JooqMessageRepository(
         userId: UserId,
         messageId: MessageId,
     ): Message? =
+        findProtectedMessage(chatId, userId, messageId)?.let(protection::open)
+
+    override fun findProtectedMessage(
+        chatId: ChatId,
+        userId: UserId,
+        messageId: MessageId,
+    ): ProtectedMessage? =
         db.selectFrom(MESSAGES)
             .where(MESSAGES.CHAT_ID.eq(chatId.value), MESSAGES.ID.eq(messageId.value), visibleToMember(chatId, userId))
             .fetch()
             .let {
-                hydrate(it, userId)
+                hydrateProtected(it, userId)
             }.singleOrNull()
 
     override fun findReply(
@@ -311,7 +320,12 @@ class JooqMessageRepository(
     private fun hydrate(
         rows: List<MessagesRecord>,
         userId: UserId,
-    ): List<Message> {
+    ): List<Message> = hydrateProtected(rows, userId).map(protection::open)
+
+    private fun hydrateProtected(
+        rows: List<MessagesRecord>,
+        userId: UserId,
+    ): List<ProtectedMessage> {
         val targets = rows.filter {
             it.deletedAt == null
         }
@@ -337,17 +351,17 @@ class JooqMessageRepository(
             } else {
                 null
             }
-            row.toModel().copy(reply = parent?.toModel()?.asReply())
+            row.toModel().copy(reply = parent?.toModel())
         }
     }
 
-    private fun MessagesRecord.toModel(): Message =
-        Message(
+    private fun MessagesRecord.toModel(): ProtectedMessage =
+        ProtectedMessage(
             id = MessageId(id!!),
             chatId = ChatId(chatId!!),
             sequence = sequence!!,
             senderId = UserId(senderId!!),
-            body = protection.decrypt(chatId!!, id!!, messageVersion!!, body!!),
+            body = ProtectedBody.fromStorage(chatId!!, id!!, messageVersion!!, body!!),
             createdAt = createdAt!!,
             messageVersion = messageVersion!!,
             editedAt = editedAt,

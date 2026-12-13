@@ -7,7 +7,7 @@ import com.andrewtinyakov.messenger.generated.messaging.event.SendRejectionReaso
 internal class SendChatContext(
     val chat: Chat?,
     val members: Set<UserId>,
-    val replyTargets: Map<Pair<UserId, MessageId>, Message>,
+    val replyTargets: Map<Pair<UserId, MessageId>, ProtectedMessage>,
     val forwardSources: Map<Pair<UserId, ForwardSource>, Message>,
 ) {
     fun rejection(
@@ -21,12 +21,12 @@ internal class SendChatContext(
         else -> null
     }
 
-    fun replyTarget(
+    private fun replyTarget(
         request: SendRequest,
-    ): MessageReply? =
+    ): ProtectedMessage? =
         request.replyToMessageId?.let {
             replyTargets[request.senderId to it]
-        }?.asReply()
+        }
 
     fun forwardSource(
         request: SendRequest,

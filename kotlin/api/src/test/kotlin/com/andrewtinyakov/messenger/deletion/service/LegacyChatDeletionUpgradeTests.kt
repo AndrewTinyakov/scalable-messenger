@@ -35,6 +35,7 @@ import com.andrewtinyakov.messenger.message.model.MessageId
 import com.andrewtinyakov.messenger.message.model.RequestId
 import com.andrewtinyakov.messenger.message.monitoring.MessageSendMetrics
 import com.andrewtinyakov.messenger.message.repository.JooqMessageRepository
+import com.andrewtinyakov.messenger.message.service.MessageSendPreparationService
 import com.andrewtinyakov.messenger.message.service.MessageSendService
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
@@ -248,7 +249,7 @@ class LegacyChatDeletionUpgradeTests
                         tx,
                         clock,
                         MessageSendMetrics(metrics),
-                        MessageProtection.plaintext,
+                        MessageSendPreparationService(MessageProtection.plaintext),
                     )
                 val deletionMetrics = DeletionMetrics(metrics, clock)
                 val deletions =

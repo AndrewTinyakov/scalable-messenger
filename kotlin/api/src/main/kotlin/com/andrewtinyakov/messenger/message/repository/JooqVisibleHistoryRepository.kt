@@ -5,9 +5,8 @@ import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.HIDDEN_MESSAGE_RANGES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.MESSAGES
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Messages
-import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
-import com.andrewtinyakov.messenger.message.model.asReply
+import com.andrewtinyakov.messenger.message.model.ProtectedMessage
 import com.andrewtinyakov.messenger.message.model.visibility.VisibilitySnapshot
 import com.andrewtinyakov.messenger.message.model.visibility.VisibleHistoryRows
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.CHAT_CLEARED
@@ -19,7 +18,7 @@ import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.M
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.SNAPSHOT_SEQUENCE
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.START
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.VISIBILITY_SEQ
-import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
+import com.andrewtinyakov.messenger.shared.crypto.ProtectedBody
 import org.jooq.CommonTableExpression
 import org.jooq.DSLContext
 import org.jooq.Field
@@ -36,7 +35,6 @@ private const val SPAN_BUDGET = 16
 @Repository
 class JooqVisibleHistoryRepository(
     private val db: DSLContext,
-    private val protection: MessageProtection,
 ) : VisibleHistoryRepository {
     override fun page(
         chatId: ChatId,
@@ -87,7 +85,7 @@ class JooqVisibleHistoryRepository(
     }
 
     private fun Record.toModel(
-        messages: List<Message>,
+        messages: List<ProtectedMessage>,
     ): VisibleHistoryRows = VisibleHistoryRows(
         snapshot = toModel(),
         start = get(START)!!,
@@ -268,22 +266,22 @@ class JooqVisibleHistoryRepository(
     private fun Record.toModel(
         visible: Table<*>,
         reply: Messages,
-    ): Message {
+    ): ProtectedMessage {
         val parent = get(reply.ID)
             ?.let {
-                toModel(reply as Table<*>).asReply()
+                toModel(reply as Table<*>)
             }
         return toModel(visible).copy(reply = parent)
     }
 
     private fun Record.toModel(
         table: Table<*>,
-    ): Message = Message(
+    ): ProtectedMessage = ProtectedMessage(
         id = MessageId(get(table.field(MESSAGES.ID))!!),
         chatId = ChatId(get(table.field(MESSAGES.CHAT_ID))!!),
         sequence = get(table.field(MESSAGES.SEQUENCE))!!,
         senderId = UserId(get(table.field(MESSAGES.SENDER_ID))!!),
-        body = protection.decrypt(
+        body = ProtectedBody.fromStorage(
             get(table.field(MESSAGES.CHAT_ID))!!,
             get(table.field(MESSAGES.ID))!!,
             get(table.field(MESSAGES.MESSAGE_VERSION))!!,

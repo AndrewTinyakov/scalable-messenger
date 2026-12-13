@@ -5,12 +5,15 @@ import com.andrewtinyakov.messenger.chat.model.ChatId
 import com.andrewtinyakov.messenger.infrastructure.database.ReadTransactions
 import com.andrewtinyakov.messenger.message.model.AnchorNeighbours
 import com.andrewtinyakov.messenger.message.model.AnchorWindow
+import com.andrewtinyakov.messenger.message.model.AroundRows
 import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
+import com.andrewtinyakov.messenger.message.model.ProtectedMessage
 import com.andrewtinyakov.messenger.message.model.VisiblePage
 import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
 import com.andrewtinyakov.messenger.message.model.change.cutChangePage
+import com.andrewtinyakov.messenger.message.model.open
 import com.andrewtinyakov.messenger.message.model.visibility.VisibilitySnapshot
 import com.andrewtinyakov.messenger.message.monitoring.HistoryDirection
 import com.andrewtinyakov.messenger.message.monitoring.MessageMetrics
@@ -30,6 +33,7 @@ import com.andrewtinyakov.messenger.message.web.payload.toHistoryResponse
 import com.andrewtinyakov.messenger.message.web.payload.toResolveResponse
 import com.andrewtinyakov.messenger.message.web.payload.toResponse
 import com.andrewtinyakov.messenger.message.web.payload.toVisibilityResponse
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import com.andrewtinyakov.messenger.shared.web.MAX_PAGE_SIZE
 import com.andrewtinyakov.messenger.shared.web.invalidInput
 import com.andrewtinyakov.messenger.shared.web.notFound
@@ -46,6 +50,7 @@ class MessageHistoryService(
     private val visibleHistoryService: VisibleHistoryService,
     private val visibleChangeRepository: VisibleChangeRepository,
     private val reads: ReadTransactions,
+    private val protection: MessageProtection,
 ) {
     fun messages(
         chatId: ChatId,
@@ -89,7 +94,7 @@ class MessageHistoryService(
             val page = result.page
             metrics.messagesServed(direction, page.messages.size)
             state.toHistoryResponse(
-                messages = page.messages,
+                messages = page.messages.map(protection::open),
                 nextSequence = page.next,
                 hasMore = page.hasMore,
                 coverageAfterSequence = page.after,
@@ -105,7 +110,7 @@ class MessageHistoryService(
         anchorSequence: Long?,
         limit: Int,
     ): MessageAroundResponse = metrics.timeAround {
-        reads.primary(snapshot = true) {
+        val rows = reads.primary(snapshot = true) {
             val state = state(chatId, userId)
             requirePageLimit(limit)
             requireAnchorReference(messageId, anchorSequence)
@@ -118,20 +123,31 @@ class MessageHistoryService(
             val window = readWindow(chatId, userId, anchor, limit)
             trimWindow(state, anchor, window, limit)
         }
+        rows.snapshot.toAroundResponse(
+            anchorMessageId = rows.anchorMessageId,
+            messages = rows.messages.map(protection::open),
+            hasOlder = rows.hasOlder,
+            hasNewer = rows.hasNewer,
+            coverageAfterSequence = rows.coverageAfterSequence,
+            coverageThroughSequence = rows.coverageThroughSequence,
+        )
     }
 
     fun resolve(
         chatId: ChatId,
         userId: UserId,
         ids: List<MessageId>,
-    ): MessageResolveResponse = reads.primary(snapshot = true) {
-        val state = state(chatId, userId)
-        if (ids.size !in 1..Message.MAX_LOOKUP_IDS ||
-            ids.distinct().size != ids.size
-        ) {
-            invalidInput("messageIds", "Provide 1 to ${Message.MAX_LOOKUP_IDS} distinct message IDs")
+    ): MessageResolveResponse {
+        val (state, rows) = reads.primary(snapshot = true) {
+            val state = state(chatId, userId)
+            if (ids.size !in 1..Message.MAX_LOOKUP_IDS ||
+                ids.distinct().size != ids.size
+            ) {
+                invalidInput("messageIds", "Provide 1 to ${Message.MAX_LOOKUP_IDS} distinct message IDs")
+            }
+            state to messageRepository.findProtectedMessagesByIds(chatId, userId, ids)
         }
-        state.toResolveResponse(messages = messageRepository.findMessagesByIds(chatId, userId, ids))
+        return state.toResolveResponse(messages = rows.map(protection::open))
     }
 
     fun visibility(
@@ -200,9 +216,9 @@ class MessageHistoryService(
         userId: UserId,
         messageId: MessageId?,
         anchorSequence: Long?,
-    ): Message? {
+    ): ProtectedMessage? {
         val requested = messageId?.let {
-            messageRepository.findMessage(chatId, userId, it)
+            messageRepository.findProtectedMessage(chatId, userId, it)
         }
         if (messageId != null && requested == null && anchorSequence == null) {
             notFound()
@@ -224,7 +240,8 @@ class MessageHistoryService(
     private fun emptyAround(
         state: VisibilitySnapshot,
         neighbours: AnchorNeighbours,
-    ): MessageAroundResponse = state.toAroundResponse(
+    ): AroundRows = AroundRows(
+        snapshot = state,
         anchorMessageId = null,
         messages = emptyList(),
         hasOlder = neighbours.before.hasMore,
@@ -236,7 +253,7 @@ class MessageHistoryService(
     private fun readWindow(
         chatId: ChatId,
         userId: UserId,
-        anchor: Message,
+        anchor: ProtectedMessage,
         limit: Int,
     ): AnchorWindow = AnchorWindow(
         older = visiblePage(chatId, userId, anchor.sequence, false, limit),
@@ -260,10 +277,10 @@ class MessageHistoryService(
 
     private fun trimWindow(
         state: VisibilitySnapshot,
-        anchor: Message,
+        anchor: ProtectedMessage,
         window: AnchorWindow,
         limit: Int,
-    ): MessageAroundResponse {
+    ): AroundRows {
         val older = window.older
         val newer = window.newer
         val newerCount = minOf(newer.messages.size, limit - 1 - minOf(older.messages.size, (limit - 1) / 2))
@@ -279,7 +296,8 @@ class MessageHistoryService(
         } else {
             rows.last().sequence
         }
-        return state.toAroundResponse(
+        return AroundRows(
+            snapshot = state,
             anchorMessageId = anchor.id,
             messages = rows,
             hasOlder = older.hasMore || older.messages.size > olderCount,

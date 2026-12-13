@@ -30,7 +30,18 @@ class MessageProtection(
         require(transport == null || transport.size == 32)
     }
 
-    fun encrypt(
+    fun seal(
+        chat: String,
+        id: String,
+        revision: Long,
+        text: String,
+    ): ProtectedBody = ProtectedBody(chat, id, revision, encrypt(chat, id, revision, text))
+
+    fun open(
+        body: ProtectedBody,
+    ): String = decrypt(body.chatId, body.messageId, body.revision, body.stored)
+
+    private fun encrypt(
         chat: String,
         id: String,
         revision: Long,
@@ -68,6 +79,12 @@ class MessageProtection(
         val signature = derive(roots.getValue(version), "send-fingerprint:$digest")
         return "$version." + HexFormat.of().formatHex(signature)
     }
+
+    fun fingerprintMatches(
+        digest: String,
+        prepared: String,
+        stored: String,
+    ): Boolean = stored == prepared || stored == fingerprint(digest, stored)
 
     fun requireTransport() {
         require(current == null || transport != null) {

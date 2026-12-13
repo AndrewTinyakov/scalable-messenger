@@ -1,0 +1,59 @@
+x-ysql: &ysql
+  SPRING_DATASOURCE_URL: jdbc:postgresql://ysql:5433/messenger
+  SPRING_DATASOURCE_USERNAME: messenger_runtime
+  SPRING_DATASOURCE_PASSWORD: ''
+  SPRING_FLYWAY_ENABLED: 'false'
+  MESSENGER_API_GRPC_DB_URL: jdbc:postgresql://ysql:5433/messenger
+  MESSENGER_DATABASE_REPLICA_URL: ''
+  MESSENGER_BUCKETS_ENABLED: 'true'
+
+services:
+  ysql-storage:
+    image: redis:7.4-alpine
+    network_mode: none
+    user: '0:0'
+    entrypoint: [chown, '10001:100', /var/ysql]
+    volumes:
+      - ysql-data:/var/ysql
+  ysql:
+    depends_on:
+      ysql-storage: { condition: service_completed_successfully }
+    image: yugabytedb/yugabyte:2026.1.3.2-b1
+    networks: [data]
+    command: bin/yugabyted start --background=false --base_dir=/home/yugabyte/var --tserver_flags=yb_enable_read_committed_isolation=true
+    volumes:
+      - ysql-data:/home/yugabyte/var
+    healthcheck:
+      test: [CMD, ysqlsh, -h, ysql, -U, yugabyte, -d, yugabyte, -c, 'select 1']
+      interval: 3s
+      timeout: 5s
+      retries: 60
+  ysql-init:
+    image: yugabytedb/yugabyte:2026.1.3.2-b1
+    networks: [data]
+    volumes:
+      - ./kotlin/shared/src/main/resources/db/migration:/migrations:ro
+      - ./deploy/yugabyte/bootstrap.sh:/bootstrap.sh:ro
+    entrypoint: [bash, /bootstrap.sh]
+    depends_on:
+      ysql: { condition: service_healthy }
+  api-1:
+    environment: *ysql
+    depends_on: !override
+      ysql-init: { condition: service_completed_successfully }
+  api-2:
+    environment: *ysql
+    depends_on: !override
+      ysql-init: { condition: service_completed_successfully }
+  messenger-command-processor:
+    environment: *ysql
+    depends_on: !override
+      ysql-init: { condition: service_completed_successfully }
+      rabbitmq-cluster-init: { condition: service_completed_successfully }
+  messenger-outbox-publisher:
+    environment: *ysql
+    depends_on: !override
+      ysql-init: { condition: service_completed_successfully }
+      redis-cluster-init: { condition: service_completed_successfully }
+volumes:
+  ysql-data:

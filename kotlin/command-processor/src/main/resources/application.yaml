@@ -53,7 +53,21 @@ management:
       exposure:
         include: health,prometheus
 messenger:
+  protection:
+    enabled: ${MESSENGER_ENCRYPTION_ENABLED:false}
+    address: ${MESSENGER_BAO_ADDRESS:}
+    token: ${MESSENGER_BAO_TOKEN:}
+    wrapped-keys: ${MESSENGER_WRAPPED_KEYS:}
+    transport-key: ${MESSENGER_TRANSPORT_KEY:}
+    timeout: 5s
+    cache-entries: 10000
+    cache-ttl: 10m
+  buckets:
+    enabled: ${MESSENGER_BUCKETS_ENABLED:false}
+    lease: 15s
+    refresh: 4s
   messaging:
+    partitions: ${MESSENGER_SEND_PARTITIONS:4}
     send-batch-size: ${MESSENGER_SEND_BATCH_SIZE:16}
     dependency-outage:
       initial-delay: ${MESSENGER_DEPENDENCY_OUTAGE_INITIAL_DELAY:1s}

@@ -57,7 +57,7 @@ class MessageMutationService(
                 )
                 requireValidBody(body)
                 val seq = chatRepository.allocateEventSequence(chatId, userId) ?: notFound()
-                messageChangeRepository.edit(chatId, messageId, body, OffsetDateTime.now(clock), seq)
+                messageChangeRepository.edit(chatId, messageId, body, expectedVersion + 1, OffsetDateTime.now(clock), seq)
                 val updated = checkNotNull(messageRepository.findMessage(chatId, userId, messageId))
                 messageOutbox.enqueueHistoryChanged(chat, seq)
                 updated.toResponse()

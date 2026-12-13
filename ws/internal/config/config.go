@@ -9,10 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"messenger/ws/internal/messaging"
+	"messenger/ws/internal/protection"
 	"messenger/ws/internal/protocol"
 )
 
 type Config struct {
+	Protection             *protection.Transport
 	Address                string
 	APIGrpcAddress         string
 	APIGrpcCAFile          string
@@ -57,6 +60,7 @@ type Config struct {
 	InboundByteRate        int
 	DrainTimeout           time.Duration
 	PublishConcurrency     int
+	SendPartitions         int
 	ReplayLimit            int64
 	ConfirmTimeout         time.Duration
 	APITimeout             time.Duration
@@ -212,6 +216,16 @@ func Load() (Config, error) {
 	}
 	if c.InboundByteRate, err = intEnv("WS_INBOUND_BYTE_RATE", 262144); err != nil {
 		return c, err
+	}
+	encrypted, err := strconv.ParseBool(stringEnv("MESSENGER_ENCRYPTION_ENABLED", "false"))
+	if err != nil {
+		return c, fmt.Errorf("MESSENGER_ENCRYPTION_ENABLED: %w", err)
+	}
+	if c.Protection, err = protection.New(encrypted, stringEnv("MESSENGER_TRANSPORT_KEY", "")); err != nil {
+		return c, err
+	}
+	if c.SendPartitions, err = intEnv("MESSENGER_SEND_PARTITIONS", messaging.DefaultPartitions); err != nil || c.SendPartitions < 1 || c.SendPartitions > messaging.MaxPartitions {
+		return c, fmt.Errorf("MESSENGER_SEND_PARTITIONS must be between 1 and %d", messaging.MaxPartitions)
 	}
 	if c.PublishConcurrency, err = intEnv("WS_PUBLISH_CONCURRENCY", 64); err != nil {
 		return c, err

@@ -79,12 +79,12 @@ public class SendRequests extends TableImpl<SendRequestsRecord> {
     /**
      * The column <code>public.send_requests.fingerprint</code>.
      */
-    public final TableField<SendRequestsRecord, String> FINGERPRINT = createField(DSL.name("fingerprint"), SQLDataType.CHAR(64).nullable(false), this, "");
+    public final TableField<SendRequestsRecord, String> FINGERPRINT = createField(DSL.name("fingerprint"), SQLDataType.VARCHAR(96).nullable(false), this, "");
 
     /**
      * The column <code>public.send_requests.status</code>.
      */
-    public final TableField<SendRequestsRecord, SendResultStatus> STATUS = createField(DSL.name("status"), SQLDataType.VARCHAR.nullable(false).asEnumDataType(SendResultStatus.class), this, "");
+    public final TableField<SendRequestsRecord, SendResultStatus> STATUS = createField(DSL.name("status"), SQLDataType.VARCHAR.asEnumDataType(SendResultStatus.class), this, "");
 
     /**
      * The column <code>public.send_requests.message_id</code>.

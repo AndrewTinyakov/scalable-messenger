@@ -33,6 +33,19 @@ spring:
             period: 5s
             dynamic-refresh-sources: false
 messenger:
+  protection:
+    enabled: ${MESSENGER_ENCRYPTION_ENABLED:false}
+    address: ${MESSENGER_BAO_ADDRESS:}
+    token: ${MESSENGER_BAO_TOKEN:}
+    wrapped-keys: ${MESSENGER_WRAPPED_KEYS:}
+    transport-key: ${MESSENGER_TRANSPORT_KEY:}
+    timeout: 5s
+    cache-entries: 10000
+    cache-ttl: 10m
+  buckets:
+    enabled: ${MESSENGER_BUCKETS_ENABLED:false}
+    lease: 15s
+    refresh: 4s
   redis:
     presence:
       url: ${PRESENCE_REDIS_URL:}

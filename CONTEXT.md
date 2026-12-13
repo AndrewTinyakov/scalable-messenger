@@ -4,6 +4,8 @@
 - **Session revocation** ends a session before it expires. Validations that start after revocation commits reject the session.
 - **Session revocation fence** prevents cached validation results from surviving a session's revocation.
 - **Chat** is an ordered, durable history shared by its members. A **room** is a live delivery audience for one account or a group.
+- **Outbox bucket** assigns a chat's events to a publisher. Events without a chat use the room key. A **bucket lease** gives a publisher a time limit and a generation for that assignment.
+- **Publication order** sorts shared group events by chat sequence, with a second position for a deletion that closes the chat. Group read hints use zero to mark an event without an ordered position.
 - **Direct draft** is a conversation addressed to a recipient before its direct chat exists.
 - **Send request** is one send intent. Its request ID identifies retries, the message ID identifies the saved message, and event IDs identify publications.
 - **Send lane** is the ordered set of unresolved sends for one conversation in a browser messenger. A direct draft and the chat it creates share a lane.

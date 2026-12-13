@@ -12,4 +12,6 @@ internal data class RoomPublicationOptions(
     val historySeconds: Int,
     val idleTtlSeconds: Int,
     val groupPublicationOrder: String?,
+    val generation: String?,
+    val expiresAtMs: Long?,
 )

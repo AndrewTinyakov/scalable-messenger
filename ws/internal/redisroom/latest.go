@@ -12,6 +12,7 @@ import (
 	"messenger/ws/internal/generated/messaging"
 	"messenger/ws/internal/latest"
 	"messenger/ws/internal/messagecodec"
+	"messenger/ws/internal/protection"
 	"messenger/ws/internal/protocol"
 )
 
@@ -34,7 +35,12 @@ func latestFeed(room string) feed {
 }
 
 func decodeLatest(payload string) (Live, error) {
+	return decodeProtectedLatest("", payload, nil)
+}
+
+func decodeProtectedLatest(room, payload string, transport *protection.Transport) (Live, error) {
 	envelope, err := messagecodec.Decode[struct {
+		Sealed                string                   `json:"sealed"`
 		Epoch                 string                   `json:"epoch"`
 		StreamID              string                   `json:"streamId"`
 		PreviousStreamID      *string                  `json:"previousStreamId"`
@@ -51,6 +57,27 @@ func decodeLatest(payload string) (Live, error) {
 		(*envelope.PreviousStreamID != "" && !streamIDPattern.MatchString(*envelope.PreviousStreamID)) ||
 		(envelope.GroupPublicationOrder != nil && !publicationOrderPattern.MatchString(*envelope.GroupPublicationOrder)) {
 		return Live{}, errors.New("incomplete latest envelope")
+	}
+	if transport != nil {
+		if envelope.Data != nil || envelope.Control != nil || envelope.UserIDs != nil || envelope.Stale != nil {
+			return Live{}, errors.New("unexpected plaintext latest fields")
+		}
+		clear, err := transport.Open("latest:"+room, envelope.Sealed)
+		if err != nil {
+			return Live{}, err
+		}
+		compact, err := messagecodec.Decode[struct {
+			Data    json.RawMessage          `json:"data"`
+			Control *messaging.LatestControl `json:"control"`
+			UserIDs []string                 `json:"userIds"`
+			Stale   json.RawMessage          `json:"stale"`
+		}](clear)
+		if err != nil {
+			return Live{}, err
+		}
+		envelope.Data, envelope.Control, envelope.UserIDs, envelope.Stale = compact.Data, compact.Control, compact.UserIDs, compact.Stale
+	} else if envelope.Sealed != "" {
+		return Live{}, errors.New("unexpected encrypted latest fields")
 	}
 	update := latest.Update{Epoch: envelope.Epoch, StreamID: envelope.StreamID, PreviousStreamID: *envelope.PreviousStreamID}
 	switch {
@@ -93,7 +120,9 @@ func (c *Client) RunLatest(ctx context.Context, room string, ready func(latest.C
 	if !validLatestRoom(room) {
 		return errors.New("invalid latest room")
 	}
-	listener, err := c.subs.Subscribe(ctx, latestFeed(room))
+	subscription := latestFeed(room)
+	subscription.decode = func(payload string) (Live, error) { return decodeProtectedLatest(room, payload, c.protection) }
+	listener, err := c.subs.Subscribe(ctx, subscription)
 	if err != nil {
 		return err
 	}

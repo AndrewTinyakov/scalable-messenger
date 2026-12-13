@@ -1,0 +1,23 @@
+x-protection: &protection
+  MESSENGER_ENCRYPTION_ENABLED: 'true'
+  MESSENGER_BAO_ADDRESS: ${MESSENGER_BAO_ADDRESS:-http://bao:8200}
+  MESSENGER_BAO_TOKEN: ${MESSENGER_BAO_TOKEN:?Supply the Transit decrypt token}
+  MESSENGER_WRAPPED_KEYS: ${MESSENGER_WRAPPED_KEYS:?Supply versioned wrapped keys}
+
+services:
+  api-1:
+    environment: *protection
+  api-2:
+    environment: *protection
+  messenger-command-processor:
+    environment:
+      <<: *protection
+      MESSENGER_TRANSPORT_KEY: ${MESSENGER_TRANSPORT_KEY:?Supply the transport key}
+  messenger-outbox-publisher:
+    environment:
+      <<: *protection
+      MESSENGER_TRANSPORT_KEY: ${MESSENGER_TRANSPORT_KEY:?Supply the transport key}
+  ws:
+    environment:
+      MESSENGER_ENCRYPTION_ENABLED: 'true'
+      MESSENGER_TRANSPORT_KEY: ${MESSENGER_TRANSPORT_KEY:?Supply the transport key}

@@ -1,6 +1,7 @@
 name: messenger
 
 x-database-environment: &database-environment
+  MESSENGER_BUCKETS_ENABLED: ${MESSENGER_BUCKETS_ENABLED:-false}
   SPRING_DATASOURCE_URL: jdbc:postgresql://pgbouncer:6432/messenger
   SPRING_FLYWAY_URL: jdbc:postgresql://postgres:5432/messenger
   SPRING_DATASOURCE_USERNAME: messenger_api
@@ -80,6 +81,7 @@ x-ws: &ws
   security_opt: [no-new-privileges:true]
   build: ./ws
   environment:
+    MESSENGER_SEND_PARTITIONS: ${MESSENGER_SEND_PARTITIONS:-4}
     WS_ADDRESS: :8081
     API_GRPC_ADDRESS: dns:///api-grpc:9090
     API_GRPC_SERVER_NAME: api-grpc
@@ -92,6 +94,7 @@ x-ws: &ws
     REDIS_CLUSTER_NODES: redis-1:6379,redis-2:6379,redis-3:6379
     WS_ALLOWED_ORIGIN: ${MESSENGER_CLIENT_ORIGIN:-https://messenger.localhost}
     WS_SEND_BATCH_MAX_ITEMS: ${WS_SEND_BATCH_MAX_ITEMS:-0}
+    WS_MAX_GROUP_AUTHS: ${WS_MAX_GROUP_AUTHS:-16}
     WS_MAX_CONNECTIONS: ${WS_MAX_CONNECTIONS:-10000}
     WS_MAX_ROOMS: ${WS_MAX_ROOMS:-100000}
     WS_MAX_MEMBERSHIPS: ${WS_MAX_MEMBERSHIPS:-1000000}
@@ -503,13 +506,17 @@ services:
       context: .
       dockerfile: kotlin/command-processor/Dockerfile
     deploy:
-      replicas: 2
+      replicas: ${MESSENGER_COMMAND_REPLICAS:-2}
     environment:
       <<: *database-environment
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${MESSENGER_COMMAND_DB_POOL:-10}
       SPRING_DATASOURCE_USERNAME: messenger_command
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_COMMAND_PASSWORD:?Run scripts/dev-up.sh}
       METRICS_USERNAME: metrics
       METRICS_PASSWORD: ${METRICS_PASSWORD:?Run scripts/dev-up.sh}
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?Run scripts/dev-up.sh}
+      SPRING_DATA_REDIS_CLUSTER_NODES: redis-1:6379,redis-2:6379,redis-3:6379
+      MESSENGER_SEND_PARTITIONS: ${MESSENGER_SEND_PARTITIONS:-4}
       MESSENGER_SEND_BATCH_SIZE: ${MESSENGER_SEND_BATCH_SIZE:-16}
       MESSENGER_SEND_CONSUMERS: ${MESSENGER_SEND_CONSUMERS:-4}
       MESSENGER_SEND_PREFETCH: ${MESSENGER_SEND_PREFETCH:-20}
@@ -531,9 +538,10 @@ services:
       context: .
       dockerfile: kotlin/outbox-publisher/Dockerfile
     deploy:
-      replicas: 2
+      replicas: ${MESSENGER_PUBLISHER_REPLICAS:-2}
     environment:
       <<: *database-environment
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${MESSENGER_PUBLISHER_DB_POOL:-10}
       SPRING_DATASOURCE_USERNAME: messenger_publisher
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PUBLISHER_PASSWORD:?Run scripts/dev-up.sh}
       METRICS_USERNAME: metrics

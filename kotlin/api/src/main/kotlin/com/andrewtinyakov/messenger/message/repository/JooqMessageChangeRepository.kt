@@ -9,6 +9,7 @@ import com.andrewtinyakov.messenger.message.model.change.MessageChange
 import com.andrewtinyakov.messenger.message.model.change.MessageChangeKind
 import com.andrewtinyakov.messenger.message.model.change.MessageChangePage
 import com.andrewtinyakov.messenger.message.model.change.cutChangePage
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.impl.DSL
@@ -18,6 +19,7 @@ import java.time.OffsetDateTime
 @Repository
 class JooqMessageChangeRepository(
     private val db: DSLContext,
+    private val protection: MessageProtection,
 ) : MessageChangeRepository {
     override fun page(
         chatId: ChatId,
@@ -72,14 +74,20 @@ class JooqMessageChangeRepository(
         chatId: ChatId,
         messageId: MessageId,
         body: String,
+        version: Long,
         now: OffsetDateTime,
         seq: Long,
     ) {
         check(
-            db.update(MESSAGES).set(MESSAGES.BODY, body)
-                .set(MESSAGES.MESSAGE_VERSION, MESSAGES.MESSAGE_VERSION.plus(1L))
+            db.update(MESSAGES).set(MESSAGES.BODY, protection.encrypt(chatId.value, messageId.value, version, body))
+                .set(MESSAGES.MESSAGE_VERSION, version)
                 .set(MESSAGES.EDITED_AT, now)
-                .where(MESSAGES.CHAT_ID.eq(chatId.value), MESSAGES.ID.eq(messageId.value)).execute() == 1,
+                .where(
+                    MESSAGES.CHAT_ID.eq(chatId.value),
+                    MESSAGES.ID.eq(messageId.value),
+                    MESSAGES.MESSAGE_VERSION.eq(version - 1),
+                ).execute() ==
+                1,
         )
         check(
             db.insertInto(MESSAGE_CHANGES).set(MESSAGE_CHANGES.CHAT_ID, chatId.value)

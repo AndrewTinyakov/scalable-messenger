@@ -14,7 +14,7 @@ test('--help exits successfully and lists the command options', () => {
   const help = execFileSync(process.execPath, ['main.mjs', '--help'], { cwd: import.meta.dirname, encoding: 'utf8' });
   assert.deepEqual(Array.from(help.matchAll(/^  --([\w-]+)(?: <value>)?  /gm), match => match[1]).sort(), [
     'help', 'profile', 'seed', 'output', 'plan', 'manifest', 'report',
-    'compose-project', 'api', 'ws', 'origin', 'remote', 'auth-rate', 'ticket-rate',
+    'compose-project', 'seed-via-socket', 'api', 'ws', 'origin', 'remote', 'auth-rate', 'ticket-rate',
     'workers', 'shard', 'start-at', 'prometheus', 'sample-every', 'sidebar-repair',
   ].sort());
   assert.match(help, /^Usage: .*<plan\|setup\|run\|merge>/);
@@ -28,6 +28,21 @@ test('CLI writes identical plan bytes for identical inputs', () => {
   const options = { cwd: import.meta.dirname };
   assert.deepEqual(execFileSync(process.execPath, args, options), execFileSync(process.execPath, args, options));
   assert.notDeepEqual(buildPlan(profile('smoke'), 1118), buildPlan(profile('smoke'), 1119));
+});
+
+test('pin and forward targets exist even in the shortest allowed fixture', () => {
+  const input = profile('smoke');
+  input.history = { min: 4, max: 4 };
+  input.rates.pinMessage = 1;
+  input.rates.forward = 1;
+  const plan = buildPlan(input, 1118);
+  for (const type of ['pinMessage', 'forward']) {
+    const actions = plan.actions.filter(action => action.type === type);
+    assert.ok(actions.length > 0);
+    for (const { reference, source, chat } of actions) {
+      assert.ok(plan.chats[source ?? chat].history.at(-reference.back));
+    }
+  }
 });
 
 test('large profile realizes the population, topology and action mix', () => {

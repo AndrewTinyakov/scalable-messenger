@@ -12,6 +12,8 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Cha
 import com.andrewtinyakov.messenger.infrastructure.database.generated.tables.Messages
 import com.andrewtinyakov.messenger.message.model.Message
 import com.andrewtinyakov.messenger.message.model.MessageId
+import com.andrewtinyakov.messenger.message.model.messagePreview
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.jooq.Condition
 import org.jooq.Field
 import org.jooq.Record
@@ -33,6 +35,7 @@ internal fun Chat.withSummary(
 internal fun chatSummary(
     userId: UserId,
     member: ChatMembers,
+    protection: MessageProtection,
 ): Field<ChatSummary> {
     val frontier = readThrough(userId).`as`("frontier")
     val hiddenThrough = greatestHiddenThrough(userId).`as`("hidden_through")
@@ -65,7 +68,11 @@ internal fun chatSummary(
     val last = MESSAGES.`as`("summary_last")
     val unreadCount = counts.field(unread)!!
     val unreadCountCapped = counts.field(capped)!!
-    val preview = DSL.left(last.BODY, Message.PREVIEW_LENGTH)
+    val preview = if (protection.enabled) {
+        last.BODY
+    } else {
+        DSL.left(last.BODY, Message.PREVIEW_LENGTH)
+    }
     return DSL.multiset(
         DSL.select(
             unreadCount,
@@ -75,6 +82,8 @@ internal fun chatSummary(
             last.SENDER_ID,
             USERS.USERNAME,
             last.CREATED_AT,
+            last.CHAT_ID,
+            last.MESSAGE_VERSION,
             preview,
         )
             .from(viewer)
@@ -83,7 +92,7 @@ internal fun chatSummary(
             .leftJoin(USERS).on(USERS.ID.eq(last.SENDER_ID)),
     )
         .convertFrom { rows ->
-            rows.single().toModel(unreadCount, unreadCountCapped, last, preview)
+            rows.single().toModel(unreadCount, unreadCountCapped, last, preview, protection)
         }
 }
 
@@ -92,6 +101,7 @@ private fun Record.toModel(
     unreadCountCapped: Field<Boolean>,
     last: Messages,
     preview: Field<String>,
+    protection: MessageProtection,
 ): ChatSummary = ChatSummary(
     unreadCount = get(unreadCount)!!,
     unreadCountCapped = get(unreadCountCapped)!!,
@@ -103,7 +113,8 @@ private fun Record.toModel(
                 UserId(get(last.SENDER_ID)!!),
                 get(USERS.USERNAME)!!,
                 get(last.CREATED_AT)!!,
-                get(preview)!!,
+                protection.decrypt(get(last.CHAT_ID)!!, id, get(last.MESSAGE_VERSION)!!, get(preview)!!)
+                    .messagePreview(),
                 false,
             )
         },

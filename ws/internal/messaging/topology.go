@@ -8,25 +8,29 @@ import (
 const Exchange = "messenger.commands"
 const DeadExchange = "messenger.commands.dead"
 const DeadQueue = "messenger.send.dead"
-const Partitions = 4
+const DefaultPartitions = 4
+const MaxPartitions = 256
+
+type Topology struct{ Partitions int }
+
 const QueueLength = 10000
 const DeliveryLimit = 20
 const SendBatchMessageType = "messenger.send.batch.v1"
 
-func Route(key string) string {
+func (t Topology) Route(key string) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(key))
-	return fmt.Sprintf("messenger.send.%d", h.Sum32()%Partitions)
+	return fmt.Sprintf("messenger.send.%d", h.Sum32()%uint32(t.Partitions))
 }
 
-func RouteForTarget(senderID, chatID, recipientID string) string {
+func (t Topology) RouteForTarget(senderID, chatID, recipientID string) string {
 	if chatID != "" {
-		return Route(chatID)
+		return t.Route(chatID)
 	}
 	if senderID > recipientID {
 		senderID, recipientID = recipientID, senderID
 	}
-	return Route(senderID + ":" + recipientID)
+	return t.Route(senderID + ":" + recipientID)
 }
 
 func QueueName(partition int) string { return fmt.Sprintf("messenger.send.%d", partition) }

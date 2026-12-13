@@ -65,7 +65,7 @@ func TestPublisherTransportCancellation(t *testing.T) {
 		rejected.ChatID = "01ARZ3NDEKTSV4RRFFQ69G5FA1"
 		healthy := command
 		healthy.ChatID = "01ARZ3NDEKTSV4RRFFQ69G5FA2"
-		route := messaging.Route(rejected.ChatID)
+		route := (messaging.Topology{Partitions: messaging.DefaultPartitions}).Route(rejected.ChatID)
 		if err := channel.QueueUnbind(route, route, messaging.Exchange, nil); err != nil {
 			t.Fatal(err)
 		}

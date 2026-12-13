@@ -1,4 +1,4 @@
-assert((#KEYS == 4 and #ARGV == 3) or (#KEYS == 5 and #ARGV == 4), 'invalid publication argument count')
+assert(#KEYS == 6 and (#ARGV == 3 or #ARGV == 4), 'invalid publication argument count')
 
 local options = cjson.decode(ARGV[2])
 local event = cjson.decode(ARGV[1])
@@ -37,11 +37,23 @@ if latest then
     end
 end
 
+local now = redis.call('TIME')
+local clock = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+local generation = options.generation
+if generation == cjson.null then generation = nil end
+if generation then
+    assert(clock < options.expiresAtMs, 'expired bucket lease')
+end
+local function older(a, b)
+    return #a < #b or (#a == #b and a < b)
+end
 local epoch = redis.call('GET', KEYS[2])
+local watermark = order
 local previousStreamId = ''
 local historyBytes = tonumber(redis.call('GET', KEYS[4]))
 if not epoch or not historyBytes or redis.call('EXISTS', KEYS[1]) == 0 then
     redis.call('DEL', KEYS[1])
+    redis.call('DEL', KEYS[6])
     historyBytes = 0
     epoch = options.epoch
     redis.call('SET', KEYS[2], epoch)
@@ -49,29 +61,41 @@ else
     local previous = redis.call('XREVRANGE', KEYS[1], '+', '-', 'COUNT', 1)
     if #previous > 0 then
         previousStreamId = previous[1][1]
-        if order then
-            local fields = previous[1][2]
-            for i = 1, #fields, 2 do
-                if fields[i] == 'groupPublicationOrder' then
-                    local lastOrder = fields[i + 1]
-                    if #order < #lastOrder or (#order == #lastOrder and order <= lastOrder) then
-                        return previousStreamId
-                    end
-                end
+        local fields = previous[1][2]
+        for i = 1, #fields, 2 do
+            local value = fields[i + 1]
+            if fields[i] == 'groupPublicationOrder' then
+                if order and not older(value, order) then return previousStreamId end
+                watermark = order or value
+            elseif fields[i] == 'generation' and generation and string.sub(options.room, 1, 6) == 'group:' then
+                assert(not older(generation, value), 'superseded bucket lease')
             end
+        end
+        if generation then
+            local seen = redis.call('HGET', KEYS[6], options.eventId)
+            if seen then return seen end
         end
     end
 end
-local streamId
-if order then
-    streamId = redis.call('XADD', KEYS[1], '*', 'event', ARGV[3], 'groupPublicationOrder', order)
-else
-    streamId = redis.call('XADD', KEYS[1], '*', 'event', ARGV[3])
+local fields = {'event', ARGV[3]}
+if watermark then
+    table.insert(fields, 'groupPublicationOrder')
+    table.insert(fields, watermark)
+end
+if generation then
+    table.insert(fields, 'generation')
+    table.insert(fields, generation)
+    table.insert(fields, 'eventId')
+    table.insert(fields, options.eventId)
+end
+local streamId = redis.call('XADD', KEYS[1], '*', unpack(fields))
+if generation then
+    redis.call('HSET', KEYS[6], options.eventId, streamId)
+    redis.call('EXPIRE', KEYS[6], options.idleTtlSeconds)
 end
 historyBytes = historyBytes + #ARGV[3]
 local count = redis.call('XLEN', KEYS[1])
-local now = redis.call('TIME')
-local cutoff = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000) - options.historySeconds * 1000
+local cutoff = clock - options.historySeconds * 1000
 local done = false
 while count > 1 and not done do
     local oldest = redis.call('XRANGE', KEYS[1], '-', '+', 'COUNT', 1)
@@ -85,6 +109,7 @@ while count > 1 and not done do
         if count > 1 and (count > options.historyMaxLength or historyBytes > options.historyMaxBytes or milliseconds < cutoff) then
             local fields = entry[2]
             for i = 1, #fields, 2 do
+                if fields[i] == 'eventId' then redis.call('HDEL', KEYS[6], fields[i + 1]) end
                 if fields[i] == 'event' then historyBytes = historyBytes - #fields[i + 1] end
             end
             removed[#removed + 1] = entry[1]

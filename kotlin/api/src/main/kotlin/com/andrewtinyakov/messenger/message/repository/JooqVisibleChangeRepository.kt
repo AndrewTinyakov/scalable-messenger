@@ -20,6 +20,7 @@ import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.M
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.MUTATION_SEQ
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.SNAPSHOT_SEQUENCE
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.VISIBILITY_SEQ
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.Table
@@ -29,6 +30,7 @@ import org.springframework.stereotype.Repository
 @Repository
 class JooqVisibleChangeRepository(
     private val db: DSLContext,
+    private val protection: MessageProtection,
 ) : VisibleChangeRepository {
     override fun page(
         chatId: ChatId,
@@ -133,7 +135,7 @@ class JooqVisibleChangeRepository(
         chatId = ChatId(get(table.CHAT_ID)!!),
         sequence = get(table.SEQUENCE)!!,
         senderId = UserId(get(table.SENDER_ID)!!),
-        body = get(table.BODY)!!,
+        body = protection.decrypt(get(table.CHAT_ID)!!, get(table.ID)!!, get(table.MESSAGE_VERSION)!!, get(table.BODY)!!),
         createdAt = get(table.CREATED_AT)!!,
         messageVersion = get(table.MESSAGE_VERSION)!!,
         editedAt = get(table.EDITED_AT),

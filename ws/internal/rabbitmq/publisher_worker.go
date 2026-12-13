@@ -147,8 +147,12 @@ func (worker *publishWorker) publish(request *publishRequest) {
 	worker.byCorrelation[correlation] = publish
 	_ = worker.slot.transport.SetWriteDeadline(publish.deadline)
 	publish.started = time.Now()
+	contentType := "application/json"
+	if p.protection != nil {
+		contentType = "application/vnd.messenger.sealed.v1"
+	}
 	err := worker.slot.channel.PublishWithContext(p.ctx, messaging.Exchange, request.route, true, false, amqp.Publishing{
-		ContentType: "application/json", DeliveryMode: amqp.Persistent, Body: request.body,
+		ContentType: contentType, DeliveryMode: amqp.Persistent, Body: request.body,
 		MessageId: request.messageID, CorrelationId: correlation, Timestamp: time.Now().UTC(), Type: request.kind,
 	})
 	_ = worker.slot.transport.SetWriteDeadline(time.Time{})

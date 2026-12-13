@@ -34,11 +34,13 @@ dependencies {
     api("tools.jackson.module:jackson-module-kotlin")
     api("com.github.f4b6a3:ulid-creator:5.2.4")
     api("org.postgresql:postgresql")
+    implementation("com.github.ben-manes.caffeine:caffeine")
     implementation("org.springframework:spring-web")
     compileOnly("jakarta.servlet:jakarta.servlet-api")
     implementation("io.micrometer:micrometer-core")
     compileOnly("org.springframework.boot:spring-boot-data-redis")
-    compileOnly("io.lettuce:lettuce-core")
+    implementation("io.lettuce:lettuce-core")
+    implementation("org.springframework.data:spring-data-redis")
     jooqCodegen("org.postgresql:postgresql")
 }
 

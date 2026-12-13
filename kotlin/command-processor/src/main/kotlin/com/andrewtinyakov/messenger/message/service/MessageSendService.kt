@@ -30,6 +30,8 @@ import com.andrewtinyakov.messenger.message.monitoring.MessageSendMetrics
 import com.andrewtinyakov.messenger.message.monitoring.SendTransactionCompletion
 import com.andrewtinyakov.messenger.message.monitoring.TransactionWindow
 import com.andrewtinyakov.messenger.message.repository.MessageRepository
+import com.andrewtinyakov.messenger.message.repository.SendReservation
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import com.andrewtinyakov.messenger.shared.id.newId
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -47,13 +49,13 @@ class MessageSendService(
     private val tx: TransactionTemplate,
     private val clock: Clock,
     private val metrics: MessageSendMetrics,
+    private val protection: MessageProtection,
 ) {
     fun process(
         command: SendMessageCommandV1,
     ): CommandResult {
         val request = command.toSendRequest()
         return inSingleSendTransaction(request) { window ->
-            lockRequests(listOf(request))
             send(listOf(request), window).single()
         }
     }
@@ -63,8 +65,7 @@ class MessageSendService(
     ) {
         val request = command.toSendRequest()
         tx.executeWithoutResult {
-            messageRepository.lockSend(senderId = request.senderId, requestId = request.requestId)
-            if (messageRepository.findSendResult(senderId = request.senderId, requestId = request.requestId) == null) {
+            if (request.key in reserve(listOf(request))) {
                 val result = rejected(request, SendRejectionReason.PROCESSING_FAILED)
                 messageRepository.insertSendResult(result)
                 messageSendOutbox.enqueueRejection(request, result.reason!!)
@@ -81,7 +82,6 @@ class MessageSendService(
         val requests = commands.map {
             it.toSendRequest()
         }
-        lockRequests(requests)
         val window = metrics.transactionStarted(requests.size)
         SendTransactionCompletion.onCompletion {
             window.completed()
@@ -125,7 +125,22 @@ class MessageSendService(
         window: TransactionWindow,
     ): List<CommandResult> {
         val target = sharedTarget(requests)
-        val priorResults = findPriorResults(requests)
+        val reserved = reserve(requests)
+        val repeats = requests.filterNot {
+            it.key in reserved
+        }
+        val priorResults = if (repeats.isEmpty()) {
+            emptyMap()
+        } else {
+            findPriorResults(repeats)
+        }
+        check(
+            repeats.all {
+                it.key in priorResults
+            },
+        ) {
+            "Concurrent send result unavailable"
+        }
         val firstAttempts = requests.filterNot {
             it.key in priorResults
         }
@@ -147,19 +162,21 @@ class MessageSendService(
         return recordDecisions(decisions, context)
     }
 
-    private fun lockRequests(
+    private fun reserve(
         requests: List<SendRequest>,
-    ) {
-        requests.map {
-            it.key
-        }.distinct()
-            .sortedWith(compareBy({ it.first.value }, { it.second.value }))
-            .forEach { (sender, request) ->
-                messageRepository.lockSend(sender, request)
+    ): Set<Pair<UserId, RequestId>> {
+        val reserved = messageRepository.reserveSends(
+            requests.distinctBy {
+                it.key
             }
+                .map {
+                    SendReservation(it.senderId, it.requestId, it.chatId, it.recipientId, protection.fingerprint(it.fingerprint))
+                },
+        )
         SendStageRecorder.requests(SendStage.REQUEST_LOCKS_ACQUIRED, requests) {
             it.requestId.value
         }
+        return reserved
     }
 
     private fun sharedTarget(
@@ -344,7 +361,7 @@ class MessageSendService(
             if (previousFingerprint != null) {
                 SendDecision.Repeated(request, previousFingerprint)
             } else {
-                fingerprintsInBatch[request.key] = request.fingerprint
+                fingerprintsInBatch[request.key] = protection.fingerprint(request.fingerprint)
                 val reason = requestRejections[request.key] ?: context.rejection(request)
                 if (reason != null) {
                     SendDecision.Rejected(request, reason)
@@ -427,7 +444,7 @@ class MessageSendService(
         request: SendRequest,
         previousFingerprint: String,
     ): CommandResult {
-        if (previousFingerprint == request.fingerprint) {
+        if (previousFingerprint == protection.fingerprint(request.fingerprint, previousFingerprint)) {
             return CommandResult.DUPLICATE
         }
         messageSendOutbox.enqueueRejection(request, SendRejectionReason.REQUEST_ID_CONFLICT)
@@ -474,7 +491,7 @@ class MessageSendService(
                 requestId = request.requestId,
                 chatId = chatId,
                 recipientId = request.recipientId,
-                fingerprint = request.fingerprint,
+                fingerprint = protection.fingerprint(request.fingerprint),
                 status = SendResultStatus.SAVED,
                 messageId = messageId,
                 sequence = sequence,
@@ -495,7 +512,7 @@ class MessageSendService(
         requestId = request.requestId,
         chatId = request.chatId,
         recipientId = request.recipientId,
-        fingerprint = request.fingerprint,
+        fingerprint = protection.fingerprint(request.fingerprint),
         status = SendResultStatus.REJECTED,
         messageId = null,
         sequence = null,

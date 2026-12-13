@@ -162,6 +162,20 @@ public class MessengerOutboxEventsRecord extends UpdatableRecordImpl<MessengerOu
         return (RoomKind) get(9);
     }
 
+    /**
+     * Setter for <code>public.messenger_outbox_events.bucket</code>.
+     */
+    public void setBucket(Integer value) {
+        set(10, value);
+    }
+
+    /**
+     * Getter for <code>public.messenger_outbox_events.bucket</code>.
+     */
+    public Integer getBucket() {
+        return (Integer) get(10);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -185,7 +199,7 @@ public class MessengerOutboxEventsRecord extends UpdatableRecordImpl<MessengerOu
     /**
      * Create a detached, initialised MessengerOutboxEventsRecord
      */
-    public MessengerOutboxEventsRecord(String id, String room, JSONB payload, OffsetDateTime createdAt, String leaseOwner, OffsetDateTime leaseUntil, OffsetDateTime publishedAt, Integer attempts, Long publicationOrder, RoomKind roomKind) {
+    public MessengerOutboxEventsRecord(String id, String room, JSONB payload, OffsetDateTime createdAt, String leaseOwner, OffsetDateTime leaseUntil, OffsetDateTime publishedAt, Integer attempts, Long publicationOrder, RoomKind roomKind, Integer bucket) {
         super(MessengerOutboxEvents.MESSENGER_OUTBOX_EVENTS);
 
         setId(id);
@@ -198,6 +212,7 @@ public class MessengerOutboxEventsRecord extends UpdatableRecordImpl<MessengerOu
         setAttempts(attempts);
         setPublicationOrder(publicationOrder);
         setRoomKind(roomKind);
+        setBucket(bucket);
         resetTouchedOnNotNull();
     }
 }

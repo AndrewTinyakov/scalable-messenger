@@ -5,6 +5,7 @@ import com.andrewtinyakov.messenger.generated.messaging.event.LatestControl
 import com.andrewtinyakov.messenger.generated.messaging.event.LatestPublicationV1
 import com.andrewtinyakov.messenger.generated.messaging.event.RoomEventType
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.springframework.core.io.ClassPathResource
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.data.redis.core.script.DefaultRedisScript
@@ -24,8 +25,13 @@ internal class RoomPublicationScript(
     private val presenceRedis: ReactiveStringRedisTemplate,
     private val mapper: ObjectMapper,
     private val properties: RedisRoomProperties,
+    private val protection: MessageProtection,
     private val groupMembers: (chatId: String) -> List<String>,
 ) {
+    init {
+        protection.requireTransport()
+    }
+
     private val script = DefaultRedisScript<String>()
         .apply {
             setLocation(ClassPathResource("redis/publish-room-event.lua"))
@@ -60,6 +66,8 @@ internal class RoomPublicationScript(
         historyMaxBytes = properties.historyMaxBytes,
         historySeconds = properties.historySeconds,
         idleTtlSeconds = properties.idleTtlSeconds,
+        generation = message.fence?.generation?.toString(),
+        expiresAtMs = message.fence?.expiresAtMs,
         groupPublicationOrder = message.groupPublicationOrder?.also {
             require(it > 0)
         }?.toString(),
@@ -71,19 +79,25 @@ internal class RoomPublicationScript(
         latest: String?,
     ): Mono<String> {
         val prefix = "messenger:{${message.room}}"
-        val keys = listOf("$prefix:stream", "$prefix:epoch", "$prefix:live", "$prefix:history-bytes")
-        val arguments = listOf(message.payload, mapper.writeValueAsString(options), message.replayPayload ?: message.payload)
+        val keys = listOf("$prefix:stream", "$prefix:epoch", "$prefix:live", "$prefix:history-bytes", "$prefix:latest", "$prefix:seen")
+        val event = protection.sealPublication("live:${message.room}", message.payload)
+            ?.let {
+                mapper.writeValueAsString(mapOf("room" to message.room, "eventId" to message.id.value, "sealed" to it))
+            } ?: message.payload
+        val compact = latest?.let { json ->
+            protection.sealPublication("latest:${message.room}", json)
+                ?.let {
+                    mapper.writeValueAsString(mapOf("sealed" to it))
+                } ?: json
+        }
+        val arguments = listOf(event, mapper.writeValueAsString(options), message.replayPayload ?: message.payload)
         return redis.execute(
             script,
-            if (latest == null) {
-                keys
-            } else {
-                keys + "$prefix:latest"
-            },
-            if (latest == null) {
+            keys,
+            if (compact == null) {
                 arguments
             } else {
-                arguments + latest
+                arguments + compact
             },
         ).single()
             .doOnNext {

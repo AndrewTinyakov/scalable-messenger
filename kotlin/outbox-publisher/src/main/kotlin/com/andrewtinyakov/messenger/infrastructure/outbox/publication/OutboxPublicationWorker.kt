@@ -1,5 +1,6 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox.publication
 
+import com.andrewtinyakov.messenger.infrastructure.outbox.BucketSubscriptions
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherProperties
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import jakarta.annotation.PreDestroy
@@ -14,6 +15,7 @@ class OutboxPublicationWorker(
     private val listenConnections: OutboxListenConnections,
     private val outboxPublicationService: OutboxPublicationService,
     private val properties: OutboxPublisherProperties,
+    private val buckets: BucketSubscriptions? = null,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val wakeup = OutboxWakeup()
@@ -82,11 +84,19 @@ class OutboxPublicationWorker(
                 publications.stop()
             }
         }
-        listener.start()
+        if (buckets == null) {
+            listener.start()
+        } else {
+            buckets.signal = wakeup::signal
+        }
         try {
             claim(publications)
         } finally {
-            listener.stop()
+            if (buckets == null) {
+                listener.stop()
+            } else {
+                buckets.signal = null
+            }
             publications.close(properties.workerJoinTimeout)
             synchronized(this) {
                 this.publications = null

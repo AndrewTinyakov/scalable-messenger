@@ -19,6 +19,7 @@ import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.M
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.SNAPSHOT_SEQUENCE
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.START
 import com.andrewtinyakov.messenger.message.repository.VisibilitySnapshotTable.VISIBILITY_SEQ
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import org.jooq.CommonTableExpression
 import org.jooq.DSLContext
 import org.jooq.Field
@@ -35,6 +36,7 @@ private const val SPAN_BUDGET = 16
 @Repository
 class JooqVisibleHistoryRepository(
     private val db: DSLContext,
+    private val protection: MessageProtection,
 ) : VisibleHistoryRepository {
     override fun page(
         chatId: ChatId,
@@ -283,7 +285,12 @@ class JooqVisibleHistoryRepository(
         chatId = ChatId(get(table.field(MESSAGES.CHAT_ID))!!),
         sequence = get(table.field(MESSAGES.SEQUENCE))!!,
         senderId = UserId(get(table.field(MESSAGES.SENDER_ID))!!),
-        body = get(table.field(MESSAGES.BODY))!!,
+        body = protection.decrypt(
+            get(table.field(MESSAGES.CHAT_ID))!!,
+            get(table.field(MESSAGES.ID))!!,
+            get(table.field(MESSAGES.MESSAGE_VERSION))!!,
+            get(table.field(MESSAGES.BODY))!!,
+        ),
         createdAt = get(table.field(MESSAGES.CREATED_AT))!!,
         messageVersion = get(table.field(MESSAGES.MESSAGE_VERSION))!!,
         editedAt = get(table.field(MESSAGES.EDITED_AT)),

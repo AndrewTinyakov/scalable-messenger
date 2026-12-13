@@ -19,6 +19,7 @@ import java.time.OffsetDateTime
 @Repository
 class JooqOutboxClaimRepository(
     private val db: DSLContext,
+    private val ownership: BucketOwnership? = null,
 ) : OutboxClaimRepository {
     override fun claim(
         now: OffsetDateTime,
@@ -27,7 +28,11 @@ class JooqOutboxClaimRepository(
         leaseUntil: OffsetDateTime,
     ): List<ClaimedOutboxMessage> {
         val events = MESSENGER_OUTBOX_EVENTS
-        val heads = claimableHeads(now, limits.rooms)
+        val fences = ownership?.snapshot(now)
+        if (fences != null && fences.isEmpty()) {
+            return emptyList()
+        }
+        val heads = claimableHeads(now, limits.rooms, fences?.keys)
         val ranked = rankedHeads(heads)
         val candidates = claimCandidates(ranked, groupTails(ranked, now, limits.roomRows), limits.roomRows)
         val picked = pickedInClaimOrder(candidates)
@@ -48,6 +53,7 @@ class JooqOutboxClaimRepository(
                 events.ID,
                 events.ROOM,
                 events.PAYLOAD,
+                events.BUCKET,
                 events.CREATED_AT,
                 events.PUBLICATION_ORDER,
                 events.ROOM_KIND,
@@ -56,7 +62,7 @@ class JooqOutboxClaimRepository(
                 anchor,
             )
             .fetch {
-                it.toModel(previousLeaseUntil, anchor)
+                it.toModel(previousLeaseUntil, anchor, fences?.getValue(it.get(events.BUCKET)!!))
             }
             .let(::inClaimOrder)
     }
@@ -64,6 +70,7 @@ class JooqOutboxClaimRepository(
     private fun claimableHeads(
         now: OffsetDateTime,
         rooms: Int,
+        buckets: Set<Int>?,
     ): CommonTableExpression<*> {
         val events = MESSENGER_OUTBOX_EVENTS
         return DSL.name("heads").asMaterialized(
@@ -71,6 +78,9 @@ class JooqOutboxClaimRepository(
                 .from(events)
                 .where(
                     events.PUBLISHED_AT.isNull,
+                    buckets?.let {
+                        events.BUCKET.`in`(it)
+                    } ?: DSL.noCondition(),
                     available(events.LEASE_UNTIL, now),
                     events.ROOM_KIND.eq(RoomKind.USER).or(nextGroupEvent(events.ROOM, events.PUBLICATION_ORDER)),
                 ).orderBy(events.CREATED_AT, events.ID)
@@ -93,7 +103,10 @@ class JooqOutboxClaimRepository(
                 heads.field(events.PUBLICATION_ORDER)!!,
                 heads.field(PREVIOUS_LEASE_UNTIL)!!,
                 DSL.rowNumber().over().orderBy(heads.field(events.CREATED_AT)!!, headId).`as`(HEAD_RANK),
-                DSL.rowNumber().over().partitionBy(heads.field(events.ROOM)!!).orderBy(heads.field(events.CREATED_AT)!!, headId)
+                DSL.rowNumber().over().partitionBy(
+                    heads.field(events.ROOM)!!,
+                    heads.field(events.PUBLICATION_ORDER)!!.eq(UNORDERED_GROUP_HINT),
+                ).orderBy(heads.field(events.CREATED_AT)!!, headId)
                     .minus(1)
                     .`as`(DEPTH),
             ).from(heads),
@@ -110,6 +123,7 @@ class JooqOutboxClaimRepository(
             .from(TAIL)
             .where(
                 ranked.field(events.ROOM_KIND)!!.eq(RoomKind.GROUP),
+                ranked.field(events.PUBLICATION_ORDER)!!.gt(UNORDERED_GROUP_HINT),
                 TAIL.ROOM.eq(ranked.field(events.ROOM)!!),
                 TAIL.PUBLISHED_AT.isNull,
                 TAIL.PUBLICATION_ORDER.gt(ranked.field(events.PUBLICATION_ORDER)!!),
@@ -194,6 +208,7 @@ class JooqOutboxClaimRepository(
         return DSL.notExists(
             DSL.selectOne().from(earlier).where(
                 earlier.ROOM.eq(room),
+                earlier.PUBLICATION_ORDER.gt(UNORDERED_GROUP_HINT),
                 earlier.PUBLICATION_ORDER.lt(publicationOrder),
                 earlier.PUBLISHED_AT.isNull,
             ),
@@ -307,6 +322,7 @@ class JooqOutboxClaimRepository(
 private fun Record.toModel(
     previousLeaseUntil: Field<OffsetDateTime?>,
     anchor: Field<Boolean?>,
+    fence: BucketFence?,
 ): ClaimedOutboxMessage {
     val roomKind = get(MESSENGER_OUTBOX_EVENTS.ROOM_KIND)
     return ClaimedOutboxMessage(
@@ -316,10 +332,15 @@ private fun Record.toModel(
             payload = get(MESSENGER_OUTBOX_EVENTS.PAYLOAD)!!.data(),
             groupPublicationOrder = if (roomKind == RoomKind.GROUP) {
                 get(MESSENGER_OUTBOX_EVENTS.PUBLICATION_ORDER)
+                    ?.takeIf {
+                        it > UNORDERED_GROUP_HINT
+                    }
             } else {
                 null
             },
             createdAt = get(MESSENGER_OUTBOX_EVENTS.CREATED_AT),
+            bucket = get(MESSENGER_OUTBOX_EVENTS.BUCKET)!!,
+            fence = fence,
         ),
         attempt = get(MESSENGER_OUTBOX_EVENTS.ATTEMPTS)!!,
         previousLeaseUntil = get(previousLeaseUntil),

@@ -45,10 +45,9 @@ interface MessageRepository {
         limit: Int,
     ): List<Message>
 
-    fun lockSend(
-        senderId: UserId,
-        requestId: RequestId,
-    )
+    fun reserveSends(
+        requests: List<SendReservation>,
+    ): Set<Pair<UserId, RequestId>>
 
     fun findSendResult(
         senderId: UserId,

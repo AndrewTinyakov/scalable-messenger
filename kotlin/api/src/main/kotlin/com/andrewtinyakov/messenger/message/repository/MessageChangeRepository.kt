@@ -17,6 +17,7 @@ interface MessageChangeRepository {
         chatId: ChatId,
         messageId: MessageId,
         body: String,
+        version: Long,
         now: OffsetDateTime,
         seq: Long,
     )

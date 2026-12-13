@@ -12,11 +12,13 @@ import (
 	"messenger/ws/internal/latest"
 	"messenger/ws/internal/messagecodec"
 	"messenger/ws/internal/monitoring"
+	"messenger/ws/internal/protection"
 	"messenger/ws/internal/protocol"
 	"messenger/ws/internal/roomname"
 )
 
 type Client struct {
+	protection        *protection.Transport
 	connectionOptions *redis.Options
 	metrics           *monitoring.Metrics
 	redis             redis.UniversalClient
@@ -35,6 +37,10 @@ type Live struct {
 }
 
 func New(rawURL string, clusterNodes []string) (*Client, error) {
+	return NewProtected(rawURL, clusterNodes, nil)
+}
+
+func NewProtected(rawURL string, clusterNodes []string, transport *protection.Transport) (*Client, error) {
 	if rawURL == "" {
 		rawURL = "redis://localhost:6379/0"
 	}
@@ -71,11 +77,11 @@ func New(rawURL string, clusterNodes []string) (*Client, error) {
 				return nil, fmt.Errorf("Redis Cluster topology unavailable: %w", lastErr)
 			},
 		})
-		client := &Client{redis: cluster, seeds: seeds, connectionOptions: opts}
+		client := &Client{protection: transport, redis: cluster, seeds: seeds, connectionOptions: opts}
 		client.subs = newSubscriptionHub(client)
 		return client, nil
 	}
-	client := &Client{redis: redis.NewClient(opts)}
+	client := &Client{protection: transport, redis: redis.NewClient(opts)}
 	client.subs = newSubscriptionHub(client)
 	return client, nil
 }
@@ -120,10 +126,18 @@ func (c *Client) Subscribe(ctx context.Context, room string) (*Listener, error) 
 	if !validRoom(room) {
 		return nil, errors.New("invalid room")
 	}
-	return c.subs.Subscribe(ctx, liveFeed(room))
+	subscription := liveFeed(room)
+	if c.protection != nil && !roomname.IsPresence(room) {
+		subscription.decode = func(payload string) (Live, error) { return decodeProtectedLive(room, payload, c.protection) }
+	}
+	return c.subs.Subscribe(ctx, subscription)
 }
 
 func decodeLive(room, payload string) (Live, error) {
+	return decodeProtectedLive(room, payload, nil)
+}
+
+func decodeProtectedLive(room, payload string, transport *protection.Transport) (Live, error) {
 	if roomname.IsPresence(room) {
 		return Live{Raw: payload}, nil
 	}
@@ -139,11 +153,27 @@ func decodeLive(room, payload string) (Live, error) {
 	if envelope.Epoch == "" || envelope.StreamID == "" {
 		return Live{}, errors.New("incomplete live event")
 	}
+	var id string
+	if transport != nil {
+		sealed, err := messagecodec.Decode[struct {
+			Room    string `json:"room"`
+			EventID string `json:"eventId"`
+			Sealed  string `json:"sealed"`
+		}](envelope.Event)
+		if err != nil || sealed.Room != room || sealed.EventID == "" {
+			return Live{}, errors.New("invalid sealed live event")
+		}
+		id = sealed.EventID
+		envelope.Event, err = transport.Open("live:"+room, sealed.Sealed)
+		if err != nil {
+			return Live{}, err
+		}
+	}
 	event, err := protocol.DecodeEvent(envelope.Event)
 	if err != nil {
 		return Live{}, err
 	}
-	if event.Room != room {
+	if event.Room != room || (id != "" && event.EventID != id) {
 		return Live{}, errors.New("event room mismatch")
 	}
 	live := Live{Epoch: envelope.Epoch, StreamID: envelope.StreamID, Event: event}

@@ -11,6 +11,7 @@ import (
 	"messenger/ws/internal/messagecodec"
 	"messenger/ws/internal/messaging"
 	"messenger/ws/internal/monitoring"
+	"messenger/ws/internal/protection"
 	"messenger/ws/internal/protocol"
 )
 
@@ -47,6 +48,9 @@ const (
 )
 
 type Publisher struct {
+	protection     *protection.Transport
+	reservation    int
+	topology       messaging.Topology
 	metrics        atomic.Pointer[monitoring.Metrics]
 	urls           []string
 	nextURL        int
@@ -70,16 +74,26 @@ type Publisher struct {
 }
 
 func New(urls []string, concurrency int, confirmTimeout time.Duration) (*Publisher, error) {
-	if len(urls) == 0 || concurrency < 1 || confirmTimeout <= 0 {
+	return NewConfigured(urls, concurrency, confirmTimeout, messaging.DefaultPartitions, nil)
+}
+
+func NewConfigured(urls []string, concurrency int, confirmTimeout time.Duration, partitions int, transport *protection.Transport) (*Publisher, error) {
+	if partitions < 1 || partitions > messaging.MaxPartitions || len(urls) == 0 || concurrency < 1 || confirmTimeout <= 0 {
 		return nil, errors.New("invalid RabbitMQ publisher configuration")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	reservation := maxPublishBodyBytes
+	if transport != nil {
+		reservation += protection.Overhead
+	}
 	byteLimit := maxPublisherBytes
-	if concurrency < maxPublisherBytes/maxPublishBodyBytes {
-		byteLimit = concurrency * maxPublishBodyBytes
+	if concurrency < maxPublisherBytes/reservation {
+		byteLimit = concurrency * reservation
 	}
 	p := &Publisher{
-		urls: append([]string(nil), urls...), reconnect: newReconnectGate(), confirmTimeout: confirmTimeout,
+		protection: transport, reservation: reservation,
+		topology: messaging.Topology{Partitions: partitions},
+		urls:     append([]string(nil), urls...), reconnect: newReconnectGate(), confirmTimeout: confirmTimeout,
 		itemLimit: concurrency, byteLimit: byteLimit, capacity: make(chan struct{}), ctx: ctx, cancel: cancel,
 	}
 	setupCtx, stop := context.WithTimeout(ctx, confirmTimeout)
@@ -104,7 +118,7 @@ func New(urls []string, concurrency int, confirmTimeout time.Duration) (*Publish
 }
 
 func (p *Publisher) Publish(ctx context.Context, command protocol.SendCommand) error {
-	route := messaging.RouteForTarget(command.SenderID, command.ChatID, command.RecipientID)
+	route := p.topology.RouteForTarget(command.SenderID, command.ChatID, command.RecipientID)
 	return p.publish(ctx, route, command.RequestID, "", len(command.Body), command.Wire())
 }
 
@@ -116,7 +130,7 @@ func (p *Publisher) PublishBatch(ctx context.Context, command protocol.SendBatch
 	for _, item := range command.Items {
 		bodyBytes += len(item.Body)
 	}
-	route := messaging.RouteForTarget(command.SenderID, command.ChatID, command.RecipientID)
+	route := p.topology.RouteForTarget(command.SenderID, command.ChatID, command.RecipientID)
 	return p.publish(ctx, route, command.Items[0].RequestID, messaging.SendBatchMessageType, bodyBytes, command.Wire())
 }
 
@@ -135,7 +149,7 @@ func (p *Publisher) publish(ctx context.Context, route, messageID, kind string, 
 		return fmt.Errorf("%w: command exceeds publication byte limit", ErrRejected)
 	}
 	request := &publishRequest{
-		ctx: ctx, route: route, messageID: messageID, kind: kind, bytes: maxPublishBodyBytes, result: make(chan error, 1),
+		ctx: ctx, route: route, messageID: messageID, kind: kind, bytes: p.reservation, result: make(chan error, 1),
 	}
 	reserveStarted := time.Now()
 	reserveErr := p.reserve(request)
@@ -156,6 +170,11 @@ func (p *Publisher) publish(ctx context.Context, route, messageID, kind string, 
 	}
 	if len(body) > maxPublishBodyBytes {
 		err := fmt.Errorf("%w: command exceeds publication byte limit", ErrRejected)
+		p.finish(request, err)
+		return err
+	}
+	body, err = p.protection.SealCommand(kind == messaging.SendBatchMessageType, body)
+	if err != nil {
 		p.finish(request, err)
 		return err
 	}

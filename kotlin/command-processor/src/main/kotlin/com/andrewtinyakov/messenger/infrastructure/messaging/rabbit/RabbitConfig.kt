@@ -44,7 +44,9 @@ class RabbitConfig {
         }
 
     @Bean
-    fun sendQueueNames(): List<String> = CommandTopology.queues
+    fun sendQueueNames(
+        properties: RabbitProperties,
+    ): List<String> = CommandTopology.queues(properties.partitions)
 
     @Bean
     fun commandTopology(
@@ -62,7 +64,7 @@ class RabbitConfig {
                     .build(),
             )
             add(binding(CommandTopology.DEAD_QUEUE, CommandTopology.DEAD_EXCHANGE))
-            for (queue in CommandTopology.queues) {
+            for (queue in CommandTopology.queues(properties.partitions)) {
                 add(
                     QueueBuilder.durable(queue)
                         .quorum()

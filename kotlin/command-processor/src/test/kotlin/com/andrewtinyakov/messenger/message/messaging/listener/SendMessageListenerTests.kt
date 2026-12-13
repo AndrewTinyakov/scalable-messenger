@@ -14,6 +14,7 @@ import com.andrewtinyakov.messenger.message.model.SendBatch
 import com.andrewtinyakov.messenger.message.monitoring.MessageSendMetrics
 import com.andrewtinyakov.messenger.message.service.MessageSendBatchService
 import com.andrewtinyakov.messenger.message.service.MessageSendService
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import com.andrewtinyakov.messenger.shared.id.newId
 import com.rabbitmq.client.Channel
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -73,7 +74,7 @@ class SendMessageListenerTests {
             now.toNanos()
         },
     )
-    private val listener = SendMessageListener(service, batches, commandMetrics, dependencyPause, mapper)
+    private val listener = SendMessageListener(service, batches, commandMetrics, dependencyPause, mapper, MessageProtection.plaintext)
     private val outage =
         CannotCreateTransactionException(
             "Could not open JDBC Connection",

@@ -46,7 +46,7 @@ func (p *Publisher) newChannel(ctx context.Context) (_ *publishChannel, result e
 			attemptCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(p.urls)-i))
 		}
 		p.recordBroker(brokerConnectAttempt)
-		slot, err := connectChannel(attemptCtx, p.urls[(start+i)%len(p.urls)], p.itemLimit)
+		slot, err := connectChannel(attemptCtx, p.urls[(start+i)%len(p.urls)], p.itemLimit, p.topology.Partitions)
 		cancel()
 		if err == nil {
 			p.recordBroker(brokerConnected)
@@ -58,7 +58,7 @@ func (p *Publisher) newChannel(ctx context.Context) (_ *publishChannel, result e
 	return nil, fmt.Errorf("connect RabbitMQ: %w", last)
 }
 
-func connectChannel(ctx context.Context, url string, capacity int) (_ *publishChannel, result error) {
+func connectChannel(ctx context.Context, url string, capacity, partitions int) (_ *publishChannel, result error) {
 	slot := &publishChannel{}
 	var stop func()
 	defer func() {
@@ -85,7 +85,7 @@ func connectChannel(ctx context.Context, url string, capacity int) (_ *publishCh
 		return nil, err
 	}
 	slot.connection = conn
-	if err := declare(conn); err != nil {
+	if err := declare(conn, partitions); err != nil {
 		return nil, err
 	}
 	ch, err := conn.Channel()

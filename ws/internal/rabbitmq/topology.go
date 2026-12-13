@@ -8,7 +8,7 @@ import (
 	"messenger/ws/internal/messaging"
 )
 
-func declare(conn *amqp.Connection) error {
+func declare(conn *amqp.Connection, partitions int) error {
 	ch, err := conn.Channel()
 	if err != nil {
 		return err
@@ -26,7 +26,7 @@ func declare(conn *amqp.Connection) error {
 	if err := ch.QueueBind(messaging.DeadQueue, messaging.DeadQueue, messaging.DeadExchange, false, nil); err != nil {
 		return fmt.Errorf("bind dead queue: %w", err)
 	}
-	for i := 0; i < messaging.Partitions; i++ {
+	for i := 0; i < partitions; i++ {
 		name := messaging.QueueName(i)
 		args := amqp.Table(messaging.QueueArguments())
 		if _, err := ch.QueueDeclare(name, true, false, false, false, args); err != nil {

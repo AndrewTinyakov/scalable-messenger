@@ -26,6 +26,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.Tables.USE
 import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.ChatKind
 import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.SendResultStatus
 import com.andrewtinyakov.messenger.infrastructure.database.postgresFunction
+import com.andrewtinyakov.messenger.infrastructure.outbox.BucketProperties
 import com.andrewtinyakov.messenger.infrastructure.outbox.JooqOutboxRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxWakeup
 import com.andrewtinyakov.messenger.message.messaging.MessageSendOutbox
@@ -36,6 +37,7 @@ import com.andrewtinyakov.messenger.message.monitoring.MessageSendMetrics
 import com.andrewtinyakov.messenger.message.repository.JooqMessageRepository
 import com.andrewtinyakov.messenger.message.service.MessageSendService
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
+import com.andrewtinyakov.messenger.shared.crypto.MessageProtection
 import com.andrewtinyakov.messenger.shared.crypto.sha256
 import com.andrewtinyakov.messenger.shared.id.newId
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -51,11 +53,13 @@ import org.junit.jupiter.api.Test
 import org.postgresql.ds.PGSimpleDataSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.core.env.Environment
+import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.ObjectMapper
 import java.time.Clock
+import java.time.Duration
 import javax.sql.DataSource
 
 class LegacyChatDeletionUpgradeTests
@@ -225,15 +229,15 @@ class LegacyChatDeletionUpgradeTests
                 val tx = TransactionTemplate(DataSourceTransactionManager(upgradedSource))
                 val metrics = SimpleMeterRegistry()
                 val clock = Clock.systemUTC()
-                val messages = JooqMessageRepository(upgradedDb)
-                val chats = JooqChatRepository(upgradedDb)
-                val outbox = JooqOutboxRepository(
-                    upgradedDb,
-                    OutboxWakeup(upgradedSource)
-                        .also {
-                            wakeup = it
-                        },
+                val messages = JooqMessageRepository(upgradedDb, MessageProtection.plaintext)
+                val notifications = OutboxWakeup(
+                    upgradedSource,
+                    BucketProperties(false, Duration.ofSeconds(15), Duration.ofSeconds(4)),
+                    StringRedisTemplate(),
                 )
+                wakeup = notifications
+                val chats = JooqChatRepository(upgradedDb, notifications)
+                val outbox = JooqOutboxRepository(upgradedDb, notifications)
                 val sends =
                     MessageSendService(
                         messages,
@@ -244,6 +248,7 @@ class LegacyChatDeletionUpgradeTests
                         tx,
                         clock,
                         MessageSendMetrics(metrics),
+                        MessageProtection.plaintext,
                     )
                 val deletionMetrics = DeletionMetrics(metrics, clock)
                 val deletions =

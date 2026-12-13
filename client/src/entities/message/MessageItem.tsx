@@ -238,6 +238,19 @@ export const MessageItem = memo(function MessageItem({
             </button>
           </div>
         )}
+        {send?.status === 'queued' && send.overdue && (
+          <div className="retry-wrap overdue">
+            <span>Not saved yet.</span>
+            <button
+              className="retry-send"
+              type="button"
+              onClick={() => onRetry(send.requestId)}
+              disabled={!connected}
+            >
+              Send again
+            </button>
+          </div>
+        )}
       </div>
       {aside}
     </div>

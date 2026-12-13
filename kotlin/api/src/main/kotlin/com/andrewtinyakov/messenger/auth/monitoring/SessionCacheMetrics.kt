@@ -32,6 +32,9 @@ class SessionCacheMetrics(
             .tag("operation", operation.metricValue())
             .register(registry)
     }
+    private val joinTimeouts = Counter.builder("messenger.auth.session.cache.join.timeouts")
+        .description("Session validations that stopped waiting for an in-flight PostgreSQL read and read PostgreSQL themselves.")
+        .register(registry)
     private val opened = Counter.builder("messenger.auth.session.cache.breaker.opened")
         .description("Times the session cache circuit breaker opened.")
         .register(registry)
@@ -52,6 +55,10 @@ class SessionCacheMetrics(
     fun skipped(
         operation: SessionCacheOperation,
     ) = checkNotNull(skipped[operation]).increment()
+
+    fun joinTimedOut(
+        sessions: Int,
+    ) = joinTimeouts.increment(sessions.toDouble())
 
     fun breakerOpened() = opened.increment()
 

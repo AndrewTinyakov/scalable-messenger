@@ -57,6 +57,13 @@ describe('message state', () => {
     expect(advanceSend(saved, 'queued')).toEqual(saved)
   })
 
+  it('keeps the overdue mark only while a send stays queued', () => {
+    const overdue = advanceSend(advanceSend(pending, 'queued'), 'queued', { overdue: true })
+    expect(overdue).toMatchObject({ status: 'queued', overdue: true })
+    expect(advanceSend(overdue, 'saved', { messageId: 'message' })).not.toHaveProperty('overdue')
+    expect(advanceSend(overdue, 'rejected', { reason: 'Gone' })).not.toHaveProperty('overdue')
+  })
+
   it('merges replayed events by message ID and orders 64-bit sequences exactly', () => {
     const current = [message('second', '9007199254740994')]
     const incoming = [message('first', '9007199254740993'), message('second', '9007199254740994')]

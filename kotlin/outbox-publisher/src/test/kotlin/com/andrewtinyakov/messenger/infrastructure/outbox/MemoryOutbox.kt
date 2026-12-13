@@ -11,6 +11,7 @@ internal class MemoryOutbox(
         it.id
     }
     private val owners = mutableMapOf<EventId, String>()
+    private val retries = mutableMapOf<EventId, OffsetDateTime>()
 
     @Synchronized
     override fun claim(
@@ -21,7 +22,7 @@ internal class MemoryOutbox(
     ): List<ClaimedOutboxMessage> {
         val heads = rows.values.filter { row ->
             val order = row.groupPublicationOrder
-            row.id !in owners && (
+            available(row.id, now) && (
                 order == null || rows.values.none {
                     it.room == row.room && (
                         it.groupPublicationOrder?.let { value ->
@@ -43,7 +44,7 @@ internal class MemoryOutbox(
                     it.room == head.room && it.id != head.id
                 }
                     .takeWhile {
-                        it.id !in owners
+                        available(it.id, now)
                     }
                     .take(limits.roomRows - 1)
             }
@@ -62,12 +63,18 @@ internal class MemoryOutbox(
             }
     }
 
+    private fun available(
+        id: EventId,
+        now: OffsetDateTime,
+    ): Boolean = id !in owners && retries[id]?.isBefore(now) != false
+
     private fun lease(
         row: OutboxMessage,
         owner: String,
         anchor: Boolean,
     ): ClaimedOutboxMessage {
         owners[row.id] = owner
+        retries.remove(row.id)
         return ClaimedOutboxMessage(row, attempt = 1, previousLeaseUntil = null, anchor = anchor)
     }
 
@@ -84,6 +91,20 @@ internal class MemoryOutbox(
     }
 
     @Synchronized
+    override fun release(
+        ids: Collection<EventId>,
+        owner: String,
+        leaseUntil: OffsetDateTime,
+    ): Int = ids.count { id ->
+        (owners[id] == owner).also { owned ->
+            if (owned) {
+                owners.remove(id)
+                retries[id] = leaseUntil
+            }
+        }
+    }
+
+    @Synchronized
     override fun backlog(): OutboxBacklog = OutboxBacklog(
         rows.size.toLong(),
         rows.values.mapNotNull {
@@ -96,6 +117,9 @@ internal class MemoryOutbox(
         window: Int,
     ): OutboxRowStates =
         throw UnsupportedOperationException("Row states are sampled from PostgreSQL")
+
+    @Synchronized
+    fun retries(): Map<EventId, OffsetDateTime> = retries.toMap()
 
     @Synchronized
     fun remaining(): List<OutboxMessage> = rows.values.toList()

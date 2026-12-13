@@ -1,5 +1,6 @@
 package com.andrewtinyakov.messenger.infrastructure.redis
 
+import io.lettuce.core.resource.ClientResources
 import org.springframework.data.redis.connection.RedisClusterConfiguration
 import org.springframework.data.redis.connection.RedisConfiguration
 import org.springframework.data.redis.connection.RedisPassword
@@ -23,12 +24,13 @@ class PresenceRedis private constructor(
         fun of(
             properties: RedisPresenceProperties,
             rooms: ReactiveStringRedisTemplate,
+            clientResources: ClientResources,
         ): PresenceRedis {
             val presenceNodes = nodes(properties.clusterNodes, "messenger.redis.presence.cluster-nodes")
             if (properties.url.isBlank() && presenceNodes.isEmpty()) {
                 return PresenceRedis(rooms, null)
             }
-            val connections = LettuceConnectionFactory(server(properties, presenceNodes), client(properties))
+            val connections = LettuceConnectionFactory(server(properties, presenceNodes), client(properties, clientResources))
             connections.afterPropertiesSet()
             connections.initConnection()
             return PresenceRedis(ReactiveStringRedisTemplate(connections), connections)
@@ -88,6 +90,7 @@ class PresenceRedis private constructor(
 
         private fun client(
             properties: RedisPresenceProperties,
+            clientResources: ClientResources,
         ): LettuceClientConfiguration {
             val ssl = properties.url.takeIf {
                 it.isNotBlank()
@@ -96,6 +99,7 @@ class PresenceRedis private constructor(
                     URI(it).scheme == "rediss"
                 } ?: properties.roomSsl
             return LettuceClientConfiguration.builder()
+                .clientResources(clientResources)
                 .apply {
                     if (ssl) {
                         useSsl()

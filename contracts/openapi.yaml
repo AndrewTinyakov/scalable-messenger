@@ -66,6 +66,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
     delete:
       tags:
       - chat-preferences-controller
@@ -120,6 +126,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -190,6 +202,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
     delete:
       tags:
       - message-pin-controller
@@ -245,6 +263,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -308,6 +332,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
     delete:
       tags:
       - chat-preferences-controller
@@ -362,6 +392,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -431,6 +467,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
     delete:
       tags:
       - chat-preferences-controller
@@ -485,6 +527,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -549,6 +597,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/sends/status:
     post:
       tags:
@@ -609,6 +663,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/{id}/reads:
     get:
       tags:
@@ -657,6 +717,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -721,6 +787,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -790,6 +862,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/{id}/members:
     get:
       tags:
@@ -854,6 +932,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
     post:
       tags:
       - chat-controller
@@ -910,6 +994,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -979,6 +1069,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/summaries:
     post:
       tags:
@@ -1035,6 +1131,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1099,6 +1201,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/auth/ws-ticket:
     post:
       tags:
@@ -1149,6 +1257,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1208,7 +1322,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
         "503":
-          description: Session cache unavailable
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1253,6 +1367,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1319,7 +1439,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
         "503":
-          description: Session cache unavailable
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1375,7 +1495,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
         "503":
-          description: Session cache unavailable
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1421,6 +1541,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1495,6 +1621,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
     patch:
       tags:
       - message-controller
@@ -1564,6 +1696,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/users:
     get:
       tags:
@@ -1615,6 +1753,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1671,6 +1815,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/sends/{requestId}:
     get:
       tags:
@@ -1719,6 +1869,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1782,6 +1938,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/{id}:
     get:
       tags:
@@ -1830,6 +1992,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1888,6 +2056,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/{id}/visibility:
     get:
       tags:
@@ -1936,6 +2110,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -1998,6 +2178,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -2066,6 +2252,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
     delete:
       tags:
       - message-pin-controller
@@ -2116,6 +2308,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -2189,6 +2387,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/{id}/messages/{messageId}/reads:
     get:
       tags:
@@ -2258,6 +2462,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/{id}/messages/changes:
     get:
       tags:
@@ -2318,6 +2528,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -2391,6 +2607,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/{id}/deletions/{operationId}:
     get:
       tags:
@@ -2448,6 +2670,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/chats/direct/{userId}:
     get:
       tags:
@@ -2500,6 +2728,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/auth/sessions:
     get:
       tags:
@@ -2547,6 +2781,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/auth/session:
     get:
       tags:
@@ -2590,6 +2830,12 @@ paths:
                 $ref: "#/components/schemas/ApiProblem"
         "500":
           description: Internal server error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:
@@ -2654,6 +2900,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
+        "503":
+          description: A required service is temporarily unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblem"
   /v1/auth/sessions/{sessionId}:
     delete:
       tags:
@@ -2710,7 +2962,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
         "503":
-          description: Session cache unavailable
+          description: A required service is temporarily unavailable
           content:
             application/problem+json:
               schema:

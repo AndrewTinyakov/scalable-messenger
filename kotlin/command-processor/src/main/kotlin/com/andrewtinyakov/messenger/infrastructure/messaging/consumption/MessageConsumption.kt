@@ -25,6 +25,11 @@ internal fun consumeMessage(
                 if (error !is Exception) {
                     throw error
                 }
+                val condition = error.dependencyCondition()
+                if (condition != null) {
+                    metrics.commandConsumed(kind, CommandConsumptionOutcome.of(condition))
+                    throw error as? CommandDependencyFailure ?: CommandDependencyFailure(condition, error)
+                }
                 val permanent = error is IllegalArgumentException || error is JacksonException
                 val outcome = if (permanent) {
                     CommandConsumptionOutcome.PERMANENT_FAILURE

@@ -45,6 +45,8 @@ let summaryRequests: (() => void)[]
 let summaryBatches: string[][]
 let failSummaries: number
 let summaryFailureStatus: number
+let summaryRetryAfter: string | null
+let summaryAttemptsAt: number[]
 let summarySequence: string
 let pagedDirectory: boolean
 let chatRequests: ((value: Response) => void)[]
@@ -173,6 +175,8 @@ beforeEach(() => {
   summaryBatches = []
   failSummaries = 0
   summaryFailureStatus = 503
+  summaryRetryAfter = null
+  summaryAttemptsAt = []
   summarySequence = group.lastSequence
   pagedDirectory = false
   chatRequests = []
@@ -369,9 +373,16 @@ beforeEach(() => {
       })
     }
     if (path.endsWith('/chats/summaries')) {
+      summaryAttemptsAt.push(Date.now())
       if (failSummaries > 0) {
         failSummaries -= 1
-        return Response.json({ message: 'Unavailable' }, { status: summaryFailureStatus })
+        return Response.json(
+          { message: 'Unavailable' },
+          {
+            status: summaryFailureStatus,
+            headers: summaryRetryAfter ? { 'Retry-After': summaryRetryAfter } : {},
+          },
+        )
       }
       const { chatIds } = JSON.parse(String(options?.body)) as { chatIds: string[] }
       summaryBatches.push(chatIds)
@@ -1384,6 +1395,35 @@ describe('messenger request coordination', () => {
       await vi.advanceTimersByTimeAsync(20000)
     })
     expect(failSummaries).toBe(4)
+  })
+
+  it('holds repair retries and new repairs until a long Retry-After passes', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    failSummaries = 1
+    summaryFailureStatus = 429
+    summaryRetryAfter = '60'
+    lastSummary = edited
+    await act(async () => {
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(summaryAttemptsAt).toHaveLength(1)
+    const limitedAt = summaryAttemptsAt[0]
+    await act(async () => {
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(limitedAt + 59999 - Date.now())
+    })
+    expect(summaryAttemptsAt).toHaveLength(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(summaryAttemptsAt).toEqual([limitedAt, limitedAt + 60000])
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage).toEqual(edited)
   })
 
   it('retries a failed repair without another socket event', async () => {

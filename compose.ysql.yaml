@@ -9,6 +9,20 @@ x-ysql: &ysql
   MESSENGER_BUCKETS_ENABLED: 'true'
 
 services:
+  postgres: !reset null
+  pgbouncer: !reset null
+  postgres-observability-init: !reset null
+  postgres-exporter: !reset null
+  postgres-replication-init: !reset null
+  postgres-replica-1: !reset null
+  postgres-replica-2: !reset null
+  grafana:
+    volumes:
+      - ./deploy/grafana/yugabyte:/var/lib/grafana/dashboards/engine:ro
+  prometheus:
+    networks: [ysql-metrics]
+    volumes:
+      - ./deploy/yugabyte/prometheus:/etc/prometheus/database:ro
   ysql-storage:
     image: redis:7.4-alpine
     network_mode: none
@@ -20,7 +34,7 @@ services:
     depends_on:
       ysql-storage: { condition: service_completed_successfully }
     image: yugabytedb/yugabyte:2026.1.3.2-b1
-    networks: [data]
+    networks: [data, ysql-metrics]
     command: bin/yugabyted start --background=false --base_dir=/home/yugabyte/var --tserver_flags=yb_enable_read_committed_isolation=true
     volumes:
       - ysql-data:/home/yugabyte/var
@@ -58,5 +72,9 @@ services:
     depends_on: !override
       ysql-init: { condition: service_completed_successfully }
       redis-cluster-init: { condition: service_completed_successfully }
+networks:
+  ysql-metrics:
+    internal: true
+
 volumes:
   ysql-data:

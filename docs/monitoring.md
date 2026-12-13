@@ -4,7 +4,8 @@ Start monitoring in the application's Compose project, with the same project and
 
 ```sh
 npm ci
-docker compose up -d monitoring-access cadvisor redis-exporter postgres-exporter nginx-exporter-api nginx-exporter-ws
+docker compose up -d monitoring-access cadvisor redis-exporter nginx-exporter-api nginx-exporter-ws
+if docker compose config --services | grep -qx postgres-exporter; then docker compose up -d postgres-exporter; fi
 set -a; . ./.env; set +a
 npm run monitoring:check
 ```
@@ -16,6 +17,14 @@ For a named deployment, pass the check that project's Prometheus and Grafana URL
 Start from the Messenger overview dashboard over the incident range. A blank percentile or zero errors can mean a missing scrape, so check scrape health and volume first. Keep user, chat, session, connection and request IDs out of metric labels. [Scrape topology checks](../tests/monitoring/topology.test.mjs)
 
 On Docker Desktop, cAdvisor measures the Linux VM, including other Compose projects.
+
+## YugabyteDB
+
+Keep `COMPOSE_FILE` set for both Compose and `npm run monitoring:check`. The local YSQL overlays select the Messenger YugabyteDB dashboard, native scrapes and alerts. The shared Database dashboard still covers jOOQ calls, transaction phases and Hikari pools. PostgreSQL deployments retain their exporter and Messenger PostgreSQL dashboard.
+
+Prometheus reads the master on port 7000, tablet server on 9000 and YSQL on 13000 over a private network. One node has three targets and three nodes have nine. For an external cluster, supply `MESSENGER_YSQL_METRICS_TARGETS` and `MESSENGER_YSQL_METRICS_MINIMUM` as host paths if the [target names](../deploy/yugabyte/cluster/targets.yaml) or [target count](../deploy/yugabyte/cluster/minimum.yaml) differ. Restrict the native ports to trusted monitoring clients.
+
+Compare statement latency with tablet read and write rates and pool wait time. An increase in storage requests per page can exhaust the API pool even on one node. A missing scrape or an idle interval can leave a duration panel blank. Check the component health panel first.
 
 ## PostgreSQL
 

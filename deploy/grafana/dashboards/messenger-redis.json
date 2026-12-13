@@ -74,6 +74,12 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false
+    },
+    {
+      "title": "Database engine",
+      "url": "/d/messenger-engine",
+      "type": "link",
+      "keepTime": true
     }
   ],
   "templating": {
@@ -848,7 +854,7 @@
     {
       "id": 18,
       "title": "Client command errors per second",
-      "description": "Lettuce observations that ended in an error, by service, command and exception class. Timeouts and connection failures appear here; the session cache then falls back to PostgreSQL.",
+      "description": "Lettuce observations that ended in an error, by service, command and exception class. Timeouts and connection failures appear here; the session cache then falls back to the primary database.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -908,7 +914,7 @@
     {
       "id": 34,
       "title": "Session validations by cache outcome",
-      "description": "Session validations the API served from Redis (hit), from its own PostgreSQL read (miss) or from another validation's in-flight PostgreSQL read (coalesced). Joined then read PostgreSQL counts coalesced validations that stopped waiting for the shared read.",
+      "description": "Session validations the API served from Redis (hit), from its own primary read (miss) or from another validation's in-flight primary read (coalesced). Joined then read the primary database counts coalesced validations that stopped waiting for the shared read.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -953,7 +959,7 @@
         },
         {
           "expr": "sum(rate(messenger_auth_session_cache_join_timeouts_total{job=\"api\"}[$__rate_interval]))",
-          "legendFormat": "joined then read PostgreSQL",
+          "legendFormat": "joined then read the primary database",
           "refId": "B",
           "instant": false,
           "range": true
@@ -1011,7 +1017,7 @@
     {
       "id": 36,
       "title": "Session cache Redis failures by operation",
-      "description": "Session cache Redis operations that failed or exceeded MESSENGER_SESSION_CACHE_REDIS_TIMEOUT. Lookup and fill failures fall back to PostgreSQL; fence failures roll back the revocation.",
+      "description": "Session cache Redis operations that failed or exceeded MESSENGER_SESSION_CACHE_REDIS_TIMEOUT. Lookup and fill failures fall back to the primary database; fence failures roll back the revocation.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -1059,7 +1065,7 @@
     {
       "id": 37,
       "title": "Session cache circuit breaker",
-      "description": "Breaker openings and operations skipped while open, per interval. Skipped validations read PostgreSQL. Revocation fences never consult the breaker.",
+      "description": "Breaker openings and operations skipped while open, per interval. Skipped validations read the primary database. Revocation fences never consult the breaker.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",

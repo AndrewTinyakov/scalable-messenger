@@ -6,6 +6,11 @@ global:
 
 rule_files:
   - /etc/prometheus/alerts.yaml
+  - /etc/prometheus/database/rules.yaml
+  - /etc/prometheus/database/minimum.yaml
+
+scrape_config_files:
+  - /etc/prometheus/database/scrape.yaml
 
 alerting:
   alertmanagers:
@@ -61,7 +66,7 @@ scrape_configs:
   - job_name: rabbitmq-queues
     metrics_path: /metrics/detailed
     params:
-      queue: ['^messenger\.send\.(0|1|2|3|dead)$']
+      queue: ['^messenger\.send\.([0-9]+|dead)$']
       family: [queue_coarse_metrics, queue_metrics, queue_delivery_metrics]
     static_configs:
       - targets: [rabbitmq-1:15692, rabbitmq-2:15692, rabbitmq-3:15692]
@@ -83,10 +88,6 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: redis-exporter:9121
-
-  - job_name: postgres
-    static_configs:
-      - targets: [postgres-exporter:9187]
 
   - job_name: ingress
     static_configs:

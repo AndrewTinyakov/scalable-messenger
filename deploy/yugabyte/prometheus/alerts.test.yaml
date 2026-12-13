@@ -1,0 +1,87 @@
+rule_files:
+  - rules.yaml
+  - minimum.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: A failed tablet server heartbeat raises an alert after two minutes
+    interval: 1m
+    input_series:
+      - series: 'num_tablet_servers_dead{job="yugabyte",instance="ysql:7000"}'
+        values: '0 1 1 1 0'
+    alert_rule_test:
+      - alertname: MessengerYugabyteTabletServerDown
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: MessengerYugabyteTabletServerDown
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: YugabyteDB reports an unavailable tablet server
+              description: Check tablet server heartbeats, node health and replication before moving traffic.
+      - alertname: MessengerYugabyteTabletServerDown
+        eval_time: 4m
+        exp_alerts: []
+  - name: Missing metrics remain distinct from zero active work
+    interval: 1m
+    input_series:
+      - series: 'num_tablet_servers_live{job="yugabyte"}'
+        values: '1x5'
+      - series: 'up{job="yugabyte",component="tserver",instance="ysql:9000"}'
+        values: '1x5'
+      - series: 'up{job="yugabyte",component="tserver",instance="ysql-2:9000"}'
+        values: '1x5'
+      - series: 'handler_latency_yb_tserver_TabletServerService_Read_count{job="yugabyte",instance="ysql:9000"}'
+        values: '0x5'
+      - series: 'handler_latency_yb_tserver_TabletServerService_Read_count{job="yugabyte",instance="ysql-2:9000"}'
+        values: '_ _ _ 0 0'
+    alert_rule_test:
+      - alertname: MessengerYugabyteMetricsMissing
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: yugabyte
+              instance: ysql-2:9000
+              component: tserver
+            exp_annotations:
+              summary: YugabyteDB metrics are missing
+              description: Check the master, tablet server and YSQL targets and their metric filters.
+      - alertname: MessengerYugabyteMetricsMissing
+        eval_time: 4m
+        exp_alerts: []
+  - name: A healthy YSQL endpoint must report both connections and select counts
+    interval: 1m
+    input_series:
+      - series: 'num_tablet_servers_live{job="yugabyte"}'
+        values: '2x5'
+      - series: 'up{job="yugabyte",component="ysql",instance="a:13000"}'
+        values: '1x5'
+      - series: 'up{job="yugabyte",component="ysql",instance="b:13000"}'
+        values: '1x5'
+      - series: 'yb_ysqlserver_connection_total{job="yugabyte",instance="a:13000"}'
+        values: '_ _ _ 0 0'
+      - series: 'handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_count{job="yugabyte",instance="a:13000"}'
+        values: '0x5'
+      - series: 'yb_ysqlserver_connection_total{job="yugabyte",instance="b:13000"}'
+        values: '0x5'
+      - series: 'handler_latency_yb_ysqlserver_SQLProcessor_SelectStmt_count{job="yugabyte",instance="b:13000"}'
+        values: '_ _ _ 0 0'
+    alert_rule_test:
+      - alertname: MessengerYugabyteMetricsMissing
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {severity: warning, job: yugabyte, component: ysql, instance: "a:13000"}
+            exp_annotations:
+              summary: YugabyteDB metrics are missing
+              description: Check the master, tablet server and YSQL targets and their metric filters.
+          - exp_labels: {severity: warning, job: yugabyte, component: ysql, instance: "b:13000"}
+            exp_annotations:
+              summary: YugabyteDB metrics are missing
+              description: Check the master, tablet server and YSQL targets and their metric filters.
+      - alertname: MessengerYugabyteMetricsMissing
+        eval_time: 4m
+        exp_alerts: []

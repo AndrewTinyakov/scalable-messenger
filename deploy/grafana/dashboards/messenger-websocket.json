@@ -2349,6 +2349,12 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false
+    },
+    {
+      "title": "Database engine",
+      "url": "/d/messenger-engine",
+      "type": "link",
+      "keepTime": true
     }
   ],
   "description": "Operational triage for the local Messenger deployment. Scrape coverage, workload and timing boundaries are distinct signals."

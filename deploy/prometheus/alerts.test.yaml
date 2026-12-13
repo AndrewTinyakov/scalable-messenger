@@ -1,5 +1,7 @@
 rule_files:
   - alerts.yaml
+  - database/minimum.yaml
+  - database/rules.yaml
 
 evaluation_interval: 1m
 
@@ -88,7 +90,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: Over 5 percent of processed send commands waited longer than 30 seconds
-              description: Check send queue depth, processor throughput, and PostgreSQL contention.
+              description: Check send queue depth, processor throughput, and database contention.
 
   - interval: 1m
     input_series:
@@ -496,7 +498,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: API Redis commands exceed 100 milliseconds at p99
-              description: The session cache operation budget defaults to 250 milliseconds, and timed-out lookups fall back to PostgreSQL. Compare server command latency, Redis CPU and API instance load on the Redis dashboard.
+              description: The session cache operation budget defaults to 250 milliseconds, and timed-out lookups fall back to the database. Compare server command latency, Redis CPU and API instance load on the Redis dashboard.
 
   - name: Slow API Redis commands below the traffic floor stay quiet
     interval: 1m
@@ -531,7 +533,7 @@ tests:
               instance: api-1:8080
             exp_annotations:
               summary: The session cache circuit breaker opened on api-1:8080
-              description: Consecutive session cache Redis operations failed, so api-1:8080 validates sessions against PostgreSQL until a probe succeeds. Check session cache Redis failures and client command latency on the Redis dashboard, and PostgreSQL load from the extra validations.
+              description: Consecutive session cache Redis operations failed, so api-1:8080 validates sessions against the database until a probe succeeds. Check session cache Redis failures and client command latency on the Redis dashboard, and database load from the extra validations.
       - eval_time: 10m
         alertname: MessengerSessionCacheBreakerOpened
         exp_alerts: []
@@ -557,7 +559,7 @@ tests:
               severity: critical
             exp_annotations:
               summary: Command consumers have held deliveries for a dependency outage for over two minutes
-              description: Sends wait in their queues without spending delivery attempts. Check PostgreSQL availability, the processor's connection pool and the paused consumers panel on the backend dashboard.
+              description: Sends wait in their queues without spending delivery attempts. Check database availability, the processor's connection pool and the paused consumers panel on the backend dashboard.
       - eval_time: 9m
         alertname: MessengerCommandConsumersPaused
         exp_alerts: []

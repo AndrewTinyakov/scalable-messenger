@@ -123,7 +123,8 @@ class Verification {
     if (!message || message.sequence !== record.saved.sequence) return false;
     if (mutation?.kind === 'edit') {
       if (message.body === mutation.body && message.messageVersion === mutation.version) return true;
-      return mutation.status === 'uncertain' && message.body === record.body && message.messageVersion === mutation.before.version;
+      const previousBody = mutation.before.body ?? (mutation.before.version === record.saved.messageVersion ? record.body : undefined);
+      return mutation.status === 'uncertain' && message.body === previousBody && message.messageVersion === mutation.before.version;
     }
     return message.body === record.body;
   }

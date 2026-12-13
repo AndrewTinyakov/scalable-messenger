@@ -533,3 +533,26 @@ test('only a scheduled app close can interrupt login without failing the gate', 
   await state.dispatch(action, performance.now());
   assert.equal(state.failedActions, 1);
 });
+
+test('a missing send on a busy shard never redirects an edit or deletion to the latest message', async () => {
+  const { state, chat, device } = fixture();
+  state.shard = { index: 0, count: 2 };
+  const latest = { id: ulid(), chatId: chat, messageVersion: '2', body: 'previous edit' };
+  device.view(chat).messages = [latest];
+  const reference = { send: 42 };
+  for (const type of ['edit', 'deleteSelf', 'deleteEveryone', 'readers']) {
+    await assert.rejects(state.reference({ type, reference }, device, chat), { code: 'unresolvedReference' });
+  }
+  assert.equal(await state.reference({ type: 'send', reference }, device, chat), latest);
+});
+
+test('an uncertain second edit accepts only the exact previous or requested revision', async () => {
+  for (const [body, version, mismatches] of [['previous edit', '2', 0], ['fixture body', '2', 2], ['previous edit', '3', 2], ['next edit', '3', 0]]) {
+    const { state, chat, device, user } = fixture(async () => ({ messages: [{ id: record.saved.id, chatId: chat,
+      senderId: user, sequence: '1', messageVersion: version, body }] }));
+    const record = track(state, device, chat, '1');
+    state.mutations.set(record.saved.id, { kind: 'edit', device, status: 'uncertain', body: 'next edit', version: '3',
+      before: { body: 'previous edit', version: '2' } });
+    assert.equal((await state.verify()).durableMismatches, mismatches);
+  }
+});

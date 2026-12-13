@@ -10,6 +10,22 @@ x-ysql: &ysql
   MESSENGER_BUCKETS_ENABLED: 'true'
 
 services:
+  postgres: !reset null
+  pgbouncer: !reset null
+  postgres-observability-init: !reset null
+  postgres-exporter: !reset null
+  postgres-replication-init: !reset null
+  postgres-replica-1: !reset null
+  postgres-replica-2: !reset null
+  grafana:
+    volumes:
+      - ./deploy/grafana/yugabyte:/var/lib/grafana/dashboards/engine:ro
+  prometheus:
+    networks: [cluster]
+    volumes:
+      - ./deploy/yugabyte/prometheus:/etc/prometheus/database:ro
+      - ${MESSENGER_YSQL_METRICS_TARGETS:-./deploy/yugabyte/cluster/targets.yaml}:/etc/prometheus/database/targets.yaml:ro
+      - ${MESSENGER_YSQL_METRICS_MINIMUM:-./deploy/yugabyte/cluster/minimum.yaml}:/etc/prometheus/database/minimum.yaml:ro
   api-1:
     environment: *ysql
     networks:

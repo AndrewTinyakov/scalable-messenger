@@ -1,0 +1,23 @@
+scrape_configs:
+  - job_name: yugabyte
+    metrics_path: /prometheus-metrics
+    honor_timestamps: false
+    file_sd_configs:
+      - files: [/etc/prometheus/database/targets.yaml]
+    relabel_configs:
+      - source_labels: [component]
+        regex: master
+        target_label: __param_metrics
+        replacement: num_tablet_servers_live,num_tablet_servers_dead
+      - source_labels: [component]
+        regex: tserver
+        target_label: __param_metrics
+        replacement: handler_latency_yb_tserver_TabletServerService_Read,handler_latency_yb_tserver_TabletServerService_Write
+      - source_labels: [component]
+        regex: ysql
+        target_label: __param_metrics
+        replacement: yb_ysqlserver_connection_total,yb_ysqlserver_active_connection_total,handler_latency_yb_ysqlserver_SQLProcessor
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'num_tablet_servers_(live|dead)|yb_ysqlserver_(active_)?connection_total|handler_latency_yb_(tserver_TabletServerService_(Read|Write)|ysqlserver_SQLProcessor_((Select|Insert|Update|Delete|Commit|Rollback)Stmt|SingleShardTransactions|Transactions))_(sum|count)'
+        action: keep

@@ -50,10 +50,6 @@ groups:
         labels:
           job: redis
       - record: messenger:minimum_scrape_targets
-        expr: vector(1)
-        labels:
-          job: postgres
-      - record: messenger:minimum_scrape_targets
         expr: vector(2)
         labels:
           job: ingress
@@ -75,7 +71,7 @@ groups:
   - name: messenger-availability
     rules:
       - alert: MessengerTargetDown
-        expr: up{job=~"api|command-processor|outbox-publisher|ws|rabbitmq|rabbitmq-queues|redis|postgres|ingress|alertmanager|containers"} == 0
+        expr: up{job=~"api|command-processor|outbox-publisher|ws|rabbitmq|rabbitmq-queues|redis|postgres|yugabyte|ingress|alertmanager|containers"} == 0
         for: 2m
         labels:
           severity: critical
@@ -205,13 +201,13 @@ groups:
           description: Inspect malformed or exhausted commands and the terminal rejection path.
 
       - alert: MessengerSendQueueBacklog
-        expr: sum(max by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~"messenger.send.[0-3]"})) > 1000
+        expr: sum(max by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~"messenger[.]send[.][0-9]+"})) > 1000
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: Send command queues have more than 1000 ready messages
-          description: Check processor throughput, consumers, and PostgreSQL latency.
+          description: Check processor throughput, consumers, and database latency.
 
       - alert: MessengerSendQueueDelay
         expr: (sum(rate(messenger_command_queue_delay_seconds_count[5m])) - sum(rate(messenger_command_queue_delay_seconds_bucket{le="30.0"}[5m]))) / clamp_min(sum(rate(messenger_command_queue_delay_seconds_count[5m])), 0.000001) > 0.05
@@ -220,10 +216,10 @@ groups:
           severity: warning
         annotations:
           summary: Over 5 percent of processed send commands waited longer than 30 seconds
-          description: Check send queue depth, processor throughput, and PostgreSQL contention.
+          description: Check send queue depth, processor throughput, and database contention.
 
       - alert: MessengerSendQueueUnackedHigh
-        expr: sum(max by (queue) (rabbitmq_detailed_queue_messages_unacked{queue=~"messenger.send.[0-3]"})) > 100
+        expr: sum(max by (queue) (rabbitmq_detailed_queue_messages_unacked{queue=~"messenger[.]send[.][0-9]+"})) > 100
         for: 10m
         labels:
           severity: warning
@@ -232,7 +228,7 @@ groups:
           description: Check slow transactions and consumer prefetch across replicas.
 
       - alert: MessengerSendQueueNoConsumer
-        expr: max by (queue) (rabbitmq_detailed_queue_consumers{queue=~"messenger.send.[0-3]"}) == 0 and on (queue) max by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~"messenger.send.[0-3]"}) > 0
+        expr: max by (queue) (rabbitmq_detailed_queue_consumers{queue=~"messenger[.]send[.][0-9]+"}) == 0 and on (queue) max by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~"messenger[.]send[.][0-9]+"}) > 0
         for: 2m
         labels:
           severity: critical
@@ -247,7 +243,7 @@ groups:
           severity: critical
         annotations:
           summary: Command consumers have held deliveries for a dependency outage for over two minutes
-          description: Sends wait in their queues without spending delivery attempts. Check PostgreSQL availability, the processor's connection pool and the paused consumers panel on the backend dashboard.
+          description: Sends wait in their queues without spending delivery attempts. Check database availability, the processor's connection pool and the paused consumers panel on the backend dashboard.
 
       - alert: MessengerOutboxOldestEvent
         expr: max(messenger_outbox_oldest_age_seconds) > 60
@@ -286,15 +282,6 @@ groups:
 
   - name: messenger-infrastructure
     rules:
-      - alert: MessengerPostgresUnavailable
-        expr: pg_up == 0
-        for: 1m
-        labels:
-          severity: critical
-        annotations:
-          summary: PostgreSQL exporter cannot connect to the database
-          description: Check PostgreSQL and the exporter credentials.
-
       - alert: MessengerRabbitAlarm
         expr: rabbitmq_alarms_memory_used_watermark > 0 or rabbitmq_alarms_free_disk_space_watermark > 0
         for: 1m
@@ -322,15 +309,6 @@ groups:
           summary: An NGINX exporter cannot reach its proxy
           description: Check the corresponding proxy container.
 
-      - alert: MessengerPostgresConnectionsHigh
-        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: PostgreSQL connections exceed 80 percent of max_connections
-          description: Check Hikari pool sizes and connection leaks across all replicas.
-
       - alert: MessengerJdbcPoolPending
         expr: hikaricp_connections_pending{job=~"api|command-processor|outbox-publisher"} > 0
         for: 5m
@@ -347,15 +325,6 @@ groups:
         annotations:
           summary: Database timing observations are being lost
           description: Inspect the database recorder on {{ $labels.instance }}. Application work continues, but timing and operation counts may be incomplete.
-
-      - alert: MessengerPostgresLockWait
-        expr: messenger_postgres_activity_oldest_lock_query_age_seconds > 5
-        for: 2m
-        labels:
-          severity: warning
-        annotations:
-          summary: PostgreSQL queries are persistently waiting for locks
-          description: Check transaction age, chat contention and the database wait panels. Query age includes time before the lock wait.
 
   - name: messenger-redis
     rules:
@@ -455,7 +424,7 @@ groups:
           severity: warning
         annotations:
           summary: API Redis commands exceed 100 milliseconds at p99
-          description: The session cache operation budget defaults to 250 milliseconds, and timed-out lookups fall back to PostgreSQL. Compare server command latency, Redis CPU and API instance load on the Redis dashboard.
+          description: The session cache operation budget defaults to 250 milliseconds, and timed-out lookups fall back to the database. Compare server command latency, Redis CPU and API instance load on the Redis dashboard.
 
       - alert: MessengerSessionCacheBreakerOpened
         expr: sum by (instance) (increase(messenger_auth_session_cache_breaker_opened_total{job="api"}[5m])) > 0
@@ -463,7 +432,7 @@ groups:
           severity: warning
         annotations:
           summary: The session cache circuit breaker opened on {{ $labels.instance }}
-          description: Consecutive session cache Redis operations failed, so {{ $labels.instance }} validates sessions against PostgreSQL until a probe succeeds. Check session cache Redis failures and client command latency on the Redis dashboard, and PostgreSQL load from the extra validations.
+          description: Consecutive session cache Redis operations failed, so {{ $labels.instance }} validates sessions against the database until a probe succeeds. Check session cache Redis failures and client command latency on the Redis dashboard, and database load from the extra validations.
 
   - name: messenger-telemetry
     rules:

@@ -51,7 +51,7 @@ class JooqVisibleHistoryRepository(
         } else {
             descendingSpans(chatId, userId)
         }
-        val visible = visibleRows(chatId, userId, ascending, limit)
+        val visible = visibleRows(chatId, ascending, limit)
         val reply = MESSAGES.`as`("reply")
         val rows = db.withRecursive(snapshot, spans)
             .select(
@@ -219,7 +219,6 @@ class JooqVisibleHistoryRepository(
 
     private fun visibleRows(
         chatId: ChatId,
-        userId: UserId,
         ascending: Boolean,
         limit: Int,
     ): Table<*> {
@@ -236,7 +235,6 @@ class JooqVisibleHistoryRepository(
                     MESSAGES.CHAT_ID.eq(chatId.value),
                     MESSAGES.SEQUENCE.gt(SPAN_LO),
                     MESSAGES.SEQUENCE.le(SPAN_HI),
-                    visibleMessage(chatId, userId, MESSAGES.SEQUENCE),
                 )
                 .orderBy(order)
                 .limit(limit + 1),

@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import { WebSocketServer } from 'ws';
 import { Device } from './device.mjs';
-import { Measurements } from './transport.mjs';
+import { Measurements, Socket } from './transport.mjs';
 
 async function withPeer(acknowledge, work, onClosing) {
   const sockets = new Set();
@@ -169,4 +169,26 @@ test('a watch retry from a replaced socket never reaches the replacement', { tim
     assert.equal(device.watchRetries, 0);
     await device.close();
   });
+});
+
+test('upgrade diagnostics distinguish HTTP rejection from a reset without recording the ticket', async t => {
+  const server = http.createServer();
+  server.on('upgrade', (request, socket) => {
+    if (request.url === '/reset') return socket.destroy();
+    socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const metrics = new Measurements();
+  const controller = new AbortController();
+  for (const path of ['/reset', '/reject']) {
+    const options = { ws: 'ws://127.0.0.1:' + server.address().port + path, origin: 'http://localhost' };
+    const peer = new Socket({ options, controller, metrics, request: async () => ({ token: 'private-ticket' }) }, {}, () => {});
+    await assert.rejects(peer.open(), { code: 'upgradeFailed' });
+    await peer.close();
+  }
+  assert.equal(metrics.counts['socket.upgrade.ECONNRESET'], 1);
+  assert.equal(metrics.counts['socket.upgrade.http503'], 1);
+  assert.doesNotMatch(JSON.stringify(metrics.report()), /private-ticket/);
 });

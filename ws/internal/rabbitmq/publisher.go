@@ -50,6 +50,7 @@ type Publisher struct {
 	metrics        atomic.Pointer[monitoring.Metrics]
 	urls           []string
 	nextURL        int
+	reconnect      *reconnectGate
 	workers        []*publishWorker
 	confirmTimeout time.Duration
 	itemLimit      int
@@ -78,7 +79,7 @@ func New(urls []string, concurrency int, confirmTimeout time.Duration) (*Publish
 		byteLimit = concurrency * maxPublishBodyBytes
 	}
 	p := &Publisher{
-		urls: append([]string(nil), urls...), confirmTimeout: confirmTimeout,
+		urls: append([]string(nil), urls...), reconnect: newReconnectGate(), confirmTimeout: confirmTimeout,
 		itemLimit: concurrency, byteLimit: byteLimit, capacity: make(chan struct{}), ctx: ctx, cancel: cancel,
 	}
 	setupCtx, stop := context.WithTimeout(ctx, confirmTimeout)
@@ -241,9 +242,20 @@ func (p *Publisher) Close() error {
 }
 
 func (p *Publisher) SetMetrics(metrics *monitoring.Metrics) { p.metrics.Store(metrics) }
-func (p *Publisher) recordBroker(result string) {
+
+type brokerEvent string
+
+const (
+	brokerConnectAttempt  brokerEvent = "rabbit_connect_attempt"
+	brokerConnected       brokerEvent = "rabbit_connected"
+	brokerConnectFailed   brokerEvent = "rabbit_connect_failed"
+	brokerConnectDeferred brokerEvent = "rabbit_connect_deferred"
+	brokerChannelFailed   brokerEvent = "rabbit_channel_failed"
+)
+
+func (p *Publisher) recordBroker(event brokerEvent) {
 	if metrics := p.metrics.Load(); metrics != nil {
-		metrics.BrokerEvents.WithLabelValues(result).Inc()
+		metrics.BrokerEvents.WithLabelValues(string(event)).Inc()
 	}
 }
 

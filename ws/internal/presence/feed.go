@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"messenger/ws/internal/backoff"
 	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/redisroom"
 	"messenger/ws/internal/roomname"
@@ -63,20 +64,24 @@ func (h *Hub) forgetLocked(s *subject) {
 	}
 }
 
+var feedRetry = backoff.Policy{Initial: 100 * time.Millisecond, Max: 5 * time.Second, Spread: 0.5}
+
 func (h *Hub) listen(ctx context.Context, b *bucket) {
-	backoff := 100 * time.Millisecond
+	failures := 0
 	for subscribed := false; ctx.Err() == nil; {
 		feed, err := h.store.SubscribePresence(ctx, b.id)
 		if err != nil {
+			retry := time.NewTimer(feedRetry.Delay(failures, h.random))
 			select {
 			case <-ctx.Done():
+				retry.Stop()
 				return
-			case <-time.After(backoff):
+			case <-retry.C:
 			}
-			backoff = min(2*backoff, 5*time.Second)
+			failures++
 			continue
 		}
-		backoff = 100 * time.Millisecond
+		failures = 0
 		h.markBucketLive(b)
 		if subscribed {
 			h.reloadBucketSnapshot(ctx, b)

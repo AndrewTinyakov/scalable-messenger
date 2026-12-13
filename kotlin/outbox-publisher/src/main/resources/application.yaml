@@ -54,12 +54,16 @@ messenger:
     batch-bytes: 33554432
     publish-timeout-ms: 1000
     listen-timeout: 5s
+    retry-delay: 2s
+    max-retry-delay: 30s
+    retry-jitter: 0.2
 management:
   metrics:
     distribution:
       slo:
         hikaricp.connections.acquire: 1ms,5ms,10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s,10s
         hikaricp.connections.usage: 1ms,5ms,10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s,10s
+        lettuce.command.completion: 500us,1ms,2500us,5ms,10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms
       percentiles-histogram:
         messenger.outbox.batch: true
   endpoints:

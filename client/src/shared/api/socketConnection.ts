@@ -1,6 +1,6 @@
 import { isNetworkOnline, subscribeNetwork } from '../lib/network'
-import { reconnectDelay } from '../lib/reconnect'
-import { ApiError } from './http'
+import { reconnectDelay, timerDelay } from '../lib/retry'
+import { ApiError, earliestRetryAt } from './http'
 import {
   COMMAND_ERRORS_OFFER,
   decodeSocketEvent,
@@ -19,21 +19,37 @@ export interface SocketConnectionOptions {
   onEvent(event: SocketEvent, socket: WebSocket): void
   onClose(): void
   onSessionRevoked(): void
+  settleDelay?(): number
+  random?(): number
 }
 
 export type SocketConnection = (() => void) & { retryNow(): void }
 
+type ConnectCause = 'scheduledRetry' | 'immediate'
+
 type ConnectionLifecycle =
   | { phase: 'idle' | 'offline' | 'revoked' | 'disposed' }
-  | { phase: 'ticket'; controller: AbortController }
+  | { phase: 'ticket'; cause: ConnectCause; controller: AbortController }
   | { phase: 'waiting'; timer: ReturnType<typeof setTimeout> }
-  | { phase: 'handshake'; socket: WebSocket; timer: ReturnType<typeof setTimeout> }
+  | {
+      phase: 'handshake'
+      cause: ConnectCause
+      socket: WebSocket
+      timer: ReturnType<typeof setTimeout>
+    }
+  | {
+      phase: 'settling'
+      socket: WebSocket
+      timer: ReturnType<typeof setTimeout>
+      frames: SocketEvent[]
+    }
   | { phase: 'connected'; socket: WebSocket; timer: ReturnType<typeof setTimeout> }
 
 export function connectSocket(options: SocketConnectionOptions): SocketConnection {
   let lifecycle: ConnectionLifecycle = { phase: 'idle' }
   let ticket: { token: string; expiresAt: number } | null = null
   let attempts = 0
+  let ticketRetryAt = 0
 
   function transition(next: ConnectionLifecycle): void {
     if ('timer' in lifecycle) clearTimeout(lifecycle.timer)
@@ -55,20 +71,30 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
     )
       return
     options.onState('offline')
-    const delay = reconnectDelay(++attempts)
+    const delay = Math.max(reconnectDelay(++attempts, options.random), ticketRetryAt - Date.now())
     options.onRetryScheduled?.(Date.now() + delay)
     transition({
       phase: 'waiting',
       timer: setTimeout(() => {
         transition({ phase: 'idle' })
-        void connect()
-      }, delay),
+        if (Date.now() < ticketRetryAt) retry()
+        else void connect('scheduledRetry')
+      }, timerDelay(delay)),
     })
   }
 
-  async function connect(): Promise<void> {
+  function connectNow(): void {
+    transition({ phase: 'idle' })
+    void connect('immediate')
+  }
+
+  async function connect(cause: ConnectCause): Promise<void> {
     if (!['idle', 'offline'].includes(lifecycle.phase) || !isNetworkOnline()) return
-    const request: ConnectionLifecycle = { phase: 'ticket', controller: new AbortController() }
+    const request: ConnectionLifecycle = {
+      phase: 'ticket',
+      cause,
+      controller: new AbortController(),
+    }
     transition(request)
     options.onState('connecting')
     try {
@@ -77,6 +103,7 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
           ? await options.ticket(request.controller.signal)
           : ticket
       if (lifecycle !== request || !isNetworkOnline()) return
+      ticketRetryAt = 0
       ticket = freshTicket
       const active = new WebSocket(options.url, [
         SEND_BATCH_PROTOCOL,
@@ -84,12 +111,10 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
         COMMAND_ERRORS_OFFER,
         `messenger-ticket.${ticket.token}`,
       ])
-      const owned = () =>
-        (lifecycle.phase === 'handshake' || lifecycle.phase === 'connected') &&
-        lifecycle.socket === active
+      const owned = () => 'socket' in lifecycle && lifecycle.socket === active
       const closed = (sessionRejected = false) => {
         if (!owned()) return
-        const opened = lifecycle.phase === 'connected'
+        const opened = lifecycle.phase !== 'handshake'
         transition({ phase: 'idle' })
         options.onClose()
         if (sessionRejected || !opened) ticket = null
@@ -97,14 +122,14 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
       }
       transition({
         phase: 'handshake',
+        cause: request.cause,
         socket: active,
         timer: setTimeout(() => {
           closed()
           active.close()
         }, 15000),
       })
-      active.onopen = () => {
-        if (!owned()) return
+      const announce = (frames: SocketEvent[]) => {
         transition({
           phase: 'connected',
           socket: active,
@@ -114,11 +139,32 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
         })
         options.onState('connected')
         options.onOpen(active)
+        for (const frame of frames) if (owned()) options.onEvent(frame, active)
+      }
+      active.onopen = () => {
+        if (!owned()) return
+        const delay =
+          lifecycle.phase === 'handshake' && lifecycle.cause === 'scheduledRetry'
+            ? (options.settleDelay?.() ?? 0)
+            : 0
+        if (delay <= 0) {
+          announce([])
+          return
+        }
+        const frames: SocketEvent[] = []
+        transition({
+          phase: 'settling',
+          socket: active,
+          frames,
+          timer: setTimeout(() => announce(frames), delay),
+        })
       }
       active.onmessage = (event: MessageEvent<unknown>) => {
         if (!owned()) return
         const frame = decodeSocketEvent(event.data)
-        if (frame) options.onEvent(frame, active)
+        if (!frame) return
+        if (lifecycle.phase === 'settling') lifecycle.frames.push(frame)
+        else options.onEvent(frame, active)
       }
       active.onclose = (event: CloseEvent) => {
         closed(event.code === 4003)
@@ -129,14 +175,19 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
     } catch (error) {
       if (lifecycle !== request) return
       if (error instanceof ApiError && error.status === 401) revokeSession()
-      else retry()
+      else {
+        ticketRetryAt = earliestRetryAt(error)
+        retry()
+      }
     }
   }
 
   const unsubscribe = subscribeNetwork(() => {
     if (lifecycle.phase === 'disposed' || lifecycle.phase === 'revoked') return
     if (isNetworkOnline()) {
-      if (lifecycle.phase === 'idle' || lifecycle.phase === 'offline') retry()
+      if (lifecycle.phase !== 'idle' && lifecycle.phase !== 'offline') return
+      if (ticketRetryAt > Date.now()) retry()
+      else connectNow()
       return
     }
     if (lifecycle.phase === 'ticket') lifecycle.controller.abort()
@@ -147,7 +198,7 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
     if (previous) options.onClose()
     options.onState('offline')
   })
-  if (isNetworkOnline()) void connect()
+  if (isNetworkOnline()) void connect('immediate')
   else {
     transition({ phase: 'offline' })
     options.onState('offline')
@@ -165,9 +216,8 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
   return Object.assign(close, {
     retryNow() {
       if (!['idle', 'offline', 'waiting'].includes(lifecycle.phase) || !isNetworkOnline()) return
-      transition({ phase: 'idle' })
       options.onRetryScheduled?.(null)
-      void connect()
+      connectNow()
     },
   })
 }

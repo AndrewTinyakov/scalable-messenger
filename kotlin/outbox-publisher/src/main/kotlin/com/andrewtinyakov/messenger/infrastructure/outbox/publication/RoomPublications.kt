@@ -76,28 +76,30 @@ class RoomPublications(
             "Claimed rows exceed their reservation"
         }
         release(reservation.rooms - rooms.size, reservation.rows - rows)
-        val futures = rooms.map { room ->
-            runCatching {
-                CompletableFuture.supplyAsync({ room.publish() }, executor)
-            }
-                .getOrElse { error ->
-                    CompletableFuture.failedFuture(error)
-                }
-                .whenComplete { _, error ->
-                    if (error != null) {
-                        logger.error("Outbox room publication failed", error)
-                    }
-                    release(1, room.rows)
-                    if (room.ordered) {
-                        roomFinished()
-                    }
-                }
-        }
+        val futures = rooms.map(::launch)
         return CompletableFuture.allOf(*futures.toTypedArray())
             .thenApply {
                 futures.map(CompletableFuture<T>::join)
             }
     }
+
+    private fun <T> launch(
+        room: RoomTask<T>,
+    ): CompletableFuture<T> = runCatching {
+        CompletableFuture.supplyAsync({ room.publish() }, executor)
+    }
+        .getOrElse { error ->
+            CompletableFuture.failedFuture(error)
+        }
+        .whenComplete { _, error ->
+            if (error != null) {
+                logger.error("Outbox room publication failed", error)
+            }
+            release(1, room.rows)
+            if (room.ordered) {
+                roomFinished()
+            }
+        }
 
     fun stop() {
         lock.withLock {

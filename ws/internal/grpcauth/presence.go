@@ -112,11 +112,15 @@ func (c *Client) BatchOnlineCountMembers(ctx context.Context, sessions []string,
 	if err != nil || len(authorized) == 0 {
 		return nil, errors.New("invalid batch online count members response")
 	}
-	requested := make(map[string]bool, len(sessions))
-	for _, session := range sessions {
+	return rostersBySession(sessions, authorized, roster)
+}
+
+func rostersBySession(requestedSessions, authorized []string, roster OnlineCountRoster) (map[string]OnlineCountRoster, error) {
+	requested := make(map[string]bool, len(requestedSessions))
+	for _, session := range requestedSessions {
 		requested[session] = true
 	}
-	result := make(map[string]OnlineCountRoster, len(sessions))
+	result := make(map[string]OnlineCountRoster, len(requestedSessions))
 	for _, session := range authorized {
 		if !requested[session] {
 			return nil, errors.New("invalid batch online count authorized session")

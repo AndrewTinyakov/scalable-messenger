@@ -38,6 +38,22 @@ Compare counts and timestamps at each boundary (broker confirmation, processor q
 
 Keep Redis on `noeviction` and size `maxmemory` below container memory with headroom. Room history can run out of entries or bytes before its time window, which pushes recovery to SQL. [Publisher settings](../kotlin/outbox-publisher/src/main/resources/application.yaml)
 
+## Redis
+
+The Messenger Redis dashboard covers cluster state, slots, roles, eviction policy, server and client command latency, memory, evictions, hit ratio, clients and replication. The session cache revocation guarantee assumes `noeviction`, one primary per slot and retained fences, so evictions, a policy other than `noeviction`, memory above 95 percent and a down replica link are critical alerts. Memory above 80 percent is a warning that keeps firing while memory crosses 95 percent, and Alertmanager suppresses it on an instance whose critical memory alert is firing. [Session cache decision](adr/0008-session-validation-cache.md)
+
+The exporter reads `INFO`, cluster state and per-command latency statistics from each node. `redis_instance_info` carries `role` and `maxmemory_policy`. `redis_commands_latencies_usec_bucket` measures execution inside Redis and excludes the network.
+
+The API and outbox publishers record Lettuce command latency as `lettuce_command_completion_seconds` by `command` and `remote` node. Buckets run from 0.5 milliseconds to 2.5 seconds. The local address tag and first-response timer are dropped. Spring's Lettuce observation separately records `lettuce_seconds` by `db_operation` and `error`, which counts failed and timed-out commands. With `MESSENGER_SESSION_CACHE_TTL=0s`, the API sends Redis commands only for revocation fences, so its client series can be absent.
+
+API p99 against the session cache budget, for a window `$w`:
+
+```promql
+histogram_quantile(0.99, sum by (le, command) (rate(lettuce_command_completion_seconds_bucket{job="api"}[$w])))
+```
+
+Compare it with the server p99 for the same command. A slow client with a fast server points at the network, the client's event loop or API CPU.
+
 Outbox claim wait by room kind and basis, for a window `$w`:
 
 ```promql
@@ -48,6 +64,18 @@ max by (state) (max_over_time(messenger_outbox_backlog_state_rows{job="outbox-pu
 ## Presence authorization
 
 `messenger_ws_presence_authorization_requests_total` counts gateway grouping decisions by `operation` and `result`. A `miss` creates a request group, `coalesced` joins an identical in-flight request, and `hit` adds a distinct session to an open roster batch. Compare the rate of these decisions with presence command queue wait and API gRPC call volume. Fallback to older APIs can produce extra unary calls during rollout. [Presence decision](adr/0007-gateway-owned-presence.md)
+
+## Session validation cache
+
+`messenger_auth_session_cache_lookups_total` counts validated sessions by `outcome`: `hit` came from Redis, `miss` read PostgreSQL, and `coalesced` joined another validation's in-flight PostgreSQL read. A validation fenced by a revocation never joins. `messenger_auth_session_cache_join_timeouts_total` counts coalesced validations that stopped waiting at `MESSENGER_SESSION_CACHE_JOIN_TIMEOUT` or ahead of the caller's gRPC deadline and read PostgreSQL themselves; a rising count means the shared reads are slow. `messenger_auth_session_cache_fills_total` counts fills Redis `accepted` or `rejected`; rejections follow revocation fences, expired fill deadlines and primary changes. `messenger_auth_session_cache_redis_failures_total` counts failed or timed-out Redis calls by `operation` (`lookup`, `fill`, `eviction`, `fence`), including fill replies other than accepted or rejected. Fence failures roll back the revocation. `messenger_auth_session_cache_breaker_opened_total` and `messenger_auth_session_cache_breaker_skipped_total` show when an instance stopped calling Redis and validated against PostgreSQL instead.
+
+The Session cache row on the Redis dashboard plots these series. `MessengerSessionCacheBreakerOpened` fires when an instance's breaker opens. [Cache decision](adr/0008-session-validation-cache.md)
+
+## Command processor dependency pauses
+
+When PostgreSQL or another dependency is unavailable, a command consumer pauses and holds its deliveries instead of spending their delivery attempts. `messenger_command_dependency_paused_consumers` counts consumers holding deliveries through an outage, by `kind`. It stays raised across retries from the first outage pause until processing succeeds or the consumer exits. Saturation that persists past its configured limit counts as an outage here. `messenger_command_dependency_pauses_total` counts pauses taken, and `messenger_command_dependency_outage_seconds` (`_count`, `_sum`, `_max`) times each hold from the first failure until processing resumes. `messenger_command_consumed_total{outcome="dependency_unavailable"}` counts commands that failed on the unavailable dependency and were held instead of retried.
+
+The backend dashboard shows paused consumers next to the send transaction stages. `MessengerCommandConsumersPaused` is critical once any consumer stays paused for two minutes, because sends wait in their queues until the dependency recovers.
 
 ## Request-level capture
 

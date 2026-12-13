@@ -10,6 +10,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"messenger/ws/internal/backoff"
 	"messenger/ws/internal/config"
 	"messenger/ws/internal/grpcauth"
 	"messenger/ws/internal/latest"
@@ -28,6 +29,7 @@ type RoomCoordinator interface {
 }
 
 type Server struct {
+	random           backoff.Source
 	config           config.Config
 	logger           *slog.Logger
 	groupAuth        GroupAuthorizer
@@ -160,6 +162,7 @@ func NewServer(parent context.Context, cfg config.Config, logger *slog.Logger, d
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s := &Server{
+		random:           backoff.Uniform,
 		config:           cfg,
 		logger:           logger,
 		groupAuth:        dependencies.GroupAuthorizer,

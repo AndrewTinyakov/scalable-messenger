@@ -21,6 +21,9 @@ class OutboxPublisherPropertiesTests {
             "messenger.publisher.worker-join-timeout=3s",
             "messenger.publisher.room-publication-queue-capacity=50",
             "messenger.publisher.listen-timeout=3s",
+            "messenger.publisher.retry-delay=500ms",
+            "messenger.publisher.max-retry-delay=8s",
+            "messenger.publisher.retry-jitter=0.1",
         )
             .run { context ->
                 assertThat(context).hasNotFailed()
@@ -36,6 +39,9 @@ class OutboxPublisherPropertiesTests {
                         workerJoinTimeout = Duration.ofSeconds(3),
                         roomPublicationQueueCapacity = 50,
                         listenTimeout = Duration.ofSeconds(3),
+                        retryDelay = Duration.ofMillis(500),
+                        maxRetryDelay = Duration.ofSeconds(8),
+                        retryJitter = 0.1,
                     ),
                 )
             }
@@ -57,6 +63,12 @@ class OutboxPublisherPropertiesTests {
             "messenger.publisher.room-publication-queue-capacity=0",
             "messenger.publisher.listen-timeout=999ms",
             "messenger.publisher.listen-timeout=61s",
+            "messenger.publisher.retry-delay=99ms",
+            "messenger.publisher.retry-delay=31s",
+            "messenger.publisher.max-retry-delay=1s",
+            "messenger.publisher.max-retry-delay=301s",
+            "messenger.publisher.retry-jitter=-0.1",
+            "messenger.publisher.retry-jitter=0.6",
         )) {
             runner.withPropertyValues(property)
                 .run { context ->

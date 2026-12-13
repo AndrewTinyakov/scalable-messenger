@@ -112,13 +112,22 @@ func (worker *publishWorker) accept(request *publishRequest) {
 	}
 	p.observeQueueWait(request, monitoring.PublishStageReady)
 	if worker.state == channelDisconnected {
+		if err := p.reconnect.admit(); err != nil {
+			p.recordBroker(brokerConnectDeferred)
+			p.finish(request, err)
+			return
+		}
 		setupCtx, cancel := context.WithTimeout(p.ctx, p.confirmTimeout)
 		slot, err := p.newChannel(setupCtx)
 		cancel()
 		if err != nil {
+			if p.ctx.Err() == nil {
+				p.reconnect.failed(err)
+			}
 			p.finish(request, err)
 			return
 		}
+		p.reconnect.succeeded()
 		worker.connect(slot)
 		worker.stopTransport = interruptTransport(p.ctx, slot.transport)
 	}
@@ -212,7 +221,7 @@ func (worker *publishWorker) finish(publish *outstandingPublish, err error) {
 func (worker *publishWorker) fail(err error) {
 	p := worker.publisher
 	if worker.state == channelConnected && p.ctx.Err() == nil {
-		p.recordBroker("rabbit_channel_failed")
+		p.recordBroker(brokerChannelFailed)
 	}
 	if worker.stopTransport != nil {
 		worker.stopTransport()

@@ -45,14 +45,14 @@ func (p *Publisher) newChannel(ctx context.Context) (_ *publishChannel, result e
 		if deadline, ok := ctx.Deadline(); ok {
 			attemptCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(p.urls)-i))
 		}
-		p.recordBroker("rabbit_connect_attempt")
+		p.recordBroker(brokerConnectAttempt)
 		slot, err := connectChannel(attemptCtx, p.urls[(start+i)%len(p.urls)], p.itemLimit)
 		cancel()
 		if err == nil {
-			p.recordBroker("rabbit_connected")
+			p.recordBroker(brokerConnected)
 			return slot, nil
 		}
-		p.recordBroker("rabbit_connect_failed")
+		p.recordBroker(brokerConnectFailed)
 		last = err
 	}
 	return nil, fmt.Errorf("connect RabbitMQ: %w", last)

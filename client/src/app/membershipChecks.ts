@@ -1,6 +1,6 @@
 import type { Chat } from '../entities/chat/model'
 import { ApiError } from '../shared/api/http'
-import { retryDelay } from '../shared/lib/reconnect'
+import { retryDelay } from '../shared/lib/retry'
 import type { MembershipEvidence } from './useChatDirectory'
 
 export const MEMBERSHIP_CHECK_ATTEMPTS = 3

@@ -5,6 +5,7 @@ import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.Command
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandConsumptionOutcome
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandKind
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandProcessingOutcome
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyCondition
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
@@ -12,6 +13,7 @@ import io.micrometer.core.instrument.Timer
 import org.springframework.stereotype.Component
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @Component
@@ -61,7 +63,24 @@ class CommandMetrics(
                 Gauge.builder("messenger.command.dependency.paused.consumers", paused) {
                     it.get().toDouble()
                 }
-                    .description("Consumers currently paused while a dependency is unavailable.")
+                    .description("Consumers holding deliveries through a dependency outage until processing resumes.")
+                    .tags("kind", kind.metricValue)
+                    .register(registry)
+            }
+    }
+    private val saturationPauses = CommandKind.entries.associateWith { kind ->
+        Counter.builder("messenger.command.dependency.saturation.pauses")
+            .description("Short consumer pauses taken instead of rejecting commands while a database pool or bouncer is saturated.")
+            .tags("kind", kind.metricValue)
+            .register(registry)
+    }
+    private val saturatedConsumers = CommandKind.entries.associateWith { kind ->
+        AtomicInteger()
+            .also { paused ->
+                Gauge.builder("messenger.command.dependency.saturated.consumers", paused) {
+                    it.get().toDouble()
+                }
+                    .description("Consumers currently paused while a database pool or bouncer is saturated.")
                     .tags("kind", kind.metricValue)
                     .register(registry)
             }
@@ -100,15 +119,38 @@ class CommandMetrics(
 
     internal fun consumptionPaused(
         kind: CommandKind,
+        condition: DependencyCondition,
         pause: () -> Unit,
     ) {
-        pauses.getValue(kind).increment()
+        when (condition) {
+            DependencyCondition.UNAVAILABLE -> {
+                pauses.getValue(kind).increment()
+                pause()
+            }
+
+            DependencyCondition.SATURATED -> {
+                saturationPauses.getValue(kind).increment()
+                val paused = saturatedConsumers.getValue(kind)
+                paused.incrementAndGet()
+                try {
+                    pause()
+                } finally {
+                    paused.decrementAndGet()
+                }
+            }
+        }
+    }
+
+    internal fun outageHeld(
+        kind: CommandKind,
+    ): AutoCloseable {
         val paused = pausedConsumers.getValue(kind)
         paused.incrementAndGet()
-        try {
-            pause()
-        } finally {
-            paused.decrementAndGet()
+        val released = AtomicBoolean()
+        return AutoCloseable {
+            if (released.compareAndSet(false, true)) {
+                paused.decrementAndGet()
+            }
         }
     }
 

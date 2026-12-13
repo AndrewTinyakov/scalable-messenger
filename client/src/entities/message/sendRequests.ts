@@ -1,4 +1,5 @@
 import type { components } from '../../shared/api/generated/schema'
+import { queuedPollDelay, reconciliationRetryDelay } from '../../shared/lib/retry'
 import { advanceSend, type ForwardSource, type PendingSend, type SendState } from './model'
 import {
   backOff,
@@ -53,7 +54,7 @@ export interface SendRequestAdapters {
   isConnected(): boolean
   createId(): string
   now(): number
-  random?(): number
+  random(): number
   onChange(sends: PendingSend[]): void
 }
 
@@ -61,6 +62,7 @@ const CONFIRMATION_CHECK_MS = 10000
 const CONFIRMATION_RECHECK_MS = 1000
 const CONFIRMATION_WINDOW_MS = 60000
 const CONFIRMATION_RESENDS = 3
+export const QUEUED_RECOVERY_MS = 120000
 const SEND_STATUS_BATCH_SIZE = 100
 const PENDING_CONFIRMATION = 'Confirmation is still pending. Try again to check and resend safely.'
 
@@ -69,6 +71,7 @@ type Flight =
 
 interface ConfirmationCycle {
   resends: number
+  queuedPolls: number
   deadline: number
   uncertain: boolean
 }
@@ -91,6 +94,10 @@ interface Session {
 interface Poll {
   saved: SavedSend[]
   outcome: 'done' | 'busy' | 'failed'
+}
+
+function isRecoverable(send: PendingSend): boolean {
+  return send.status === 'retryable' || (send.status === 'queued' && send.overdue === true)
 }
 
 export class SendRequests {
@@ -471,10 +478,12 @@ export class SendRequests {
   queued(requestId: string): void {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return
-    this.advance(requestId, 'queued')
-    const flight = this.flights.get(requestId)
-    if (flight?.phase === 'awaiting-answer')
-      this.flights.set(requestId, { phase: 'awaiting-result', checkAt: flight.checkAt })
+    this.advance(requestId, 'queued', { queuedAt: send.queuedAt ?? this.adapters.now() })
+    if (this.flights.get(requestId)?.phase === 'awaiting-answer')
+      this.flights.set(requestId, {
+        phase: 'awaiting-result',
+        checkAt: this.adapters.now() + this.queuedPollDelay(requestId),
+      })
     this.backoffs.delete(requestId)
     this.pump()
   }
@@ -511,6 +520,15 @@ export class SendRequests {
   retryable(requestId: string, reason: string): void {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return
+    if (send.status === 'queued') {
+      if (!this.flights.has(requestId))
+        this.flights.set(requestId, {
+          phase: 'awaiting-result',
+          checkAt: this.adapters.now() + this.queuedPollDelay(requestId),
+        })
+      this.pump()
+      return
+    }
     this.flights.delete(requestId)
     this.cycles.delete(requestId)
     this.advance(requestId, 'retryable', { reason })
@@ -522,7 +540,10 @@ export class SendRequests {
     if (!send || send.status !== 'sending' || !this.flights.has(requestId)) return
     this.flights.delete(requestId)
     if (!this.cycles.get(requestId)?.uncertain) this.cycles.delete(requestId)
-    this.backoffs.set(requestId, backOff(this.backoffs.get(requestId), this.adapters.now()))
+    this.backoffs.set(
+      requestId,
+      backOff(this.backoffs.get(requestId), this.adapters.now(), this.adapters.random),
+    )
     this.pump()
   }
 
@@ -553,7 +574,7 @@ export class SendRequests {
       !session ||
       this.ownership === 'starting' ||
       !send ||
-      send.status !== 'retryable' ||
+      !isRecoverable(send) ||
       !this.adapters.isConnected()
     )
       return undefined
@@ -574,17 +595,21 @@ export class SendRequests {
     const current = this.find(requestId)
     if (
       !current ||
-      current.status !== 'retryable' ||
+      !isRecoverable(current) ||
       generation !== this.generation ||
       !this.adapters.isConnected()
     )
       return undefined
+    if (current.status === 'queued') {
+      this.republish(current)
+      return undefined
+    }
     this.flights.delete(requestId)
     this.cycles.delete(requestId)
     this.unverified.delete(requestId)
     this.backoffs.delete(requestId)
     this.lane(laneOf(current)).lastDispatchAt = 0
-    this.advance(requestId, 'sending', { reason: undefined })
+    this.advance(requestId, 'sending', { reason: undefined, overdue: undefined })
     this.pump()
     return undefined
   }
@@ -636,6 +661,7 @@ export class SendRequests {
 
   private step(): void {
     if (this.ownership !== 'running' && this.ownership !== 'memory') return
+    this.markOverdue(this.adapters.now())
     if (!this.adapters.isConnected()) return this.armPacer(Infinity)
     const now = this.adapters.now()
     const lanes = sendLanes(dispatchable(this.sends))
@@ -659,9 +685,10 @@ export class SendRequests {
         continue
       if (head.status === 'queued') {
         this.track(head.requestId, now)
+        if (head.queuedAt === undefined) this.advance(head.requestId, 'queued', { queuedAt: now })
         this.flights.set(head.requestId, {
           phase: 'awaiting-result',
-          checkAt: now + CONFIRMATION_CHECK_MS,
+          checkAt: now + this.queuedPollDelay(head.requestId),
         })
         continue
       }
@@ -721,7 +748,11 @@ export class SendRequests {
 
   private async confirm(): Promise<void> {
     const session = this.session
-    if (!session || !this.adapters.isConnected()) return
+    this.markOverdue(this.adapters.now())
+    if (!session || !this.adapters.isConnected()) {
+      this.armChecker()
+      return
+    }
     const now = this.adapters.now()
     const due: string[] = []
     for (const [requestId, flight] of this.flights) {
@@ -741,7 +772,16 @@ export class SendRequests {
     const later = this.adapters.now()
     for (const requestId of due) {
       if (this.flights.get(requestId)?.phase !== 'checking') continue
-      if (later >= (this.cycles.get(requestId)?.deadline ?? 0)) this.expire(requestId)
+      if (this.find(requestId)?.status === 'queued') {
+        const cycle = this.cycles.get(requestId)
+        if (cycle && outcome !== 'busy') cycle.queuedPolls += 1
+        this.flights.set(requestId, {
+          phase: 'awaiting-result',
+          checkAt:
+            later +
+            (outcome === 'busy' ? CONFIRMATION_RECHECK_MS : this.queuedPollDelay(requestId)),
+        })
+      } else if (later >= (this.cycles.get(requestId)?.deadline ?? 0)) this.expire(requestId)
       else
         this.flights.set(requestId, {
           phase: 'awaiting-result',
@@ -808,10 +848,7 @@ export class SendRequests {
       this.reconciliation = {
         phase: 'backoff',
         failures,
-        until:
-          this.adapters.now() +
-          Math.min(30000 * 2 ** (failures - 1), 120000) *
-            (0.8 + (this.adapters.random ?? Math.random)() * 0.4),
+        until: this.adapters.now() + reconciliationRetryDelay(failures, this.adapters.random),
       }
       if (this.adapters.isConnected() && this.retryIntent > this.handledRetryIntent)
         this.resendUnverified(this.retryIntent)
@@ -829,6 +866,7 @@ export class SendRequests {
     const send = this.find(requestId)
     if (!send || !isUnresolved(send)) return
     this.unverified.delete(requestId)
+    if (send.status === 'queued') return
     const flight = this.flights.get(requestId)
     if (flight?.phase === 'checking') {
       const cycle = this.cycles.get(requestId)
@@ -854,6 +892,10 @@ export class SendRequests {
     this.pump()
   }
 
+  private queuedPollDelay(requestId: string): number {
+    return queuedPollDelay(this.cycles.get(requestId)?.queuedPolls ?? 0, this.adapters.random)
+  }
+
   private expire(requestId: string): void {
     this.flights.delete(requestId)
     this.cycles.delete(requestId)
@@ -868,10 +910,53 @@ export class SendRequests {
     this.pump()
   }
 
+  private markOverdue(now: number): void {
+    for (const send of this.sends)
+      if (
+        send.status === 'queued' &&
+        !send.overdue &&
+        send.queuedAt !== undefined &&
+        now - send.queuedAt >= QUEUED_RECOVERY_MS
+      )
+        this.advance(send.requestId, 'queued', { overdue: true })
+  }
+
+  private republish(target: PendingSend): void {
+    if (this.paused.has(target.chatId)) return
+    const key = laneOf(target)
+    const queue = sendLanes(dispatchable(this.sends)).get(key) ?? [target]
+    const through = queue.findIndex((send) => send.requestId === target.requestId)
+    const batch = queue
+      .slice(0, through < 0 ? 0 : through + 1)
+      .filter((send) => send.status === 'queued')
+    if (!batch.some((send) => send.requestId === target.requestId)) batch.push(target)
+    const now = this.adapters.now()
+    for (const send of batch) {
+      this.track(send.requestId, now)
+      this.unverified.delete(send.requestId)
+      this.backoffs.delete(send.requestId)
+      this.advance(send.requestId, 'queued', { overdue: undefined, queuedAt: now })
+      this.flights.set(send.requestId, {
+        phase: 'awaiting-result',
+        checkAt: now + this.queuedPollDelay(send.requestId),
+      })
+    }
+    this.lane(key).lastDispatchAt = now
+    const current = batch.map((send) => this.find(send.requestId) ?? send)
+    try {
+      for (const send of current) this.adapters.send(send)
+      if (!this.adapters.isConnected()) this.disconnected()
+    } catch {
+      this.disconnected()
+    }
+    this.pump()
+  }
+
   private track(requestId: string, now: number): void {
     if (!this.cycles.has(requestId))
       this.cycles.set(requestId, {
         resends: 0,
+        queuedPolls: 0,
         deadline: now + CONFIRMATION_WINDOW_MS,
         uncertain: false,
       })
@@ -895,9 +980,16 @@ export class SendRequests {
 
   private armChecker(): void {
     let at = Infinity
+    if (this.ownership === 'closed') {
+      this.checker = this.rearm(this.checker, at, () => undefined)
+      return
+    }
     if (this.adapters.isConnected())
       for (const flight of this.flights.values())
         if (flight.phase !== 'checking') at = Math.min(at, flight.checkAt)
+    for (const send of this.sends)
+      if (send.status === 'queued' && !send.overdue && send.queuedAt !== undefined)
+        at = Math.min(at, send.queuedAt + QUEUED_RECOVERY_MS)
     this.checker = this.rearm(this.checker, at, () => {
       this.checker = { phase: 'idle' }
       void this.confirm()

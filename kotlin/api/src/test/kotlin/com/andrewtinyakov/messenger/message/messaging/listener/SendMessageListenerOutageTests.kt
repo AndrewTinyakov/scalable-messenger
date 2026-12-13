@@ -88,19 +88,19 @@ class SendMessageListenerOutageTests
             val deliveries = CopyOnWriteArrayList<MessageProperties>()
             val pausesBefore = pauses()
 
-            consume(queues.first, deliveries)
-                .use {
-                    databaseUnavailable {
-                        await("three pauses") {
-                            pauses() >= pausesBefore + 3
-                        }
-                    }
-                    await("saved sends") {
-                        commands.all {
-                            status(it.requestId) == SendResultStatus.SAVED
-                        }
+            withConsumer(queues.first, deliveries) { consumer ->
+                databaseUnavailable {
+                    consumer.start()
+                    await("three pauses") {
+                        pauses() >= pausesBefore + 3
                     }
                 }
+                await("saved sends") {
+                    commands.all {
+                        status(it.requestId) == SendResultStatus.SAVED
+                    }
+                }
+            }
 
             assertEquals(0L, admin.getQueueInfo(queues.second)?.messageCount)
             assertEquals(0L, admin.getQueueInfo(queues.first)?.messageCount)
@@ -120,22 +120,22 @@ class SendMessageListenerOutageTests
             publish(queues.first, command)
             val deliveries = CopyOnWriteArrayList<MessageProperties>()
 
-            consume(queues.first, deliveries)
-                .use {
-                    databaseUnavailable {
-                        val pausesBefore = pauses()
-                        await("first pause") {
-                            pauses() > pausesBefore
-                        }
-                        connectionFactory.resetConnection()
-                        await("redelivery after the channel closed") {
-                            deliveries.size >= 2
-                        }
+            withConsumer(queues.first, deliveries) { consumer ->
+                databaseUnavailable {
+                    val pausesBefore = pauses()
+                    consumer.start()
+                    await("first pause") {
+                        pauses() > pausesBefore
                     }
-                    await("saved send") {
-                        status(command.requestId) == SendResultStatus.SAVED
+                    connectionFactory.resetConnection()
+                    await("redelivery after the channel closed") {
+                        deliveries.size >= 2
                     }
                 }
+                await("saved send") {
+                    status(command.requestId) == SendResultStatus.SAVED
+                }
+            }
 
             assertEquals(0L, admin.getQueueInfo(queues.second)?.messageCount)
             assertEquals(0L, deliveryCount(deliveries.first()), deliveries.toString())
@@ -168,10 +168,11 @@ class SendMessageListenerOutageTests
             return queue to dead
         }
 
-        private fun consume(
+        private fun withConsumer(
             queue: String,
             deliveries: MutableList<MessageProperties>,
-        ): AutoCloseable {
+            verify: (SimpleMessageListenerContainer) -> Unit,
+        ) {
             val container = SimpleMessageListenerContainer(connectionFactory)
                 .apply {
                     setQueueNames(queue)
@@ -197,9 +198,10 @@ class SendMessageListenerOutageTests
                         },
                     )
                     afterPropertiesSet()
-                    start()
                 }
-            return AutoCloseable {
+            try {
+                verify(container)
+            } finally {
                 container.stop()
                 container.destroy()
             }

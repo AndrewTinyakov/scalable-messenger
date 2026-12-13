@@ -31,6 +31,7 @@ import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
 import java.time.Duration
 import java.time.OffsetDateTime
+import javax.crypto.AEADBadTagException
 
 @Component
 class SendMessageListener(
@@ -137,7 +138,15 @@ class SendMessageListener(
     private fun payload(
         message: Message,
     ): ByteArray {
-        val decoded = protection.openCommand(message.body, message.messageProperties.type == SendBatch.ENVELOPE_TYPE)
+        val decoded = runCatching {
+            protection.openCommand(message.body, message.messageProperties.type == SendBatch.ENVELOPE_TYPE)
+        }
+            .getOrElse { error ->
+                if (error is AEADBadTagException) {
+                    throw IllegalArgumentException("Command authentication failed", error)
+                }
+                throw error
+            }
         require(decoded.size <= MAX_COMMAND_BYTES) {
             "Command exceeds byte limit"
         }

@@ -150,7 +150,10 @@ test('forwarding selects an immutable fixture source rather than a concurrently 
   device.get = async (path, args) => {
     assert.equal(path, '/chats/' + source + '/messages');
     assert.equal(args.beforeSeq, '101');
-    return { messages: [{ id: ulid(), chatId: source, senderId: user, sequence: '100', messageVersion: '1', body: 'stable seeded content' }] };
+    return { messages: [
+      { id: ulid(), chatId: source, senderId: user, sequence: '99', messageVersion: '1', body: 'older seeded content' },
+      { id: ulid(), chatId: source, senderId: user, sequence: '100', messageVersion: '1', body: 'stable seeded content' },
+    ] };
   };
   state.expected = () => [];
   state.send = async (_, due, id, frame) => {
@@ -159,7 +162,7 @@ test('forwarding selects an immutable fixture source rather than a concurrently 
     assert.equal(frame.forwardFromChatId, source);
     return { id: ulid(), chatId: chat, sequence: '101' };
   };
-  await state.perform({ type: 'forward', actor: 0, device: 0, chat: 0, source: 1, reference: { back: 1 } }, performance.now());
+  await state.perform({ type: 'forward', actor: 0, device: 0, chat: 0, source: 1 }, performance.now());
   assert.equal(device.selected, destination);
 });
 

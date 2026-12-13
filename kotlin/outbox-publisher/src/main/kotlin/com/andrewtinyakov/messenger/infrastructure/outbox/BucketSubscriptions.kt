@@ -1,6 +1,8 @@
 package com.andrewtinyakov.messenger.infrastructure.outbox
 
+import io.lettuce.core.RedisChannelHandler
 import io.lettuce.core.RedisClient
+import io.lettuce.core.RedisConnectionStateListener
 import io.lettuce.core.cluster.RedisClusterClient
 import io.lettuce.core.pubsub.RedisPubSubAdapter
 import io.lettuce.core.pubsub.StatefulRedisPubSubConnection
@@ -10,6 +12,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.stereotype.Component
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Component
 @ConditionalOnProperty("messenger.buckets.enabled")
@@ -19,6 +22,16 @@ class BucketSubscriptions(
 ) {
     @Volatile
     var signal: (() -> Unit)? = null
+    private val resubscribe = AtomicBoolean()
+    private val stateListener = object : RedisConnectionStateListener {
+        override fun onRedisDisconnected(
+            connection: RedisChannelHandler<*, *>,
+        ) {
+            if (connection is StatefulRedisPubSubConnection<*, *>) {
+                resubscribe.set(true)
+            }
+        }
+    }
     private var active = emptySet<Int>()
     private var connection: StatefulRedisPubSubConnection<String, String>? = null
 
@@ -26,7 +39,11 @@ class BucketSubscriptions(
     fun follow(
         buckets: Set<Int>,
     ) {
-        if (active == buckets && connection?.isOpen == true) {
+        if (connection?.isOpen == false) {
+            close()
+        }
+        val restore = resubscribe.getAndSet(false)
+        if (!restore && active == buckets && connection != null) {
             return
         }
         runCatching {
@@ -35,10 +52,15 @@ class BucketSubscriptions(
                     connection = it
                 }
             val commands = client.async()
+            val subscribe = if (restore) {
+                buckets
+            } else {
+                buckets - active
+            }
             val changes = (active - buckets).map {
                 commands.sunsubscribe(OutboxBuckets.channel(it))
             } +
-                (buckets - active).map {
+                subscribe.map {
                     commands.ssubscribe(OutboxBuckets.channel(it))
                 }
             CompletableFuture.allOf(
@@ -56,12 +78,21 @@ class BucketSubscriptions(
     }
 
     private fun connect(): StatefulRedisPubSubConnection<String, String> {
-        val connection = when (val client = connections.nativeClient) {
+        val client = checkNotNull(connections.nativeClient)
+        val connection = when (client) {
             is RedisClusterClient -> client.connectPubSub()
             is RedisClient -> client.connectPubSub()
             else -> error("Unsupported Redis connection")
         }
+        client.addListener(stateListener)
         connection.addListener(object : RedisPubSubAdapter<String, String>() {
+            override fun sunsubscribed(
+                shardChannel: String,
+                count: Long,
+            ) {
+                resubscribe.set(true)
+            }
+
             override fun smessage(
                 channel: String,
                 message: String,
@@ -76,7 +107,9 @@ class BucketSubscriptions(
     @Synchronized
     fun close() {
         active = emptySet()
-        connection?.close()
+        val client = connection ?: return
         connection = null
+        connections.nativeClient?.removeListener(stateListener)
+        client.close()
     }
 }

@@ -18,7 +18,7 @@ class BucketOwnership(
     private val properties: BucketProperties,
     private val subscriptions: BucketSubscriptions,
 ) {
-    private val owner = UUID.randomUUID().toString()
+    internal val owner = UUID.randomUUID().toString()
 
     @Volatile
     private var current = emptyMap<Int, BucketFence>()

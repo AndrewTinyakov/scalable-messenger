@@ -30,18 +30,15 @@ test('CLI writes identical plan bytes for identical inputs', () => {
   assert.notDeepEqual(buildPlan(profile('smoke'), 1118), buildPlan(profile('smoke'), 1119));
 });
 
-test('pin and forward targets exist even in the shortest allowed fixture', () => {
+test('pin targets exist even in the shortest allowed fixture', () => {
   const input = profile('smoke');
   input.history = { min: 4, max: 4 };
   input.rates.pinMessage = 1;
-  input.rates.forward = 1;
   const plan = buildPlan(input, 1118);
-  for (const type of ['pinMessage', 'forward']) {
-    const actions = plan.actions.filter(action => action.type === type);
-    assert.ok(actions.length > 0);
-    for (const { reference, source, chat } of actions) {
-      assert.ok(plan.chats[source ?? chat].history.at(-reference.back));
-    }
+  const pins = plan.actions.filter(action => action.type === 'pinMessage');
+  assert.ok(pins.length > 0);
+  for (const { reference, chat } of pins) {
+    assert.ok(plan.chats[chat].history.at(-reference.back));
   }
 });
 

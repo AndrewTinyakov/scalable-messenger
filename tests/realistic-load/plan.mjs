@@ -287,8 +287,7 @@ class Planner {
     if (rng.chance(rates.unread)) this.offer(session, preferencesAt, 'unread', { chat });
     const source = chats.find(id => id !== chat);
     if (source !== undefined && rng.chance(rates.forward) && at + CLIENT.forwardAfter < usable) {
-      const reference = { back: Math.min(6, this.chats[source].history.length) };
-      this.offer(session, at + CLIENT.forwardAfter, 'forward', { chat, source, reference, bytes: 32, textSeed: session.id });
+      this.offer(session, at + CLIENT.forwardAfter, 'forward', { chat, source, bytes: 32, textSeed: session.id });
     }
     if (until - at > 9000 && (!blip || until - 500 > blip.to)) this.offer(session, until - 500, 'read', { chat });
   }

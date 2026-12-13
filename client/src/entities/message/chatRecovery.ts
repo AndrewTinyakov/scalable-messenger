@@ -1,7 +1,7 @@
 import { ChatKind, FrameType } from '../../shared/api/generated/socket-vocabulary'
 import { isWaitingFailure } from '../../shared/api/http'
 import type { RecoveryFrame } from '../../shared/api/socket'
-import { retryDelay } from '../../shared/lib/reconnect'
+import { retryDelay } from '../../shared/lib/retry'
 import { restoreAnchor } from './anchorRestoration'
 import { HistoryRequests } from './historyRequests'
 import {

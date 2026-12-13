@@ -240,6 +240,15 @@ groups:
           summary: "{{ $labels.queue }} has waiting commands and no consumer"
           description: Check command processor replicas and RabbitMQ connectivity.
 
+      - alert: MessengerCommandConsumersPaused
+        expr: max(messenger_command_dependency_paused_consumers) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Command consumers have held deliveries for a dependency outage for over two minutes
+          description: Sends wait in their queues without spending delivery attempts. Check PostgreSQL availability, the processor's connection pool and the paused consumers panel on the backend dashboard.
+
       - alert: MessengerOutboxOldestEvent
         expr: max(messenger_outbox_oldest_age_seconds) > 60
         for: 5m
@@ -447,6 +456,14 @@ groups:
         annotations:
           summary: API Redis commands exceed 100 milliseconds at p99
           description: The session cache operation budget defaults to 250 milliseconds, and timed-out lookups fall back to PostgreSQL. Compare server command latency, Redis CPU and API instance load on the Redis dashboard.
+
+      - alert: MessengerSessionCacheBreakerOpened
+        expr: sum by (instance) (increase(messenger_auth_session_cache_breaker_opened_total{job="api"}[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: The session cache circuit breaker opened on {{ $labels.instance }}
+          description: Consecutive session cache Redis operations failed, so {{ $labels.instance }} validates sessions against PostgreSQL until a probe succeeds. Check session cache Redis failures and client command latency on the Redis dashboard, and PostgreSQL load from the extra validations.
 
   - name: messenger-telemetry
     rules:

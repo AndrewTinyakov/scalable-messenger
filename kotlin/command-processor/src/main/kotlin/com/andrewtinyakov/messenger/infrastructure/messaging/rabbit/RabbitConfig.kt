@@ -1,6 +1,7 @@
 package com.andrewtinyakov.messenger.infrastructure.messaging.rabbit
 
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyOutageProperties
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencySaturationProperties
 import org.springframework.amqp.core.AcknowledgeMode
 import org.springframework.amqp.core.Binding
 import org.springframework.amqp.core.Declarable
@@ -18,7 +19,7 @@ import org.springframework.core.env.Environment
 import org.springframework.core.task.SimpleAsyncTaskExecutor
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(RabbitProperties::class, DependencyOutageProperties::class)
+@EnableConfigurationProperties(RabbitProperties::class, DependencyOutageProperties::class, DependencySaturationProperties::class)
 class RabbitConfig {
     @Bean
     fun sendBatchListenerContainerFactory(

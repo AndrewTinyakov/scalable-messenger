@@ -61,7 +61,7 @@ class MessageHistoryService(
             HistoryDirection.BEFORE
         }
         return metrics.timeMessages(direction) {
-            val result = reads.primaryStatement {
+            val load = {
                 visibleHistoryService.page(
                     chatId = chatId,
                     userId = userId,
@@ -69,7 +69,18 @@ class MessageHistoryService(
                     ascending = afterSeq != null,
                     limit = limit.coerceIn(1, MAX_PAGE_SIZE),
                 )
-            } ?: notFound()
+            }
+            val older = beforeSeq?.let {
+                reads.replica(
+                    validateOnPrimary = { page ->
+                        reads.primaryStatement {
+                            messageVisibilityRepository.snapshot(chatId, userId)
+                        } == page.snapshot
+                    },
+                    block = load,
+                )
+            }
+            val result = older ?: reads.primaryStatement(load) ?: notFound()
             val state = result.snapshot
             requirePageLimit(limit)
             if (afterSeq != null && afterSeq > state.snapshotSequence) {

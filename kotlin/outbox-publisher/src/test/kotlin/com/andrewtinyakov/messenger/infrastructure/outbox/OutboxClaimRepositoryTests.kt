@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration
@@ -67,8 +68,8 @@ class OutboxClaimRepositoryTests {
     fun `only live owners claim their buckets and takeover advances the fence`() {
         val leases = OUTBOX_BUCKET_LEASES
         val notifications = mock(BucketSubscriptions::class.java)
-        val first = BucketOwnership(db, bucketProperties, notifications)
-        val second = BucketOwnership(db, bucketProperties, notifications)
+        val first = BucketOwnership(db, bucketProperties, notifications, OutboxPublisherProperties())
+        val second = BucketOwnership(db, bucketProperties, notifications, OutboxPublisherProperties())
         tx.executeWithoutResult { status ->
             status.setRollbackOnly()
             first.refresh()
@@ -97,19 +98,28 @@ class OutboxClaimRepositoryTests {
                 assertEquals(initial.getValue(bucket).generation + 1, fence.generation)
             }
 
-            val left = outboxEvent("user:${newId()}").copy(bucket = renewed.keys.first())
-            val right = outboxEvent("user:${newId()}").copy(bucket = acquired.keys.first())
-            outboxRepository.enqueue(listOf(left, right))
+            val hinted = outboxEvent().copy(bucket = renewed.keys.first())
+            val missed = outboxEvent().copy(bucket = renewed.keys.last())
+            val right = outboxEvent().copy(bucket = acquired.keys.first())
+            val events = listOf(hinted, missed, right)
+            outboxRepository.enqueue(events)
 
             fun claimed(
                 owner: BucketOwnership,
+                at: OffsetDateTime = now,
             ) = JooqOutboxClaimRepository(db, owner)
-                .claim(now, OutboxClaimLimits(1000, 1, 1000), newId(), now.plusSeconds(10))
+                .claim(at, OutboxClaimLimits(1000, 1, 1000), newId(), at.plusSeconds(10))
                 .messages()
-                .filter {
-                    it.id == left.id || it.id == right.id
+                .filter { row ->
+                    events.any {
+                        it.id == row.id
+                    }
                 }
-            assertEquals(left.id, claimed(first).single().id)
+            assertEquals(renewed, first.claimable(now))
+            `when`(notifications.drain()).thenReturn(setOf(hinted.bucket))
+            assertEquals(hinted.id, claimed(first).single().id)
+            assertTrue(claimed(first).isEmpty())
+            assertEquals(missed.id, claimed(first, now.plusSeconds(1)).single().id)
             val transferred = claimed(second).single()
             assertEquals(right.id, transferred.id)
             assertEquals(acquired.getValue(right.bucket), transferred.fence)
@@ -120,8 +130,8 @@ class OutboxClaimRepositoryTests {
     fun `a stalled publisher cannot claim rows after expiry takeover or reacquisition`() {
         val leases = OUTBOX_BUCKET_LEASES
         val notifications = mock(BucketSubscriptions::class.java)
-        val stale = BucketOwnership(db, bucketProperties, notifications)
-        val successor = BucketOwnership(db, bucketProperties, notifications)
+        val stale = BucketOwnership(db, bucketProperties, notifications, OutboxPublisherProperties())
+        val successor = BucketOwnership(db, bucketProperties, notifications, OutboxPublisherProperties())
         val claims = JooqOutboxClaimRepository(db, stale)
         tx.executeWithoutResult { status ->
             status.setRollbackOnly()
@@ -135,6 +145,8 @@ class OutboxClaimRepositoryTests {
                     it.message.id == row.id
                 }
 
+            stale.claimable(sampled)
+            `when`(notifications.drain()).thenReturn(setOf(row.bucket))
             val bucket = leases.BUCKET.eq(row.bucket)
             db.update(leases).set(leases.EXPIRES_AT, sampled.minusSeconds(1)).where(bucket).execute()
             assertFalse(claimed())
@@ -172,6 +184,8 @@ class OutboxClaimRepositoryTests {
                 assertNull(signals.poll(300, TimeUnit.MILLISECONDS))
             }
             assertEquals(Unit, signals.poll(5, TimeUnit.SECONDS))
+            assertEquals(setOf(watched.bucket), subscriptions.drain())
+            assertTrue(subscriptions.drain().isEmpty())
         } finally {
             subscriptions.close()
             wakeup.close()

@@ -30,7 +30,7 @@ class JooqOutboxClaimRepository(
         leaseUntil: OffsetDateTime,
     ): List<ClaimedOutboxMessage> {
         val events = MESSENGER_OUTBOX_EVENTS
-        val fences = ownership?.snapshot(now)
+        val fences = ownership?.claimable(now)
         if (fences != null && fences.isEmpty()) {
             return emptyList()
         }
@@ -94,18 +94,25 @@ class JooqOutboxClaimRepository(
         fences: Map<Int, BucketFence>,
     ): Condition {
         val leases = OUTBOX_BUCKET_LEASES
+        val bucket = MESSENGER_OUTBOX_EVENTS.BUCKET
+        val currentGeneration = DSL.field(
+            db.select(leases.GENERATION).from(leases).where(
+                leases.BUCKET.eq(bucket),
+                leases.OWNER.eq(requireNotNull(ownership).owner),
+                leases.EXPIRES_AT.gt(postgresFunction("statement_timestamp", SQLDataType.TIMESTAMPWITHTIMEZONE)),
+            ),
+        )
+        if (fences.size == 1) {
+            val (id, fence) = fences.entries.single()
+            return bucket.eq(id).and(currentGeneration.eq(fence.generation))
+        }
         val generations = fences.keys.groupBy {
             fences.getValue(it).generation
         }
-        val valid = generations.map { (generation, buckets) ->
-            leases.GENERATION.eq(generation).and(leases.BUCKET.`in`(buckets))
-        }
-        return MESSENGER_OUTBOX_EVENTS.BUCKET.`in`(
-            db.select(leases.BUCKET).from(leases).where(
-                leases.OWNER.eq(requireNotNull(ownership).owner),
-                leases.EXPIRES_AT.gt(postgresFunction("statement_timestamp", SQLDataType.TIMESTAMPWITHTIMEZONE)),
-                DSL.or(valid),
-            ),
+        return DSL.or(
+            generations.map { (generation, buckets) ->
+                bucket.eq(DSL.any(DSL.`val`(buckets.toTypedArray()))).and(currentGeneration.eq(generation))
+            },
         )
     }
 

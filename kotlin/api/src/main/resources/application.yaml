@@ -100,6 +100,8 @@ messenger:
       max-staleness: ${MESSENGER_DB_REPLICA_MAX_STALENESS:2s}
       check-interval: ${MESSENGER_DB_REPLICA_CHECK_INTERVAL:500ms}
       hikari:
+        data-source-properties:
+          readOnlyMode: always
         maximum-pool-size: ${MESSENGER_API_REPLICA_DB_POOL:8}
         connection-timeout: ${MESSENGER_API_REPLICA_DB_CONNECTION_TIMEOUT_MS:500}
   grpc:

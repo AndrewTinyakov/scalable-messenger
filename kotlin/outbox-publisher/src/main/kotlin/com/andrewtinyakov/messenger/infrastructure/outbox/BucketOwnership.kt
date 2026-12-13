@@ -17,11 +17,27 @@ class BucketOwnership(
     private val db: DSLContext,
     private val properties: BucketProperties,
     private val subscriptions: BucketSubscriptions,
+    private val publisher: OutboxPublisherProperties,
 ) {
     internal val owner = UUID.randomUUID().toString()
 
     @Volatile
     private var current = emptyMap<Int, BucketFence>()
+
+    private var nextSweep = OffsetDateTime.MIN
+
+    @Synchronized
+    internal fun claimable(
+        now: OffsetDateTime,
+    ): Map<Int, BucketFence> {
+        val live = snapshot(now)
+        val notified = subscriptions.drain()
+        if (notified.isEmpty() || now >= nextSweep) {
+            nextSweep = now.plus(publisher.pollInterval)
+            return live
+        }
+        return live.filterKeys(notified::contains)
+    }
 
     fun snapshot(
         now: OffsetDateTime,

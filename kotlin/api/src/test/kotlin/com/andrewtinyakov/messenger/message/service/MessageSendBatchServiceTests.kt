@@ -72,13 +72,16 @@ class MessageSendBatchServiceTests
             val commands = (1..16).map {
                 command(sender, newId(), "message $it", chat = chat)
             }
+            val sendingThread = Thread.currentThread()
             val statements = AtomicInteger()
             val previous = db.configuration().executeListenerProviders()
             val listener = object : ExecuteListener {
                 override fun executeStart(
                     context: ExecuteContext,
                 ) {
-                    statements.incrementAndGet()
+                    if (Thread.currentThread() === sendingThread) {
+                        statements.incrementAndGet()
+                    }
                 }
             }
             db.configuration().set(*previous, DefaultExecuteListenerProvider(listener))
@@ -93,7 +96,7 @@ class MessageSendBatchServiceTests
                 db.configuration().set(*previous)
             }
 
-            assertTrue(statements.get() in 1..15, "Expected one to 15 SQL executions, observed ${statements.get()}")
+            assertTrue(statements.get() in 1..6, "Expected at most six SQL executions, observed ${statements.get()}")
             assertEquals(
                 (1L..16L).toList(),
                 db.select(MESSAGES.SEQUENCE).from(MESSAGES).where(MESSAGES.CHAT_ID.eq(chat))

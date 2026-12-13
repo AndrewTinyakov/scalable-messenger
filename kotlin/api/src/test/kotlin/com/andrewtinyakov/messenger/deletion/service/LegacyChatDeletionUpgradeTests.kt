@@ -244,7 +244,7 @@ class LegacyChatDeletionUpgradeTests
                         chats,
                         DirectChatService(chats, DirectChatOutbox(mapper), JooqUserRepository(upgradedDb)),
                         JooqUserRepository(upgradedDb),
-                        MessageSendOutbox(chats, outbox, mapper),
+                        MessageSendOutbox(outbox, mapper),
                         tx,
                         clock,
                         MessageSendMetrics(metrics),

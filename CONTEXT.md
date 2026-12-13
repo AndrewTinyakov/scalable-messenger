@@ -19,6 +19,7 @@
 - **Received message** acknowledges one pending live frame without advancing device recovery.
 - **Dismissed** means the device explicitly skipped recovery through a chosen sequence.
 - **Recovery baseline** is the device's resolved position in a chat, reached through application, dismissal or certified history coverage.
+- **Older history page** is a backwards page with an explicit before cursor. A replica page requires a matching current visibility snapshot on the primary.
 - **History coverage** is the sequence interval an authoritative history snapshot certifies, including positions where the viewer has no visible row.
 - **Read through** is the account's declared read position in a chat, distinct from any device's recovery position.
 - **First read time** is when the server first accepted read progress through a message.

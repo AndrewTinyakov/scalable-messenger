@@ -22,6 +22,15 @@ class BucketSubscriptions(
 ) {
     @Volatile
     var signal: (() -> Unit)? = null
+    private val pending = mutableSetOf<Int>()
+
+    internal fun drain(): Set<Int> = synchronized(pending) {
+        pending.toSet()
+            .also {
+                pending.clear()
+            }
+    }
+
     private val resubscribe = AtomicBoolean()
     private val stateListener = object : RedisConnectionStateListener {
         override fun onRedisDisconnected(
@@ -97,7 +106,13 @@ class BucketSubscriptions(
                 channel: String,
                 message: String,
             ) {
-                signal?.invoke()
+                val bucket = channel.substringAfterLast(':').toIntOrNull() ?: return
+                if (bucket in 0 until OutboxBuckets.COUNT) {
+                    synchronized(pending) {
+                        pending.add(bucket)
+                    }
+                    signal?.invoke()
+                }
             }
         })
         return connection

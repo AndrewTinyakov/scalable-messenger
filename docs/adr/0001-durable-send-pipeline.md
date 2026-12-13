@@ -8,6 +8,8 @@ A client that saw Queued polls the request status with a capped, jittered backof
 
 The processor reserves distinct sender and request pairs in a single sorted insert. A conflict reads the winner's fingerprint and result. A new reservation has no status until that same transaction saves or rejects the request. Rolling back releases it. This removes a lock round trip per request while retaining sender-wide uniqueness across chats.
 
+For direct chats, load the two members once under the chat lock. Use the same set for sender validation and the two user rooms. The sequence update still checks every accepted sender in SQL. Group sends only fetch membership for candidate senders.
+
 Ordered send envelopes reduce broker publishes during bursts while preserving individual request outcomes and conversation order through retry. [Envelope tests](../../kotlin/api/src/test/kotlin/com/andrewtinyakov/messenger/message/service/MessageSendEnvelopeTests.kt)
 
 Forward through the same send transaction so retries keep their guarantees and the sender's access is checked when the copy is saved. [Forward tests](../../kotlin/api/src/test/kotlin/com/andrewtinyakov/messenger/message/service/MessageForwardTests.kt)

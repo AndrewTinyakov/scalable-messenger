@@ -4,12 +4,14 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxPublisherPropert
 import org.postgresql.Driver
 import org.postgresql.PGProperty
 import org.postgresql.ds.PGSimpleDataSource
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.util.Properties
 
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty("messenger.buckets.enabled", havingValue = "false", matchIfMissing = true)
 class OutboxListenConfiguration {
     @Bean
     fun outboxListenConnections(

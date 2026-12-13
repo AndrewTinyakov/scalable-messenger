@@ -11,6 +11,9 @@ import org.springframework.transaction.CannotCreateTransactionException
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.sql.SQLException
+
+private const val SERIALIZATION_FAILURE = "40001"
 
 @Component
 class ReadTransactions(
@@ -28,7 +31,20 @@ class ReadTransactions(
     fun <T> primary(
         snapshot: Boolean = false,
         block: () -> T,
-    ): T = read(snapshot, block)
+    ): T {
+        if (!snapshot || TransactionSynchronizationManager.isActualTransactionActive()) {
+            return read(snapshot, block)
+        }
+        return runCatching {
+            read(snapshot, block)
+        }
+            .getOrElse { failure ->
+                if (failure !is TransientDataAccessException || (failure.rootCause as? SQLException)?.sqlState != SERIALIZATION_FAILURE) {
+                    throw failure
+                }
+                read(snapshot, block)
+            }
+    }
 
     fun <T> primaryStatement(
         block: () -> T,
@@ -41,6 +57,7 @@ class ReadTransactions(
 
     fun <T : Any> replica(
         snapshot: Boolean = false,
+        validateOnPrimary: (T) -> Boolean = { true },
         block: () -> T?,
     ): T? {
         val route = replicaRoute
@@ -57,9 +74,11 @@ class ReadTransactions(
             val result = route.on {
                 read(snapshot, block)
             }
+            val valid = result != null && System.nanoTime() - deadline < 0 && validateOnPrimary(result)
             val outcome = when {
                 System.nanoTime() - deadline >= 0 -> ReplicaReadOutcome.EXPIRED
                 result == null -> ReplicaReadOutcome.REJECTED
+                !valid -> ReplicaReadOutcome.INVALIDATED
                 else -> ReplicaReadOutcome.SERVED
             }
             metrics.replicaRead(outcome)

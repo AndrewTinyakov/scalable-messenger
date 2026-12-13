@@ -1,4 +1,5 @@
 x-ysql: &ysql
+  SPRING_JOOQ_SQL_DIALECT: YUGABYTEDB
   SPRING_DATASOURCE_URL: jdbc:postgresql://ysql:5433/messenger
   SPRING_DATASOURCE_USERNAME: messenger_runtime
   SPRING_DATASOURCE_PASSWORD: ''
@@ -51,7 +52,9 @@ services:
       ysql-init: { condition: service_completed_successfully }
       rabbitmq-cluster-init: { condition: service_completed_successfully }
   messenger-outbox-publisher:
-    environment: *ysql
+    environment:
+      <<: *ysql
+      SPRING_DATASOURCE_URL: jdbc:postgresql://ysql:5433/messenger?options=-c%20yb_enable_cbo=off
     depends_on: !override
       ysql-init: { condition: service_completed_successfully }
       redis-cluster-init: { condition: service_completed_successfully }

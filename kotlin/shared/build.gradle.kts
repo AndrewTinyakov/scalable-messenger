@@ -34,6 +34,7 @@ dependencies {
     api("tools.jackson.module:jackson-module-kotlin")
     api("com.github.f4b6a3:ulid-creator:5.2.4")
     api("org.postgresql:postgresql")
+    runtimeOnly("com.yugabyte:jdbc-yugabytedb:42.7.3-yb-7")
     implementation("com.github.ben-manes.caffeine:caffeine")
     implementation("org.springframework:spring-web")
     compileOnly("jakarta.servlet:jakarta.servlet-api")

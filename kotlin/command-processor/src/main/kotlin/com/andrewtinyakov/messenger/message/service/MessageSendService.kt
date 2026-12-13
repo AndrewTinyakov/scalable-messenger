@@ -4,6 +4,7 @@ import com.andrewtinyakov.messenger.auth.model.UserId
 import com.andrewtinyakov.messenger.auth.repository.UserRepository
 import com.andrewtinyakov.messenger.chat.model.Chat
 import com.andrewtinyakov.messenger.chat.model.ChatId
+import com.andrewtinyakov.messenger.chat.model.ChatKind
 import com.andrewtinyakov.messenger.chat.repository.ChatRepository
 import com.andrewtinyakov.messenger.chat.service.DirectChatService
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
@@ -275,15 +276,18 @@ class MessageSendService(
         requests: List<SendRequest>,
         sendable: List<SendRequest>,
     ): SendChatContext {
-        val members = chat?.let {
-            chatRepository.existingMemberIds(
-                it.id,
-                requests.map { request ->
-                    request.senderId
+        val members = when (chat?.kind) {
+            null -> emptySet()
+
+            ChatKind.DIRECT -> chatRepository.findMemberIds(chat.id).toSet()
+
+            ChatKind.GROUP -> chatRepository.existingMemberIds(
+                chat.id,
+                sendable.map {
+                    it.senderId
                 }.distinct(),
             )
         }
-            .orEmpty()
         SendStageRecorder.requests(SendStage.MEMBERSHIP_CHECKED, requests) {
             it.requestId.value
         }
@@ -411,7 +415,7 @@ class MessageSendService(
         SendStageRecorder.requests(SendStage.SEQUENCES_ALLOCATED, accepted) {
             it.requestId.value
         }
-        val rooms = messageSendOutbox.rooms(chat)
+        val rooms = messageSendOutbox.rooms(chat, context.members)
         val pending = accepted.mapIndexed { index, request ->
             prepareMessage(
                 request = request,

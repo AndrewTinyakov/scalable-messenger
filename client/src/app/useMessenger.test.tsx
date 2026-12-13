@@ -45,6 +45,8 @@ let summaryRequests: (() => void)[]
 let summaryBatches: string[][]
 let failSummaries: number
 let summaryFailureStatus: number
+let summaryRetryAfter: string | null
+let summaryAttemptsAt: number[]
 let summarySequence: string
 let pagedDirectory: boolean
 let chatRequests: ((value: Response) => void)[]
@@ -173,6 +175,8 @@ beforeEach(() => {
   summaryBatches = []
   failSummaries = 0
   summaryFailureStatus = 503
+  summaryRetryAfter = null
+  summaryAttemptsAt = []
   summarySequence = group.lastSequence
   pagedDirectory = false
   chatRequests = []
@@ -369,9 +373,16 @@ beforeEach(() => {
       })
     }
     if (path.endsWith('/chats/summaries')) {
+      summaryAttemptsAt.push(Date.now())
       if (failSummaries > 0) {
         failSummaries -= 1
-        return Response.json({ message: 'Unavailable' }, { status: summaryFailureStatus })
+        return Response.json(
+          { message: 'Unavailable' },
+          {
+            status: summaryFailureStatus,
+            headers: summaryRetryAfter ? { 'Retry-After': summaryRetryAfter } : {},
+          },
+        )
       }
       const { chatIds } = JSON.parse(String(options?.body)) as { chatIds: string[] }
       summaryBatches.push(chatIds)
@@ -938,8 +949,9 @@ describe('messenger request coordination', () => {
     })
     await act(async () => {
       sockets[0].close()
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(2000)
       sockets[1].open()
+      await vi.advanceTimersByTimeAsync(1000)
     })
     expect(presenceFrames(sockets[1])[0]).toEqual({
       type: 'watch_presence',
@@ -1383,6 +1395,35 @@ describe('messenger request coordination', () => {
       await vi.advanceTimersByTimeAsync(20000)
     })
     expect(failSummaries).toBe(4)
+  })
+
+  it('holds repair retries and new repairs until a long Retry-After passes', async () => {
+    vi.useFakeTimers()
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.closeChat()
+    })
+    failSummaries = 1
+    summaryFailureStatus = 429
+    summaryRetryAfter = '60'
+    lastSummary = edited
+    await act(async () => {
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(2100)
+    })
+    expect(summaryAttemptsAt).toHaveLength(1)
+    const limitedAt = summaryAttemptsAt[0]
+    await act(async () => {
+      sockets[0].event(staleItem())
+      await vi.advanceTimersByTimeAsync(limitedAt + 59999 - Date.now())
+    })
+    expect(summaryAttemptsAt).toHaveLength(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(summaryAttemptsAt).toEqual([limitedAt, limitedAt + 60000])
+    expect(messenger.chats.find((chat) => chat.id === chatId)?.lastMessage).toEqual(edited)
   })
 
   it('retries a failed repair without another socket event', async () => {
@@ -2546,8 +2587,9 @@ describe('messenger request coordination', () => {
     })
     await act(async () => {
       sockets[0].close()
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(2000)
       sockets[1].open()
+      await vi.advanceTimersByTimeAsync(1000)
     })
     await act(async () => {
       chatRequests[0](Response.json({ chats: [group], nextCursor: null }))
@@ -2892,6 +2934,51 @@ describe('messenger request coordination', () => {
     expect(paths.filter((path) => path.endsWith('/messages'))).toHaveLength(2)
   })
 
+  it('holds the fan-out of an automatic reconnect until its settle delay passes', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    window.history.replaceState(null, '', `/groups/${chatId}`)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+    })
+    await act(async () => {
+      sockets[0].close()
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    paths = []
+    await act(async () => {
+      sockets[1].open()
+      await vi.advanceTimersByTimeAsync(499)
+    })
+    expect(sockets[1].sent).toEqual([])
+    expect(paths.filter((path) => path.endsWith('/messages'))).toEqual([])
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(sockets[1].sent).not.toEqual([])
+    expect(paths.filter((path) => path.endsWith('/messages'))).toHaveLength(1)
+  })
+
+  it('announces an automatic reconnect at once while a send is pending', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    await renderMessenger()
+    await act(async () => {
+      sockets[0].open()
+      messenger.sendMessage(chatId, 'Waiting for a result')
+    })
+    await act(async () => {
+      sockets[0].close()
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    paths = []
+    await act(async () => {
+      sockets[1].open()
+    })
+    expect(paths.some((path) => path.includes('/sends/status'))).toBe(true)
+  })
+
   it('runs required history recovery after reconnect despite fresh focus data', async () => {
     vi.useFakeTimers()
     window.history.replaceState(null, '', `/groups/${chatId}`)
@@ -2906,8 +2993,9 @@ describe('messenger request coordination', () => {
 
     await act(async () => {
       sockets[0].close()
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(2000)
       sockets[1].open()
+      await vi.advanceTimersByTimeAsync(1000)
     })
 
     expect(paths.filter((path) => path.endsWith('/messages'))).toHaveLength(1)

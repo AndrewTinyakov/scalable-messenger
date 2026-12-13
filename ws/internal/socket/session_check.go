@@ -6,12 +6,14 @@ import (
 	"sync"
 	"time"
 
+	"messenger/ws/internal/backoff"
 	"messenger/ws/internal/grpcauth"
 )
 
 const (
 	sessionCheckInterval       = 5 * time.Minute
 	sessionCheckRetry          = 30 * time.Second
+	sessionCheckRetrySpread    = 0.2
 	sessionAuthorizationWindow = 3 * sessionCheckInterval
 	sessionCheckBatchSize      = 100
 	sessionCheckWorkers        = 4
@@ -100,7 +102,7 @@ func (s *Server) checkSessionBatch(batch sessionCheckBatch, now time.Time) {
 	cancel()
 	if err != nil {
 		s.logger.Warn("validate WS sessions", "error", err, "sessions", len(ids))
-		s.retrySessionChecks(batch, now.Add(sessionCheckRetry))
+		s.retrySessionChecks(batch, now.Add(backoff.Jitter(sessionCheckRetry, sessionCheckRetrySpread, s.random)))
 		return
 	}
 	for id, connections := range batch {

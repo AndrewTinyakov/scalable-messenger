@@ -1,0 +1,10 @@
+services:
+  postgres:
+    environment:
+      POSTGRES_INITDB_WALDIR: /benchmark-wal/wal
+    volumes:
+      - type: bind
+        source: ${BENCHMARK_WAL_DIR:?Set BENCHMARK_WAL_DIR to a fresh host directory}
+        target: /benchmark-wal
+        bind:
+          create_host_path: false

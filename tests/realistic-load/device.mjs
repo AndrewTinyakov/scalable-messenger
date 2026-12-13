@@ -1,11 +1,12 @@
 import timers from 'node:timers/promises';
 import { MAX_PRESENCE_TARGETS, validDateTime } from '../features-load/presence.mjs';
 import { ulid } from '../support/fixtures.mjs';
-import { retryableSendErrors } from './send-recovery.mjs';
+import { retryableSendErrors, transientSendErrors } from './send-recovery.mjs';
 import { checkSendStatuses, sendTiming } from './send-timings.mjs';
-import { check, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
+import { check, clientCommands, Fault, greater, isId, isSeq, join, query, Socket } from './transport.mjs';
 import { FrameType } from '../support/generated/socket-vocabulary.mjs';
 import { SidebarRepairs } from './sidebar-repairs.mjs';
+import { assignRandom, reconnectDelay, seededRandom, settleDelay } from './client-retry.mjs';
 
 const LINGER_MS = 120_000;
 const LINGER_MAX = 3;
@@ -16,6 +17,7 @@ const LIVE_ONLINE_COUNT_MAX_MEMBERS = 200;
 const PRESENCE_RETRY_MS = 3000;
 const PRESENCE_RETRY_MAX_MS = 48_000;
 const PRESENCE_RETRY_QUIET_MS = 60_000;
+const GROUP_SUBSCRIBE_RETRIES = 3;
 const retriedWatchErrors = new Set(['RATE_LIMITED', 'DEPENDENCY_UNAVAILABLE']);
 const watchRetryCounters = { [FrameType.WATCH_PRESENCE]: 'presence.watchRetries', [FrameType.WATCH_ONLINE_COUNT]: 'presence.onlineCountRetries' };
 const idleWatchRetry = () => ({ timer: null, queued: false, socket: null, wait: 0, delay: PRESENCE_RETRY_MS, failedAt: -Infinity });
@@ -56,6 +58,7 @@ const recoveryState = (selection, view) => ({ selection, installation: view.inst
 export class Device {
   pendingSends = new Set();
   sendLifetime = new AbortController();
+  liveRefreshLifetime = new AbortController();
   connectionWaiters = new Set();
   connectionObservers = new Set();
   pendingConnectionChanges = 0;
@@ -87,6 +90,8 @@ export class Device {
   selectionEndedAt = new Map();
 
   endSelection() {
+    if (this.groupSubscription?.waiting) this.subscriptionOwnerUnknown = true;
+    this.clearGroupSubscription();
     const endedAt = performance.now();
     this.traceRead(null, 'selectionEnded', undefined, endedAt);
     this.selectionEndedAt.set(this.selection, endedAt);
@@ -99,6 +104,8 @@ export class Device {
     return ended - since;
   }
   subscribedTo = null;
+  groupSubscription = null;
+  subscriptionOwnerUnknown = false;
   refreshes = new Map();
   watch = new Map();
   phase = 'closed';
@@ -110,8 +117,9 @@ export class Device {
   rosterRevision = 0;
   dirtyRosters = new WeakSet();
 
-  constructor(state, credentials, actor, watchPace = { nextAt: 0 }) {
+  constructor(state, credentials, actor, watchPace = { nextAt: 0 }, index = 0) {
     Object.assign(this, { state, credentials, actor, watchPace });
+    this.random = assignRandom(credentials, seededRandom(state.plan?.seed ?? 0, actor, index));
     if (state.http?.options?.sidebarRepair !== 'historical') this.sidebarRepairs = new SidebarRepairs(this);
   }
 
@@ -131,10 +139,12 @@ export class Device {
   }
 
   recheckReads(id) {
+    const signal = this.liveRefreshLifetime.signal;
+    if (signal.aborted) return;
     const view = this.view(id);
     view.readOwed = this.selection;
     if (view.readCheck) return view.readCheck;
-    const owed = () => view.readOwed === this.selection && this.selected?.id === id;
+    const owed = () => !signal.aborted && view.readOwed === this.selection && this.selected?.id === id;
     view.readCheck = this.backgroundTask('live.state/' + id, async () => {
       while (owed()) {
         const selection = view.readOwed;
@@ -143,6 +153,7 @@ export class Device {
           await this.sync(id, { primary: true });
           view.readFailures = 0;
         } catch (error) {
+          if (signal.aborted && error.code === 'http401') return;
           this.state.metrics.failure('live', error);
           if (++view.readFailures < 3 && view.readOwed === null) view.readOwed = selection;
           break;
@@ -602,7 +613,7 @@ export class Device {
     return next;
   }
 
-  connect(revision = this.connectionRevision, capacitySignal = this.connectionRecovery.signal) {
+  connect(revision = this.connectionRevision, capacitySignal = this.connectionRecovery.signal, settle) {
     return this.connectionChange(async () => {
       capacitySignal.throwIfAborted();
       check(revision === this.connectionRevision, 'socketClosed');
@@ -622,8 +633,9 @@ export class Device {
       }
       const socket = new Socket(this.state.http, this.credentials, frame => {
         if (this.socket === socket && revision === this.connectionRevision) this.onFrame(frame);
-      });
+      }, () => this.lost(socket, revision));
       this.socket = socket;
+      this.subscriptionOwnerUnknown = false;
       const opening = this.openingConnection = { revision, phase: 'connectionChange' };
       const advance = phase => {
         opening.phase = phase;
@@ -632,6 +644,8 @@ export class Device {
       try {
         await socket.open(capacitySignal, advance);
         capacitySignal.throwIfAborted();
+        const settling = settle?.() ?? 0;
+        if (settling > 0) await timers.setTimeout(settling, undefined, { signal: capacitySignal });
         check(revision === this.connectionRevision, 'socketClosed');
         if (!this.foreground) this.send({ type: 'activity', active: false, visible: false });
         this.subscribe(this.selected);
@@ -647,6 +661,46 @@ export class Device {
         this.openingConnection = null;
       }
     });
+  }
+
+  lost(socket, revision) {
+    if (this.socket !== socket || revision !== this.connectionRevision || this.state.acceptingEvents === false) return;
+    const recovery = AbortSignal.any([this.connectionRecovery.signal, this.state.signal]);
+    const current = () => !recovery.aborted && revision === this.connectionRevision;
+    this.backgroundTask('socket.reconnect', async () => {
+      const started = performance.now();
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await timers.setTimeout(reconnectDelay(attempt, this.random), undefined, { signal: recovery });
+        } catch (error) {
+          if (recovery.aborted) return;
+          throw error;
+        }
+        if (!current() || this.connected) return;
+        this.state.metrics.count('socket.reconnectAttempts');
+        try {
+          await this.connect(revision, this.connectionRecovery.signal, () =>
+            [...this.pendingSends].some(record => !record.saved && !record.rejected) ? 0 : settleDelay(this.random));
+          break;
+        } catch (error) {
+          if (!current()) return;
+          if (error instanceof Fault && /^http40[13]$/.test(error.code)) throw error;
+        }
+      }
+      this.state.metrics.count('socket.reconnects');
+      this.state.metrics.observe('socket.reconnect', performance.now() - started);
+      await this.restoreAfterReconnect();
+    });
+  }
+
+  restoreAfterReconnect() {
+    const chat = this.selected;
+    this.refreshPresence();
+    this.backgroundTask('sidebar.initial', async () => {
+      await timers.setTimeout(250, undefined, { signal: this.state.signal });
+      this.sidebar();
+    });
+    return join([chat && this.catchUp(chat.id), this.refreshFeatures(chat, true), this.reconcile()]);
   }
 
   cancelConnectionRecovery() {
@@ -676,6 +730,7 @@ export class Device {
     check(revision === this.connectionRevision, 'socketClosed');
     const capacitySignal = this.connectionRecovery.signal;
     this.phase = 'opening';
+    if (this.liveRefreshLifetime.signal.aborted) this.liveRefreshLifetime = new AbortController();
     this.foreground = true;
     if (restore) {
       const result = await this.state.http.request(this.credentials, '/auth/session', 'GET', undefined, { capacitySignal });
@@ -698,6 +753,7 @@ export class Device {
 
   async close() {
     this.phase = 'closed';
+    this.liveRefreshLifetime.abort();
     this.navigation++;
     this.sendLifetime.abort();
     this.sendLifetime = new AbortController();
@@ -721,6 +777,50 @@ export class Device {
     this.send({ type: 'subscribe_many', subscriptions: [{
       chatId: chat.id, kind: chat.kind, lastAppliedSequence: view.baseline, ...this.roomCursors.get(room),
     }] });
+    if (chat.kind === 'GROUP' && this.selected?.id === chat.id) {
+      this.groupSubscription ??= { chatId: chat.id, attempts: 0, timer: null, failure: null, waiting: false };
+      if (this.groupSubscription.waiting) this.subscriptionOwnerUnknown = true;
+      this.groupSubscription.waiting = true;
+    } else {
+      this.subscriptionOwnerUnknown = true;
+    }
+  }
+
+  clearGroupSubscription() {
+    clearTimeout(this.groupSubscription?.timer);
+    this.groupSubscription = null;
+  }
+
+  retryGroupSubscription(frame) {
+    const subscription = this.groupSubscription;
+    if (frame.requestId || !subscription || this.subscriptionOwnerUnknown || !this.connected ||
+        this.selected?.id !== subscription.chatId || ![FrameType.SUBSCRIBE, FrameType.SUBSCRIBE_MANY].includes(frame.command)) return false;
+    if (!subscription.waiting || !retriedWatchErrors.has(frame.code) || subscription.attempts >= GROUP_SUBSCRIBE_RETRIES) {
+      this.clearGroupSubscription();
+      return false;
+    }
+    subscription.waiting = false;
+    subscription.failure = frame.code;
+    subscription.timer = setTimeout(() => {
+      subscription.timer = null;
+      if (this.groupSubscription !== subscription || !this.connected || this.state.acceptingEvents === false) return;
+      this.state.metrics.count('subscription.retries');
+      try {
+        this.subscribe(this.selected);
+      } catch (error) {
+        this.clearGroupSubscription();
+        this.state.metrics.failure('subscription.retryWrite', error);
+      }
+    }, reconnectDelay(++subscription.attempts, this.random));
+    subscription.timer.unref();
+    return true;
+  }
+
+  finishGroupSubscription() {
+    if (this.groupSubscription?.failure && this.connected) {
+      this.state.metrics.failure('subscription.cutoff', new Fault(this.groupSubscription.failure));
+    }
+    this.clearGroupSubscription();
   }
 
   install(id, page, replace = false) {
@@ -1136,11 +1236,22 @@ export class Device {
     const { type, chatId } = frame;
     metrics.count('frame.' + type);
     if (type === 'error') {
-      metrics.failure('socket.server', new Fault(statusCodes.has(frame.code) ? frame.code : 'socketError'));
+      if (frame.code === 'RATE_LIMITED' || frame.code === 'INVALID_FRAME') {
+        const command = clientCommands.has(frame.command) ? frame.command
+          : this.state.sends?.has(frame.requestId) ? FrameType.SEND : 'unknown';
+        metrics.count((frame.code === 'RATE_LIMITED' ? 'socket.rateLimited.' : 'socket.invalidFrame.') + command);
+      }
+      if (!this.retryGroupSubscription(frame)) {
+        metrics.failure('socket.server', new Fault(statusCodes.has(frame.code) ? frame.code : 'socketError'));
+      }
       this.watchFailed(frame);
     }
     if (type === 'queued') {
       const record = this.state.sends?.get(frame.requestId);
+      if (record?.device === this && !record.queued) {
+        record.queued = true;
+        record.wake?.abort();
+      }
       if (record?.device === this && record.timing) sendTiming(record, 'queued');
     }
     if (type === 'latest') {
@@ -1220,6 +1331,8 @@ export class Device {
         }
       }
     } else if (type === 'subscribed' && this.selected?.id === chatId) {
+      if (this.groupSubscription?.chatId === chatId) this.subscriptionOwnerUnknown = false;
+      this.clearGroupSubscription();
       this.subscribedTo = chatId;
     } else if (type === 'reads_changed' && this.selected?.id === chatId) {
       this.traceRead(chatId, 'readsChanged', { stateCheckPending: this.view(chatId).readCheck !== null });
@@ -1227,9 +1340,17 @@ export class Device {
     } else if (type === 'message_changed' || type === 'history_changed') {
       this.backgroundTask('live.visibility/' + chatId, () => this.sync(chatId));
     } else if (type === 'pins_changed' && this.selected?.id === chatId) {
-      this.backgroundTask('live.pins/' + chatId, async () => {
-        await timers.setTimeout(250, undefined, { signal: this.state.signal });
-        await this.get(chatPath(chatId) + '/pins', { limit: 50 });
+      const signal = this.liveRefreshLifetime.signal;
+      const selection = this.selection;
+      this.backgroundTask('live.pins/' + chatId + '/' + selection, async () => {
+        try {
+          await timers.setTimeout(250, undefined, { signal });
+          if (this.selection !== selection || this.selected?.id !== chatId) return;
+          await this.state.http.request(this.credentials, query(chatPath(chatId) + '/pins', { limit: 50 }),
+            'GET', undefined, { capacitySignal: signal });
+        } catch (error) {
+          if (!signal.aborted) throw error;
+        }
       });
     } else if (type === 'recovery_failed') {
       this.traceRead(chatId, 'recoveryFailed');
@@ -1243,7 +1364,10 @@ export class Device {
         const outcome = statusCodes.has(code) || rejections.has(code) ? code : 'sendRejected';
         if (record.timing) sendTiming(record, type === 'error' ? 'gatewayError' : 'sendRejected', { code: outcome });
         if (type === 'error' && retryableSendErrors.has(code)) {
-          if (code !== 'PUBLISH_UNKNOWN') record.wake?.abort();
+          if (transientSendErrors.has(code) && record.wake) {
+            record.transient = true;
+            record.wake.abort();
+          }
         } else record.finish(null, outcome);
       }
     }

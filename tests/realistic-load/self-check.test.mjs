@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Device } from './device.mjs';
 import { mergeReports } from './merge.mjs';
-import { buildPlan } from './plan.mjs';
+import { buildPlan, validateProfile } from './plan.mjs';
 import { resolveReference, schedule } from './schedule.mjs';
 import { Http, Measurements } from './transport.mjs';
 
@@ -195,6 +195,19 @@ test('ramp profile adds users in stages at a steady per-user rate', () => {
   assert.ok(Math.abs(late / early - 1) < .25, `${early} vs ${late}`);
   assert.throws(() => buildPlan({ ...input, ramp: { ...input.ramp, stages: input.ramp.stages.slice(1) } }, 1118), /ramp/);
   assert.equal(JSON.stringify(buildPlan(profile('users-200'), 1118)), JSON.stringify(buildPlan(profile('users-200'), 1118)));
+});
+
+test('stress-peak runs the stress-ramp workload through its two peak stages', () => {
+  const stages = ({ ramp, durationMs }) => ramp.stages.map((stage, i) =>
+    ({ users: stage.users, lengthMs: (ramp.stages[i + 1]?.atMs ?? durationMs) - stage.atMs }));
+  const workload = ({ name: _name, durationMs: _durationMs, ramp: { stages: _stages, ...ramp }, ...rest }) => ({ ...rest, ramp });
+  const peak = profile('stress-peak');
+  const full = profile('stress-ramp');
+  validateProfile(peak, 1118);
+  assert.equal(peak.name, 'stress-peak');
+  assert.deepEqual(workload(peak), workload(full));
+  assert.deepEqual(stages(peak).slice(-2), stages(full).slice(-2));
+  assert.ok(stages(peak)[0].users < stages(peak)[1].users);
 });
 
 test('stage metrics follow the clock', () => {

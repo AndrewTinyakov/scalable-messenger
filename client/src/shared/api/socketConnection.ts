@@ -1,6 +1,6 @@
 import { isNetworkOnline, subscribeNetwork } from '../lib/network'
-import { reconnectDelay } from '../lib/retry'
-import { ApiError } from './http'
+import { reconnectDelay, timerDelay } from '../lib/retry'
+import { ApiError, earliestRetryAt } from './http'
 import {
   COMMAND_ERRORS_OFFER,
   decodeSocketEvent,
@@ -49,6 +49,7 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
   let lifecycle: ConnectionLifecycle = { phase: 'idle' }
   let ticket: { token: string; expiresAt: number } | null = null
   let attempts = 0
+  let ticketRetryAt = 0
 
   function transition(next: ConnectionLifecycle): void {
     if ('timer' in lifecycle) clearTimeout(lifecycle.timer)
@@ -70,14 +71,15 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
     )
       return
     options.onState('offline')
-    const delay = reconnectDelay(++attempts, options.random)
+    const delay = Math.max(reconnectDelay(++attempts, options.random), ticketRetryAt - Date.now())
     options.onRetryScheduled?.(Date.now() + delay)
     transition({
       phase: 'waiting',
       timer: setTimeout(() => {
         transition({ phase: 'idle' })
-        void connect('scheduledRetry')
-      }, delay),
+        if (Date.now() < ticketRetryAt) retry()
+        else void connect('scheduledRetry')
+      }, timerDelay(delay)),
     })
   }
 
@@ -101,6 +103,7 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
           ? await options.ticket(request.controller.signal)
           : ticket
       if (lifecycle !== request || !isNetworkOnline()) return
+      ticketRetryAt = 0
       ticket = freshTicket
       const active = new WebSocket(options.url, [
         SEND_BATCH_PROTOCOL,
@@ -172,14 +175,19 @@ export function connectSocket(options: SocketConnectionOptions): SocketConnectio
     } catch (error) {
       if (lifecycle !== request) return
       if (error instanceof ApiError && error.status === 401) revokeSession()
-      else retry()
+      else {
+        ticketRetryAt = earliestRetryAt(error)
+        retry()
+      }
     }
   }
 
   const unsubscribe = subscribeNetwork(() => {
     if (lifecycle.phase === 'disposed' || lifecycle.phase === 'revoked') return
     if (isNetworkOnline()) {
-      if (lifecycle.phase === 'idle' || lifecycle.phase === 'offline') connectNow()
+      if (lifecycle.phase !== 'idle' && lifecycle.phase !== 'offline') return
+      if (ticketRetryAt > Date.now()) retry()
+      else connectNow()
       return
     }
     if (lifecycle.phase === 'ticket') lifecycle.controller.abort()

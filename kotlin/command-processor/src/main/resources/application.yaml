@@ -61,3 +61,5 @@ messenger:
       jitter: ${MESSENGER_DEPENDENCY_OUTAGE_JITTER:0.2}
     dependency-saturation:
       pause: ${MESSENGER_DEPENDENCY_SATURATION_PAUSE:250ms}
+      outage-after-failures: ${MESSENGER_DEPENDENCY_SATURATION_OUTAGE_AFTER_FAILURES:10}
+      outage-after: ${MESSENGER_DEPENDENCY_SATURATION_OUTAGE_AFTER:60s}

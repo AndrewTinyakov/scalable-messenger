@@ -3,6 +3,7 @@ package com.andrewtinyakov.messenger.ws.grpc
 import com.andrewtinyakov.messenger.auth.model.AuthenticatedSession
 import com.andrewtinyakov.messenger.auth.model.SessionId
 import com.andrewtinyakov.messenger.auth.model.UserId
+import com.andrewtinyakov.messenger.auth.model.ValidationDeadline
 import com.andrewtinyakov.messenger.auth.model.isValidSessionId
 import com.andrewtinyakov.messenger.auth.service.SessionValidationService
 import com.andrewtinyakov.messenger.chat.model.ChatId
@@ -38,14 +39,17 @@ import com.andrewtinyakov.messenger.ws.model.PresenceVisibility
 import com.andrewtinyakov.messenger.ws.repository.ChannelAuthorizationRepository
 import com.andrewtinyakov.messenger.ws.repository.GroupAuthorizationRepository
 import com.andrewtinyakov.messenger.ws.repository.PresenceRepository
+import io.grpc.Context
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
 import io.grpc.stub.StreamObserver
 import org.springframework.stereotype.Component
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.concurrent.TimeUnit
 import com.andrewtinyakov.messenger.generated.grpc.PresenceLevel as WirePresenceLevel
 
 private const val MAX_SESSIONS_PER_REQUEST = 100
@@ -107,7 +111,10 @@ class ChatAuthorizationGrpcService(
         responseObserver: StreamObserver<ValidateSessionsResponse>,
     ) =
         respond(responseObserver) {
-            val sessions = sessionValidation.findActive(requireSessionIds(request.sessionIdsList, MAX_SESSIONS_PER_REQUEST))
+            val sessions = sessionValidation.findActive(
+                requireSessionIds(request.sessionIdsList, MAX_SESSIONS_PER_REQUEST),
+                callerDeadline(),
+            )
             ValidateSessionsResponse.newBuilder().addAllSessions(
                 sessions.map {
                     it.toResponse()
@@ -264,8 +271,13 @@ class ChatAuthorizationGrpcService(
     private fun requireSession(
         value: String,
     ): AuthenticatedSession =
-        sessionValidation.findActive(requireSessionId(value))
+        sessionValidation.findActive(requireSessionId(value), callerDeadline())
             ?: throw Status.UNAUTHENTICATED.withDescription("Session expired or revoked").asRuntimeException()
+
+    private fun callerDeadline(): ValidationDeadline? = Context.current().deadline
+        ?.let {
+            ValidationDeadline.after(Duration.ofNanos(it.timeRemaining(TimeUnit.NANOSECONDS)))
+        }
 
     private fun requireGroupAuthorization(
         sessionId: SessionId,

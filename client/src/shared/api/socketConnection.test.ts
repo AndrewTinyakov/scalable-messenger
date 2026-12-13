@@ -415,4 +415,50 @@ describe('socket connection lifecycle', () => {
     expect(test.options.onSessionRevoked).not.toHaveBeenCalled()
     close()
   })
+
+  it('waits for the server retry time after a rate-limited ticket before fetching another', async () => {
+    vi.useFakeTimers()
+    const test = fixture()
+    test.options.random = () => 0.5
+    test.options.onRetryScheduled = vi.fn()
+    test.ticket.mockRejectedValueOnce(new ApiError(429, 'Too many requests', 60000))
+    const failedAt = Date.now()
+    const close = test.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.options.onRetryScheduled).toHaveBeenLastCalledWith(failedAt + 60000)
+    await vi.advanceTimersByTimeAsync(59999)
+    expect(test.ticket).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(test.ticket).toHaveBeenCalledTimes(2)
+    close()
+  })
+
+  it('keeps a network-online reconnect behind the server retry time of a rate-limited ticket', async () => {
+    vi.useFakeTimers()
+    let online = true
+    const network = Object.assign(new EventTarget(), {
+      navigator: {
+        get onLine() {
+          return online
+        },
+      },
+    })
+    vi.stubGlobal('window', network)
+    const test = fixture()
+    test.options.random = () => 0.5
+    test.ticket.mockRejectedValueOnce(new ApiError(429, 'Too many requests', 60000))
+    const failedAt = Date.now()
+    const close = test.start()
+    await vi.advanceTimersByTimeAsync(0)
+    online = false
+    network.dispatchEvent(new Event('offline'))
+    await vi.advanceTimersByTimeAsync(10000)
+    online = true
+    network.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(failedAt + 59999 - Date.now())
+    expect(test.ticket).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(test.ticket).toHaveBeenCalledTimes(2)
+    close()
+  })
 })

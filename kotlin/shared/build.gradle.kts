@@ -37,6 +37,8 @@ dependencies {
     implementation("org.springframework:spring-web")
     compileOnly("jakarta.servlet:jakarta.servlet-api")
     implementation("io.micrometer:micrometer-core")
+    compileOnly("org.springframework.boot:spring-boot-data-redis")
+    compileOnly("io.lettuce:lettuce-core")
     jooqCodegen("org.postgresql:postgresql")
 }
 

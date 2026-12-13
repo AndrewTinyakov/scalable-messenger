@@ -1734,6 +1734,14 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Redis",
+      "url": "/d/messenger-redis/messenger-redis",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
     }
   ],
   "description": "Operational triage for the local Messenger deployment. Scrape coverage, workload and timing boundaries are distinct signals."

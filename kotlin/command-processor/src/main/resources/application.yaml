@@ -55,3 +55,11 @@ management:
 messenger:
   messaging:
     send-batch-size: ${MESSENGER_SEND_BATCH_SIZE:16}
+    dependency-outage:
+      initial-delay: ${MESSENGER_DEPENDENCY_OUTAGE_INITIAL_DELAY:1s}
+      max-delay: ${MESSENGER_DEPENDENCY_OUTAGE_MAX_DELAY:30s}
+      jitter: ${MESSENGER_DEPENDENCY_OUTAGE_JITTER:0.2}
+    dependency-saturation:
+      pause: ${MESSENGER_DEPENDENCY_SATURATION_PAUSE:250ms}
+      outage-after-failures: ${MESSENGER_DEPENDENCY_SATURATION_OUTAGE_AFTER_FAILURES:10}
+      outage-after: ${MESSENGER_DEPENDENCY_SATURATION_OUTAGE_AFTER:60s}

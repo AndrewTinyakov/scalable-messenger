@@ -1,6 +1,7 @@
 import type { DeleteScope, DeleteTarget } from '../../entities/message/historySnapshot'
 import type { Session } from '../../entities/session/model'
 import { runtimeConfig } from '../config/runtime'
+import { MAX_REQUEST_RETRY_AFTER_MS, requestRetryDelay } from '../lib/retry'
 import { isRecord } from '../lib/validation'
 import { decodeActiveSessions, decodeRevokedSessions } from './accountDecode'
 import {
@@ -112,6 +113,8 @@ const apiErrorCodes = {
 } satisfies Record<ApiErrorCode, true>
 
 export class ApiError extends Error {
+  readonly retryAt: number
+
   constructor(
     public status: number,
     message: string,
@@ -120,6 +123,7 @@ export class ApiError extends Error {
     public fieldErrors: ApiFieldError[] = [],
   ) {
     super(message)
+    this.retryAt = Number.isFinite(retryAfter) && retryAfter > 0 ? Date.now() + retryAfter : 0
   }
 
   fieldError(field: string): string | undefined {
@@ -139,6 +143,10 @@ function problemFieldErrors(value: unknown): ApiFieldError[] {
     (item): item is ApiFieldError =>
       isRecord(item) && typeof item.field === 'string' && typeof item.message === 'string',
   )
+}
+
+export function earliestRetryAt(cause: unknown): number {
+  return cause instanceof ApiError ? cause.retryAt : 0
 }
 
 export function isWaitingFailure(cause: unknown): boolean {
@@ -231,10 +239,8 @@ async function request<T>(
         cause instanceof ApiError && Number.isFinite(cause.retryAfter)
           ? Math.max(0, cause.retryAfter)
           : 0
-      const delay = Math.min(
-        30000,
-        Math.max(500 * 2 ** failures * (0.75 + Math.random() * 0.5), retryAfter),
-      )
+      if (retryAfter > MAX_REQUEST_RETRY_AFTER_MS) throw cause
+      const delay = requestRetryDelay(failures, retryAfter)
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           clearTimeout(timer)

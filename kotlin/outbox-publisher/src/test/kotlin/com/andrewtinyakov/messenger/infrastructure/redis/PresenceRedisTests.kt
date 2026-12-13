@@ -1,5 +1,6 @@
 package com.andrewtinyakov.messenger.infrastructure.redis
 
+import io.lettuce.core.resource.ClientResources
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
@@ -16,7 +17,7 @@ class PresenceRedisTests {
     @Test
     fun `presence revocations use the room Redis unless a presence Redis is set`() {
         val rooms = ReactiveStringRedisTemplate(mock(ReactiveRedisConnectionFactory::class.java))
-        assertSame(rooms, PresenceRedis.of(room.copy(clusterNodes = listOf("")), rooms).template)
+        assertSame(rooms, PresenceRedis.of(room.copy(clusterNodes = listOf("")), rooms, mock(ClientResources::class.java)).template)
     }
 
     @Test
@@ -73,6 +74,7 @@ class PresenceRedisTests {
             PresenceRedis.of(
                 room.copy(clusterNodes = listOf("presence-1:6379", " ")),
                 ReactiveStringRedisTemplate(mock(ReactiveRedisConnectionFactory::class.java)),
+                mock(ClientResources::class.java),
             )
         }
     }

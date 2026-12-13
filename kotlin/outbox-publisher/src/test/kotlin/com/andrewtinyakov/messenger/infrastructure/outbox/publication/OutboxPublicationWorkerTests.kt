@@ -426,7 +426,7 @@ class OutboxPublicationWorkerTests {
                 when (claims.incrementAndGet()) {
                     1 -> {
                         check(listening.await(5, TimeUnit.SECONDS))
-                        return@thenAnswer OutboxBatch(1, CompletableFuture.completedFuture(1))
+                        return@thenAnswer OutboxBatch(1, CompletableFuture.completedFuture(1), filled = true)
                     }
 
                     2 -> {

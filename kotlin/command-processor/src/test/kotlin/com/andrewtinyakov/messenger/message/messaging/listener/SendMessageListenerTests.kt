@@ -3,7 +3,12 @@ package com.andrewtinyakov.messenger.message.messaging.listener
 import com.andrewtinyakov.messenger.generated.messaging.command.SendCommandItemV1
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageBatchCommandV1
 import com.andrewtinyakov.messenger.generated.messaging.command.SendMessageCommandV1
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandDependencyFailure
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyOutageProperties
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyPause
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencySaturationProperties
 import com.andrewtinyakov.messenger.infrastructure.messaging.monitoring.CommandMetrics
+import com.andrewtinyakov.messenger.infrastructure.messaging.rabbit.DeadLetterReason
 import com.andrewtinyakov.messenger.message.model.CommandResult
 import com.andrewtinyakov.messenger.message.model.SendBatch
 import com.andrewtinyakov.messenger.message.monitoring.MessageSendMetrics
@@ -19,13 +24,21 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
+import org.mockito.stubbing.Answer
+import org.postgresql.util.PSQLException
+import org.postgresql.util.PSQLState
 import org.springframework.amqp.core.Message
 import org.springframework.amqp.core.MessageProperties
+import org.springframework.dao.CannotAcquireLockException
 import org.springframework.dao.TransientDataAccessResourceException
+import org.springframework.transaction.CannotCreateTransactionException
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.IOException
+import java.sql.SQLException
+import java.sql.SQLTransientConnectionException
+import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
@@ -36,7 +49,46 @@ class SendMessageListenerTests {
     private val metrics = SimpleMeterRegistry()
     private val transactions = RecordingTransactions()
     private val batches = MessageSendBatchService(service, TransactionTemplate(transactions), MessageSendMetrics(metrics))
-    private val listener = SendMessageListener(service, batches, CommandMetrics(metrics), mapper)
+    private val commandMetrics = CommandMetrics(metrics)
+    private val pauses = mutableListOf<Duration>()
+    private var duringPause: () -> Unit = {}
+    private var now = Duration.ZERO
+    private val dependencyPause = DependencyPause(
+        outage = DependencyOutageProperties(),
+        saturation = DependencySaturationProperties(
+            pause = Duration.ofMillis(250),
+            outageAfterFailures = 5,
+            outageAfter = Duration.ofSeconds(2),
+        ),
+        metrics = commandMetrics,
+        random = {
+            0.5
+        },
+        sleep = {
+            pauses += it
+            now += it
+            duringPause()
+        },
+        nanoTime = {
+            now.toNanos()
+        },
+    )
+    private val listener = SendMessageListener(service, batches, commandMetrics, dependencyPause, mapper)
+    private val outage =
+        CannotCreateTransactionException(
+            "Could not open JDBC Connection",
+            PSQLException("Connection refused", PSQLState.CONNECTION_UNABLE_TO_CONNECT),
+        )
+    private val saturation =
+        CannotCreateTransactionException(
+            "Could not open JDBC Connection",
+            SQLTransientConnectionException("pool - Connection is not available, request timed out after 30000ms"),
+        )
+
+    init {
+        Mockito.`when`(channel.isOpen).thenReturn(true)
+    }
+
     private val sender = newId()
     private val chat = newId()
     private val envelopeSentAt = OffsetDateTime.now(ZoneOffset.UTC)
@@ -104,9 +156,9 @@ class SendMessageListenerTests {
         val failing = command()
         Mockito.`when`(
             service.processBatchInTransaction(listOf(valid, failing)),
-        ).thenThrow(TransientDataAccessResourceException("unavailable"))
+        ).thenThrow(CannotAcquireLockException("lock wait"))
         Mockito.`when`(service.processBatchInTransaction(listOf(valid))).thenReturn(listOf(CommandResult.SAVED))
-        Mockito.`when`(service.processBatchInTransaction(listOf(failing))).thenThrow(TransientDataAccessResourceException("unavailable"))
+        Mockito.`when`(service.processBatchInTransaction(listOf(failing))).thenThrow(CannotAcquireLockException("lock wait"))
 
         listener.onSendCommand(listOf(message(valid, 1L), message(failing, 2L)), channel)
 
@@ -154,7 +206,7 @@ class SendMessageListenerTests {
     fun `commit failure cannot count a successful command result`() {
         val command = command()
         Mockito.`when`(service.processBatchInTransaction(listOf(command))).thenReturn(listOf(CommandResult.SAVED))
-        transactions.commitFailure = TransientDataAccessResourceException("commit failed")
+        transactions.commitFailure = CannotAcquireLockException("commit failed")
 
         listener.onSendCommand(listOf(message(command, 1L)), channel)
 
@@ -234,11 +286,11 @@ class SendMessageListenerTests {
         val commands = List(3) {
             command(envelopeSentAt)
         }
-        Mockito.`when`(service.processBatchInTransaction(commands)).thenThrow(TransientDataAccessResourceException("unavailable"))
+        Mockito.`when`(service.processBatchInTransaction(commands)).thenThrow(CannotAcquireLockException("lock wait"))
         Mockito.`when`(service.processBatchInTransaction(listOf(commands[0]))).thenReturn(listOf(CommandResult.SAVED))
         Mockito.`when`(
             service.processBatchInTransaction(listOf(commands[1])),
-        ).thenThrow(TransientDataAccessResourceException("unavailable"))
+        ).thenThrow(CannotAcquireLockException("lock wait"))
 
         listener.onSendCommand(listOf(envelope(commands, 7L)), channel)
 
@@ -324,10 +376,10 @@ class SendMessageListenerTests {
                 headers["x-death"] = listOf(mapOf("reason" to "delivery_limit"))
             }
 
-        listener.onExhaustedCommand(Message(mapper.writeValueAsBytes(envelopeCommand(commands)), dead), channel)
+        listener.onDeadLetteredCommand(Message(mapper.writeValueAsBytes(envelopeCommand(commands)), dead), channel)
 
         commands.forEach {
-            Mockito.verify(service).rejectExhausted(it)
+            Mockito.verify(service).rejectDeadLettered(it)
         }
         Mockito.verifyNoMoreInteractions(service)
         Mockito.verify(channel).basicAck(5L, false)
@@ -379,6 +431,314 @@ class SendMessageListenerTests {
         MessageProperties()
             .apply {
                 deliveryTag = tag
+            },
+    )
+
+    @Test
+    fun `a dependency outage pauses the consumer and resumes without rejecting settled or held deliveries`() {
+        val first = command()
+        val other = command().copy(chatId = newId())
+        Mockito.`when`(service.processBatchInTransaction(listOf(first))).thenReturn(listOf(CommandResult.SAVED))
+        Mockito.`when`(service.processBatchInTransaction(listOf(other)))
+            .thenThrow(outage)
+            .thenThrow(TransientDataAccessResourceException("connection lost", outage))
+            .thenReturn(listOf(CommandResult.SAVED))
+
+        listener.onSendCommand(listOf(message(first, 1L), message(other, 2L)), channel)
+
+        Mockito.verify(service, Mockito.times(1)).processBatchInTransaction(listOf(first))
+        Mockito.verify(service, Mockito.times(3)).processBatchInTransaction(listOf(other))
+        Mockito.verify(channel).basicAck(1L, false)
+        Mockito.verify(channel).basicAck(2L, false)
+        Mockito.verify(channel, Mockito.never()).basicReject(Mockito.anyLong(), Mockito.anyBoolean())
+        assertEquals(listOf(Duration.ofSeconds(1), Duration.ofSeconds(2)), pauses)
+        assertEquals(2.0, metrics.get("messenger.command.dependency.pauses").tag("kind", "send").counter().count())
+        assertEquals(1L, metrics.get("messenger.command.dependency.outage").tag("kind", "send").timer().count())
+        assertEquals(0.0, metrics.get("messenger.command.dependency.paused.consumers").tag("kind", "send").gauge().value())
+        assertEquals(
+            2.0,
+            metrics.get("messenger.command.consumed").tag("kind", "send").tag("outcome", "dependency_unavailable").counter().count(),
+        )
+    }
+
+    @Test
+    fun `an envelope hit by an outage is held rather than resolved item by item`() {
+        val commands = List(2) {
+            command(envelopeSentAt)
+        }
+        Mockito.`when`(service.processBatchInTransaction(commands))
+            .thenThrow(outage)
+            .thenReturn(
+                List(2) {
+                    CommandResult.SAVED
+                },
+            )
+
+        listener.onSendCommand(listOf(envelope(commands, 7L)), channel)
+
+        Mockito.verify(service, Mockito.times(2)).processBatchInTransaction(commands)
+        Mockito.verifyNoMoreInteractions(service)
+        Mockito.verify(channel).basicAck(7L, false)
+        Mockito.verify(channel, Mockito.never()).basicReject(Mockito.anyLong(), Mockito.anyBoolean())
+        assertEquals(1, pauses.size)
+    }
+
+    @Test
+    fun `a closed channel ends the pause and leaves redelivery to the broker`() {
+        val command = command()
+        Mockito.`when`(channel.isOpen).thenReturn(false)
+        Mockito.`when`(service.processBatchInTransaction(listOf(command))).thenThrow(outage)
+
+        val thrown = assertThrows(CommandDependencyFailure::class.java) {
+            listener.onSendCommand(listOf(message(command, 1L)), channel)
+        }
+
+        assertSame(outage, thrown.cause)
+        assertTrue(pauses.isEmpty())
+        Mockito.verify(channel).isOpen
+        Mockito.verifyNoMoreInteractions(channel)
+    }
+
+    @Test
+    fun `an exhausted command waits out an outage before it is rejected`() {
+        val command = command()
+        val dead = MessageProperties()
+            .apply {
+                deliveryTag = 6L
+                headers["x-death"] = listOf(mapOf("reason" to "delivery_limit"))
+            }
+        Mockito.doThrow(outage).doNothing().`when`(service).rejectDeadLettered(command)
+
+        listener.onDeadLetteredCommand(Message(mapper.writeValueAsBytes(command), dead), channel)
+
+        Mockito.verify(service, Mockito.times(2)).rejectDeadLettered(command)
+        Mockito.verify(channel).basicAck(6L, false)
+        Mockito.verify(channel, Mockito.never()).basicReject(Mockito.anyLong(), Mockito.anyBoolean())
+        assertEquals(1.0, metrics.get("messenger.command.dependency.pauses").tag("kind", "dead_letter").counter().count())
+    }
+
+    @Test
+    fun `pool saturation pauses briefly without growing the outage backoff or spending an attempt`() {
+        val command = command()
+        Mockito.`when`(service.processBatchInTransaction(listOf(command)))
+            .thenThrow(saturation)
+            .thenThrow(saturation)
+            .thenThrow(saturation)
+            .thenReturn(listOf(CommandResult.SAVED))
+
+        listener.onSendCommand(listOf(message(command, 1L)), channel)
+
+        Mockito.verify(channel).basicAck(1L, false)
+        Mockito.verify(channel, Mockito.never()).basicReject(Mockito.anyLong(), Mockito.anyBoolean())
+        assertEquals(
+            List(3) {
+                Duration.ofMillis(250)
+            },
+            pauses,
+        )
+        assertEquals(3.0, metrics.get("messenger.command.dependency.saturation.pauses").tag("kind", "send").counter().count())
+        assertEquals(0.0, metrics.get("messenger.command.dependency.pauses").tag("kind", "send").counter().count())
+        assertEquals(0L, metrics.get("messenger.command.dependency.outage").tag("kind", "send").timer().count())
+        assertEquals(0.0, metrics.get("messenger.command.dependency.saturated.consumers").tag("kind", "send").gauge().value())
+    }
+
+    @Test
+    fun `shutdown during a pause leaves held deliveries unsettled instead of retrying against a closing pool`() {
+        val command = command()
+        Mockito.`when`(service.processBatchInTransaction(listOf(command)))
+            .thenThrow(outage)
+            .thenThrow(
+                CannotCreateTransactionException("Could not open JDBC Connection", SQLException("HikariDataSource has been closed.")),
+            )
+        duringPause = dependencyPause::stop
+
+        val thrown = assertThrows(CommandDependencyFailure::class.java) {
+            listener.onSendCommand(listOf(message(command, 1L)), channel)
+        }
+
+        assertSame(outage, thrown.cause)
+        assertEquals(1, pauses.size)
+        Mockito.verify(service, Mockito.times(1)).processBatchInTransaction(listOf(command))
+        Mockito.verify(channel, Mockito.never()).basicReject(Mockito.anyLong(), Mockito.anyBoolean())
+        Mockito.verify(channel, Mockito.never()).basicAck(Mockito.anyLong(), Mockito.anyBoolean())
+    }
+
+    @Test
+    fun `a stopped consumer does not pause for a new outage`() {
+        val command = command()
+        Mockito.`when`(service.processBatchInTransaction(listOf(command))).thenThrow(outage)
+        dependencyPause.stop()
+
+        assertThrows(CommandDependencyFailure::class.java) {
+            listener.onSendCommand(listOf(message(command, 1L)), channel)
+        }
+
+        assertTrue(pauses.isEmpty())
+        Mockito.verify(channel, Mockito.never()).basicReject(Mockito.anyLong(), Mockito.anyBoolean())
+    }
+
+    @Test
+    fun `every dead-letter reason rejects an identifiable command`() {
+        val commands = DeadLetterReason.entries.associateWith {
+            command()
+        }
+        commands.entries.forEachIndexed { index, (reason, command) ->
+            listener.onDeadLetteredCommand(deadLetter(command, 10L + index, reason.wireValue), channel)
+        }
+
+        commands.values.forEach {
+            Mockito.verify(service).rejectDeadLettered(it)
+        }
+        commands.keys.indices.forEach {
+            Mockito.verify(channel).basicAck(10L + it, false)
+        }
+        Mockito.verify(channel, Mockito.never()).basicReject(Mockito.anyLong(), Mockito.anyBoolean())
+    }
+
+    @Test
+    fun `a dead letter without a known reason or command is discarded without a result`() {
+        listener.onDeadLetteredCommand(deadLetter(command(), 1L, "unknown"), channel)
+        listener.onDeadLetteredCommand(
+            Message(
+                "{".toByteArray(),
+                MessageProperties()
+                    .apply {
+                        deliveryTag = 2L
+                        headers["x-death"] = listOf(mapOf("reason" to "expired"))
+                    },
+            ),
+            channel,
+        )
+
+        Mockito.verifyNoInteractions(service)
+        Mockito.verify(channel).basicReject(1L, false)
+        Mockito.verify(channel).basicReject(2L, false)
+    }
+
+    @Test
+    fun `persistent saturation escalates to the outage backoff after the configured failures`() {
+        val command = command()
+        Mockito.`when`(service.processBatchInTransaction(listOf(command)))
+            .thenThrow(saturation, saturation, saturation, saturation, saturation, saturation)
+            .thenReturn(listOf(CommandResult.SAVED))
+
+        listener.onSendCommand(listOf(message(command, 1L)), channel)
+
+        assertEquals(
+            List(4) {
+                Duration.ofMillis(250)
+            } + listOf(Duration.ofSeconds(1), Duration.ofSeconds(2)),
+            pauses,
+        )
+        assertEquals(4.0, metrics.get("messenger.command.dependency.saturation.pauses").tag("kind", "send").counter().count())
+        assertEquals(2.0, metrics.get("messenger.command.dependency.pauses").tag("kind", "send").counter().count())
+        assertEquals(1L, metrics.get("messenger.command.dependency.outage").tag("kind", "send").timer().count())
+        assertEquals(0.0, pausedConsumers())
+        Mockito.verify(channel).basicAck(1L, false)
+        Mockito.verify(channel, Mockito.never()).basicReject(Mockito.anyLong(), Mockito.anyBoolean())
+    }
+
+    @Test
+    fun `saturation lasting past the configured time escalates before the failure count`() {
+        val command = command()
+        val slowSaturation = Answer<List<CommandResult>> {
+            now += Duration.ofMillis(1500)
+            throw saturation
+        }
+        Mockito.doAnswer(slowSaturation)
+            .doAnswer(slowSaturation)
+            .doAnswer(slowSaturation)
+            .doReturn(listOf(CommandResult.SAVED))
+            .`when`(service)
+            .processBatchInTransaction(listOf(command))
+
+        listener.onSendCommand(listOf(message(command, 1L)), channel)
+
+        assertEquals(listOf(Duration.ofMillis(250), Duration.ofMillis(250), Duration.ofSeconds(1)), pauses)
+        Mockito.verify(channel).basicAck(1L, false)
+    }
+
+    @Test
+    fun `settling a delivery restarts the saturation streak`() {
+        val first = command()
+        val second = command().copy(chatId = newId())
+        Mockito.`when`(service.processBatchInTransaction(listOf(first)))
+            .thenThrow(saturation, saturation, saturation, saturation)
+            .thenReturn(listOf(CommandResult.SAVED))
+        Mockito.`when`(service.processBatchInTransaction(listOf(second)))
+            .thenThrow(saturation)
+            .thenReturn(listOf(CommandResult.SAVED))
+
+        listener.onSendCommand(listOf(message(first, 1L), message(second, 2L)), channel)
+
+        assertEquals(
+            List(5) {
+                Duration.ofMillis(250)
+            },
+            pauses,
+        )
+        assertEquals(0.0, metrics.get("messenger.command.dependency.pauses").tag("kind", "send").counter().count())
+        Mockito.verify(channel).basicAck(1L, false)
+        Mockito.verify(channel).basicAck(2L, false)
+    }
+
+    @Test
+    fun `the paused consumer gauge stays raised across retries until processing succeeds`() {
+        val command = command()
+        val observed = mutableListOf<Double>()
+        Mockito.doAnswer {
+            observed += pausedConsumers()
+            throw outage
+        }
+            .doAnswer {
+                observed += pausedConsumers()
+                throw saturation
+            }
+            .doAnswer {
+                observed += pausedConsumers()
+                throw outage
+            }
+            .doAnswer {
+                observed += pausedConsumers()
+                listOf(CommandResult.SAVED)
+            }.`when`(service).processBatchInTransaction(listOf(command))
+        duringPause = {
+            observed += pausedConsumers()
+        }
+
+        listener.onSendCommand(listOf(message(command, 1L)), channel)
+
+        assertEquals(listOf(0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0), observed)
+        assertEquals(0.0, pausedConsumers())
+    }
+
+    @Test
+    fun `the paused consumer gauge clears when the consumer exits during an outage`() {
+        val command = command()
+        Mockito.`when`(service.processBatchInTransaction(listOf(command))).thenThrow(outage)
+        Mockito.`when`(channel.isOpen).thenReturn(true, true, false)
+
+        assertThrows(CommandDependencyFailure::class.java) {
+            listener.onSendCommand(listOf(message(command, 1L)), channel)
+        }
+
+        assertEquals(2, pauses.size)
+        assertEquals(0.0, pausedConsumers())
+    }
+
+    private fun pausedConsumers() =
+        metrics.get("messenger.command.dependency.paused.consumers").tag("kind", "send").gauge().value()
+
+    private fun deadLetter(
+        command: SendMessageCommandV1,
+        tag: Long,
+        reason: String,
+    ) = Message(
+        mapper.writeValueAsBytes(command),
+        MessageProperties()
+            .apply {
+                deliveryTag = tag
+                headers["x-death"] = listOf(mapOf("reason" to reason))
             },
     )
 }

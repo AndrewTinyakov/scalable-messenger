@@ -53,22 +53,37 @@ abstract class MessengerIntegrationTest {
     ): CompletableFuture<T> = CompletableFuture.supplyAsync({ task() }, testExecutor)
 
     companion object {
-        private val postgres = PostgreSQLContainer<Nothing>("postgres:19-alpine")
-            .apply {
-                withDatabaseName("messenger")
-                withUsername("messenger")
-                withPassword("messenger")
-                start()
-            }
+        private val postgres by lazy {
+            PostgreSQLContainer<Nothing>("postgres:19-alpine")
+                .apply {
+                    withDatabaseName("messenger")
+                    withUsername("messenger")
+                    withPassword("messenger")
+                    start()
+                }
+        }
 
         @JvmStatic
         @DynamicPropertySource
         fun properties(
             registry: DynamicPropertyRegistry,
         ) {
-            registry.add("spring.datasource.url", postgres::getJdbcUrl)
-            registry.add("spring.datasource.username", postgres::getUsername)
-            registry.add("spring.datasource.password", postgres::getPassword)
+            val externalUrl = System.getenv("MESSENGER_TEST_DATABASE_URL")
+            if (externalUrl != null) {
+                registry.add("spring.datasource.url") {
+                    externalUrl
+                }
+                registry.add("spring.datasource.username") {
+                    requireNotNull(System.getenv("MESSENGER_TEST_DATABASE_USER"))
+                }
+                registry.add("spring.datasource.password") {
+                    requireNotNull(System.getenv("MESSENGER_TEST_DATABASE_PASSWORD"))
+                }
+            } else {
+                registry.add("spring.datasource.url", postgres::getJdbcUrl)
+                registry.add("spring.datasource.username", postgres::getUsername)
+                registry.add("spring.datasource.password", postgres::getPassword)
+            }
         }
     }
 

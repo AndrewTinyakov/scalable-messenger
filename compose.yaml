@@ -34,8 +34,11 @@ x-api: &api
     <<: *database-environment
     METRICS_USERNAME: metrics
     METRICS_PASSWORD: ${METRICS_PASSWORD:?Run scripts/dev-up.sh}
-    SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${MESSENGER_API_DB_POOL:-16}
+    MESSENGER_API_DB_POOL:
     MESSENGER_API_DB_CONNECTION_TIMEOUT_MS:
+    MESSENGER_API_GRPC_DB_URL: jdbc:postgresql://pgbouncer:6432/messenger_grpc
+    MESSENGER_API_GRPC_DB_POOL:
+    MESSENGER_API_GRPC_DB_CONNECTION_TIMEOUT_MS:
     MESSENGER_API_REPLICA_DB_POOL:
     MESSENGER_API_REPLICA_DB_CONNECTION_TIMEOUT_MS:
     MESSENGER_DB_REPLICA_MAX_STALENESS:
@@ -43,6 +46,16 @@ x-api: &api
     MESSENGER_HTTP_PROXY_PATTERN: '${MESSENGER_HTTP_PROXY_PATTERN:-10\.246\.0\.10}'
     CLIENT_ORIGIN: ${MESSENGER_CLIENT_ORIGIN:-https://messenger.localhost}
     SESSION_COOKIE_SECURE: ${MESSENGER_SESSION_COOKIE_SECURE:-true}
+    MESSENGER_SESSION_CACHE_TTL: ${MESSENGER_SESSION_CACHE_TTL:-30s}
+    MESSENGER_SESSION_CACHE_TTL_JITTER:
+    MESSENGER_SESSION_CACHE_REDIS_TIMEOUT:
+    MESSENGER_SESSION_CACHE_JOIN_TIMEOUT:
+    MESSENGER_SESSION_CACHE_JOIN_FALLBACK_RESERVE:
+    MESSENGER_SESSION_CACHE_REVOCATION_FENCE_TTL:
+    MESSENGER_SESSION_CACHE_BREAKER_FAILURE_THRESHOLD:
+    MESSENGER_SESSION_CACHE_BREAKER_COOL_DOWN:
+    SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?Run scripts/dev-up.sh}
+    SPRING_DATA_REDIS_CLUSTER_NODES: redis-1:6379,redis-2:6379,redis-3:6379
     WS_TICKET_SECRET: ${WS_TICKET_SECRET:?Run scripts/dev-up.sh to generate a local secret}
     MESSENGER_GRPC_CA_FILE: /run/messenger-grpc/ca.pem
     MESSENGER_GRPC_CERT_FILE: /run/messenger-grpc/api-cert.pem
@@ -120,6 +133,8 @@ services:
     command:
       - postgres
       - -c
+      - max_connections=100
+      - -c
       - track_io_timing=on
       - -c
       - track_wal_io_timing=on
@@ -139,6 +154,18 @@ services:
       - hba_file=/etc/postgresql/pg_hba.conf
       - -c
       - max_slot_wal_keep_size=${POSTGRES_MAX_SLOT_WAL_KEEP_SIZE:-4GB}
+      - -c
+      - fsync=on
+      - -c
+      - synchronous_commit=on
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}
+      - -c
+      - wal_buffers=${POSTGRES_WAL_BUFFERS:-64MB}
+      - -c
+      - max_wal_size=${POSTGRES_MAX_WAL_SIZE:-4GB}
     environment:
       POSTGRES_DB: messenger
       POSTGRES_USER: postgres
@@ -180,6 +207,13 @@ services:
     networks: [data]
     image: postgres:19-alpine
     entrypoint: [/usr/local/bin/replica-entrypoint.sh]
+    command:
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}
+      - -c
+      - max_wal_size=${POSTGRES_MAX_WAL_SIZE:-4GB}
     environment:
       PRIMARY_HOST: postgres
       REPLICA_SLOT: replica_1
@@ -217,6 +251,7 @@ services:
       POSTGRES_COMMAND_PASSWORD: ${POSTGRES_COMMAND_PASSWORD:?Run scripts/dev-up.sh}
       POSTGRES_PUBLISHER_PASSWORD: ${POSTGRES_PUBLISHER_PASSWORD:?Run scripts/dev-up.sh}
       PGBOUNCER_API_POOL_SIZE: ${MESSENGER_API_BOUNCER_POOL:-32}
+      PGBOUNCER_GRPC_POOL_SIZE: ${MESSENGER_API_GRPC_BOUNCER_POOL:-12}
     healthcheck:
       test: [CMD, nc, -z, 127.0.0.1, '6432']
       interval: 5s

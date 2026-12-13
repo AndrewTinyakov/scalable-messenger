@@ -4,7 +4,6 @@ import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStage
 import com.andrewtinyakov.messenger.infrastructure.monitoring.SendStageRecorder
 import com.andrewtinyakov.messenger.infrastructure.outbox.ClaimedOutboxMessage
 import com.andrewtinyakov.messenger.infrastructure.outbox.EventId
-import com.andrewtinyakov.messenger.infrastructure.outbox.MAX_EVENT_BYTES
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimLimits
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxMessage
@@ -13,14 +12,13 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxBatch
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimResult
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetrics
-import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxPublicationOutcome
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxRetentionReason
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxStage
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxStageOutcome
+import com.andrewtinyakov.messenger.shared.retry.ExponentialBackoff
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
-import java.nio.charset.StandardCharsets
 import java.time.Clock
 import java.time.Duration
 import java.time.OffsetDateTime
@@ -41,6 +39,12 @@ class OutboxPublicationService(
     private val owner = UUID.randomUUID().toString()
     private val logger = LoggerFactory.getLogger(javaClass)
     private var claims = 0L
+    private val retryBackoff = ExponentialBackoff(
+        initial = properties.retryDelay,
+        max = properties.maxRetryDelay,
+        spread = properties.retryJitter,
+    )
+    private val roomPublisher = RoomPublisher(outboxEventPublisher, metrics, clock, properties)
     private val completion = GroupCompletion { ids ->
         tx.executeWithoutResult {
             outboxClaimRepository.complete(ids, owner)
@@ -103,7 +107,7 @@ class OutboxPublicationService(
             checkNotNull(prepared[it.id])
         }
         RoomTask(preparedRows.size, room.ordered) {
-            publishClaimedRoom(preparedRows, deadline)
+            publishClaimedRoom(preparedRows, room.attempt, deadline)
         }
     }
 
@@ -264,26 +268,36 @@ class OutboxPublicationService(
 
     private fun publishClaimedRoom(
         rows: List<OutboxMessage>,
+        attempt: Int,
         deadline: Long,
     ): BatchPublication {
         val result = observePhase(OutboxStage.PUBLISH, { it.outcome }) {
-            publishRoom(rows = rows, deadline = deadline)
+            roomPublisher.publishRoom(rows = rows, deadline = deadline)
         }
-        if (result.published.isNotEmpty()) {
-            completePublished(result.published)
+        val resolved = result.resolved
+        try {
+            if (resolved.isNotEmpty()) {
+                completeResolved(result)
+            }
+        } finally {
+            if (result.outcome == OutboxStageOutcome.FAILURE) {
+                val done = resolved.toSet()
+                releaseForRetry(rows.map(OutboxMessage::id).filterNot(done::contains), attempt)
+            }
         }
-        return BatchPublication(result.published.size, batchOutcome(result.outcome))
+        return BatchPublication(resolved.size, batchOutcome(result.outcome))
     }
 
-    private fun completePublished(
-        ids: List<EventId>,
+    private fun completeResolved(
+        room: RoomPublication,
     ) {
+        val ids = room.resolved
         runCatching {
             observePhase(OutboxStage.COMPLETE) {
                 completion.complete(ids)
             }
             if (SendStageRecorder.isEnabled) {
-                ids.forEach {
+                room.published.forEach {
                     SendStageRecorder.record(SendStage.OUTBOX_COMPLETED, eventId = it.value)
                 }
             }
@@ -302,52 +316,27 @@ class OutboxPublicationService(
         OutboxStageOutcome.SUCCESS, OutboxStageOutcome.DEADLINE -> OutboxBatchOutcome.WORK
     }
 
-    private fun publishRoom(
-        rows: List<OutboxMessage>,
-        deadline: Long,
-    ): RoomPublication {
-        val published = ArrayList<EventId>(rows.size)
-        for (row in rows) {
-            val stop = when {
-                Thread.currentThread().isInterrupted -> RoomPublicationStop.INTERRUPTED
-                deadline - System.nanoTime() < properties.publishTimeout.toNanos() -> RoomPublicationStop.DEADLINE
-                !publishRow(row) -> RoomPublicationStop.PUBLISH_FAILURE
-                else -> null
-            }
-            if (stop != null) {
-                metrics.retained(stop.reason, rows.size - published.size)
-                return RoomPublication(published, stop.outcome)
-            }
-            published.add(row.id)
+    private fun releaseForRetry(
+        ids: List<EventId>,
+        attempt: Int,
+    ) {
+        if (ids.isEmpty()) {
+            return
         }
-        return RoomPublication(published, OutboxStageOutcome.SUCCESS)
-    }
-
-    private fun publishRow(
-        row: OutboxMessage,
-    ): Boolean {
-        val sample = metrics.started()
-        var outcome = OutboxPublicationOutcome.FAILURE
-        try {
-            return runCatching {
-                require(row.payload.toByteArray(StandardCharsets.UTF_8).size <= MAX_EVENT_BYTES) {
-                    "Outbox event exceeds publication byte limit"
+        val retryAt = OffsetDateTime.now(clock).plus(retryBackoff.delayAfter(attempt))
+        runCatching {
+            observePhase(OutboxStage.RELEASE) {
+                tx.executeWithoutResult {
+                    outboxClaimRepository.release(ids, owner, retryAt)
                 }
-                metrics.publicationAttempted(row, OffsetDateTime.now(clock))
-                outboxEventPublisher.publish(message = row)
-                outcome = OutboxPublicationOutcome.SUCCESS
-                metrics.published()
             }
-                .onFailure { error ->
-                    if (error !is Exception) {
-                        throw error
-                    }
-                    metrics.publishFailed()
-                    logger.error("Outbox publication failed for event {}", row.id, error)
-                }.isSuccess
-        } finally {
-            metrics.publicationFinished(sample, outcome)
         }
+            .onFailure { error ->
+                if (error !is Exception) {
+                    throw error
+                }
+                logger.warn("Outbox events {} stay leased until their lease expires after a failed early release", ids, error)
+            }
     }
 
     private inline fun <T> observePhase(

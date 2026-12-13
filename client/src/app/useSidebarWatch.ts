@@ -5,7 +5,7 @@ import { useWatch } from '../features/presence/usePresence'
 import { ChatKind, FrameType } from '../shared/api/generated/socket-vocabulary'
 import { LATEST_WINDOW_MS, latestChannel, type OutgoingSocketFrame } from '../shared/api/socket'
 import { createUlid } from '../shared/lib/id'
-import { retryDelay } from '../shared/lib/reconnect'
+import { retryDelay } from '../shared/lib/retry'
 import { isId } from '../shared/lib/validation'
 
 const RETRIED_WATCH_ERRORS = new Set(['RATE_LIMITED', 'ROOM_LIMIT', 'DEPENDENCY_UNAVAILABLE'])

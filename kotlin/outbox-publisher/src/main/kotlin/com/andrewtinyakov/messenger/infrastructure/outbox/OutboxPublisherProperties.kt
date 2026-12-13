@@ -26,6 +26,9 @@ data class OutboxPublisherProperties(
     val roomPublicationQueueCapacity: Int = 500,
     val listenUrl: String? = null,
     val listenTimeout: Duration = Duration.ofSeconds(5),
+    val retryDelay: Duration = Duration.ofSeconds(2),
+    val maxRetryDelay: Duration = Duration.ofSeconds(30),
+    val retryJitter: Double = 0.2,
 ) {
     init {
         require(pollInterval in Duration.ofMillis(100)..Duration.ofSeconds(60)) {
@@ -60,6 +63,15 @@ data class OutboxPublisherProperties(
         }
         require(listenTimeout in Duration.ofSeconds(1)..Duration.ofSeconds(60)) {
             "Publisher listen timeout must be between 1 and 60 seconds"
+        }
+        require(retryDelay in Duration.ofMillis(100)..lease) {
+            "Publisher retry delay must be between 100 milliseconds and its lease"
+        }
+        require(maxRetryDelay in retryDelay..Duration.ofSeconds(300)) {
+            "Publisher maximum retry delay must be between its retry delay and 300 seconds"
+        }
+        require(retryJitter in 0.0..0.5) {
+            "Publisher retry jitter must be between 0 and 0.5"
         }
     }
 }

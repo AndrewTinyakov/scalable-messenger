@@ -3,6 +3,7 @@ package com.andrewtinyakov.messenger.infrastructure.outbox
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowState
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxRowStates
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxBatchOutcome
+import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxDiscardReason
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxMetrics
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxPublicationOutcome
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxRetentionReason
@@ -48,10 +49,11 @@ class OutboxMetricsTests {
         for (reason in listOf("complete_failure", "interrupted", "deadline", "publish_failure")) {
             assertScraped("messenger_outbox_retained_total{reason=\"$reason\"} 0.0")
         }
+        assertScraped("messenger_outbox_discarded_total{reason=\"oversized\"} 0.0")
         for (outcome in listOf("success", "failure")) {
             assertScraped("messenger_outbox_publication_seconds_count{outcome=\"$outcome\"} 0")
         }
-        for (phase in listOf("claim", "hydrate", "publish", "complete")) {
+        for (phase in listOf("claim", "hydrate", "publish", "complete", "release")) {
             val outcomes = if (phase == "publish") {
                 listOf("success", "failure", "deadline", "cancelled")
             } else {
@@ -181,6 +183,7 @@ class OutboxMetricsTests {
         metrics.publishFailed()
         metrics.publicationFinished(metrics.started(), OutboxPublicationOutcome.FAILURE)
         for (reason in OutboxRetentionReason.entries) metrics.retained(reason, 3)
+        metrics.discarded(OutboxDiscardReason.OVERSIZED)
         for (outcome in OutboxBatchOutcome.entries) metrics.batchFinished(metrics.started(), outcome)
         for (stage in OutboxStage.entries) {
             val outcomes = when (stage) {
@@ -197,6 +200,8 @@ class OutboxMetricsTests {
             "messenger_outbox_publication_seconds_count{outcome=\"failure\"} 1",
             "messenger_outbox_stage_seconds_count{outcome=\"deadline\",phase=\"publish\"} 1",
             "messenger_outbox_stage_seconds_count{outcome=\"cancelled\",phase=\"publish\"} 1",
+            "messenger_outbox_stage_seconds_count{outcome=\"failure\",phase=\"release\"} 1",
+            "messenger_outbox_discarded_total{reason=\"oversized\"} 1.0",
         )
         for (outcome in listOf("empty", "work", "failed")) {
             assertScraped("messenger_outbox_batch_seconds_count{outcome=\"$outcome\"} 1")

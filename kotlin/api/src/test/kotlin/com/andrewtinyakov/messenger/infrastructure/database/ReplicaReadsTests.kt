@@ -213,7 +213,7 @@ class ReplicaReadsTests {
     private fun replicaAdmin(
         function: String,
     ) {
-        DriverManager.getConnection(replicaUrl(), user, password)
+        DriverManager.getConnection(replicaUrl(), databaseUser, databasePassword)
             .use { connection ->
                 DSL.using(connection, SQLDialect.POSTGRES).select(postgresFunction(function, OTHER)).execute()
             }
@@ -222,14 +222,14 @@ class ReplicaReadsTests {
     companion object {
         private val externalPrimaryUrl = System.getenv("MESSENGER_TEST_DATABASE_URL")
         private val externalReplicaUrl = System.getenv("MESSENGER_TEST_REPLICA_DATABASE_URL")
-        private val user = System.getenv("MESSENGER_TEST_DATABASE_USER") ?: "messenger"
-        private val password = System.getenv("MESSENGER_TEST_DATABASE_PASSWORD") ?: "messenger"
+        private val databaseUser = System.getenv("MESSENGER_TEST_DATABASE_USER") ?: "messenger"
+        private val databasePassword = System.getenv("MESSENGER_TEST_DATABASE_PASSWORD") ?: "messenger"
         private val primary by lazy {
             PostgreSQLContainer<Nothing>("postgres:19-alpine")
                 .apply {
                     withDatabaseName("messenger")
-                    withUsername(user)
-                    withPassword(password)
+                    withUsername(databaseUser)
+                    withPassword(databasePassword)
                     withCommand("postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=4", "-c", "fsync=off")
                     withCopyToContainer(
                         Transferable.of("echo 'host replication all all trust' >> \"\$PGDATA/pg_hba.conf\"\n"),
@@ -243,12 +243,12 @@ class ReplicaReadsTests {
             GenericContainer<Nothing>("postgres:19-alpine")
                 .apply {
                     withExposedPorts(5432)
-                    withEnv("PGPASSWORD", password)
+                    withEnv("PGPASSWORD", databasePassword)
                     val script =
                         """
                         set -e
                         install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/replica
-                        gosu postgres pg_basebackup -d 'host=${primaryAddress()} user=$user application_name=replica' -D /var/lib/postgresql/replica -R -X stream
+                        gosu postgres pg_basebackup -d 'host=${primaryAddress()} user=$databaseUser application_name=replica' -D /var/lib/postgresql/replica -R -X stream
                         exec gosu postgres postgres -D /var/lib/postgresql/replica -c hot_standby=on -c listen_addresses='*'
                         """.trimIndent()
                     withCreateContainerCmdModifier {
@@ -276,10 +276,10 @@ class ReplicaReadsTests {
                 externalPrimaryUrl ?: primary.jdbcUrl
             }
             registry.add("spring.datasource.username") {
-                user
+                databaseUser
             }
             registry.add("spring.datasource.password") {
-                password
+                databasePassword
             }
             registry.add("messenger.database.replica.url", ::replicaUrl)
         }

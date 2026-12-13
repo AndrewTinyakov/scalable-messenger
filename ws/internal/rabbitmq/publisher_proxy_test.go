@@ -14,9 +14,31 @@ type brokerFaults struct {
 	dropFirst atomic.Bool
 	holdFirst atomic.Bool
 	blockNew  atomic.Bool
+	refuseNew atomic.Bool
 	accepted  atomic.Int64
 	dropped   chan struct{}
 	resume    chan struct{}
+	mu        sync.Mutex
+	clients   map[net.Conn]struct{}
+}
+
+func (f *brokerFaults) severAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for client := range f.clients {
+		_ = client.Close()
+	}
+}
+
+func (f *brokerFaults) track(client net.Conn) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clients[client] = struct{}{}
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.clients, client)
+	}
 }
 
 func brokerProxy(t *testing.T, brokerURL string) (string, *brokerFaults) {
@@ -30,7 +52,7 @@ func brokerProxy(t *testing.T, brokerURL string) (string, *brokerFaults) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	faults := &brokerFaults{dropped: make(chan struct{}, 1), resume: make(chan struct{})}
+	faults := &brokerFaults{dropped: make(chan struct{}, 1), resume: make(chan struct{}), clients: make(map[net.Conn]struct{})}
 	var owned sync.WaitGroup
 	owned.Add(1)
 	go func() {
@@ -41,10 +63,15 @@ func brokerProxy(t *testing.T, brokerURL string) (string, *brokerFaults) {
 				return
 			}
 			first := faults.accepted.Add(1) == 1
+			if faults.refuseNew.Load() {
+				_ = client.Close()
+				continue
+			}
 			owned.Add(1)
 			go func() {
 				defer owned.Done()
 				defer client.Close()
+				defer faults.track(client)()
 				stopClient := interruptTransport(ctx, client)
 				defer stopClient()
 				if faults.blockNew.Load() {

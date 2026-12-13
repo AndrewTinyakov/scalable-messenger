@@ -117,6 +117,7 @@ export function createMessengerSendRequests(
     isConnected: () => socketRef.current?.readyState === WebSocket.OPEN,
     createId: createUlid,
     now: Date.now,
+    random: Math.random,
     onChange: setPending,
   })
 }

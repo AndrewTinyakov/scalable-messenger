@@ -17,6 +17,12 @@ interface OutboxClaimRepository {
         owner: String,
     )
 
+    fun release(
+        ids: Collection<EventId>,
+        owner: String,
+        leaseUntil: OffsetDateTime,
+    ): Int
+
     fun backlog(): OutboxBacklog
 
     fun oldestRowStates(

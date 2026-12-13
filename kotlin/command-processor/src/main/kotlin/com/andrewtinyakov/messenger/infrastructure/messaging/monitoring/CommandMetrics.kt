@@ -5,12 +5,16 @@ import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.Command
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandConsumptionOutcome
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandKind
 import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.CommandProcessingOutcome
+import com.andrewtinyakov.messenger.infrastructure.messaging.consumption.DependencyCondition
 import io.micrometer.core.instrument.Counter
+import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import org.springframework.stereotype.Component
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @Component
 class CommandMetrics(
@@ -47,6 +51,46 @@ class CommandMetrics(
             }
         }
     }
+    private val pauses = CommandKind.entries.associateWith { kind ->
+        Counter.builder("messenger.command.dependency.pauses")
+            .description("Consumer pauses taken instead of rejecting commands while a dependency is unavailable.")
+            .tags("kind", kind.metricValue)
+            .register(registry)
+    }
+    private val pausedConsumers = CommandKind.entries.associateWith { kind ->
+        AtomicInteger()
+            .also { paused ->
+                Gauge.builder("messenger.command.dependency.paused.consumers", paused) {
+                    it.get().toDouble()
+                }
+                    .description("Consumers holding deliveries through a dependency outage until processing resumes.")
+                    .tags("kind", kind.metricValue)
+                    .register(registry)
+            }
+    }
+    private val saturationPauses = CommandKind.entries.associateWith { kind ->
+        Counter.builder("messenger.command.dependency.saturation.pauses")
+            .description("Short consumer pauses taken instead of rejecting commands while a database pool or bouncer is saturated.")
+            .tags("kind", kind.metricValue)
+            .register(registry)
+    }
+    private val saturatedConsumers = CommandKind.entries.associateWith { kind ->
+        AtomicInteger()
+            .also { paused ->
+                Gauge.builder("messenger.command.dependency.saturated.consumers", paused) {
+                    it.get().toDouble()
+                }
+                    .description("Consumers currently paused while a database pool or bouncer is saturated.")
+                    .tags("kind", kind.metricValue)
+                    .register(registry)
+            }
+    }
+    private val outages = CommandKind.entries.associateWith { kind ->
+        Timer.builder("messenger.command.dependency.outage")
+            .description("Time a consumer held its deliveries from the first dependency failure until processing resumed.")
+            .tags("kind", kind.metricValue)
+            .register(registry)
+    }
 
     fun commandDequeued(
         queuedFor: Duration,
@@ -72,4 +116,46 @@ class CommandMetrics(
         operation: CommandAcknowledgementOperation,
         result: CommandAcknowledgementResult,
     ) = acknowledgements.getValue(kind).getValue(operation).getValue(result).increment()
+
+    internal fun consumptionPaused(
+        kind: CommandKind,
+        condition: DependencyCondition,
+        pause: () -> Unit,
+    ) {
+        when (condition) {
+            DependencyCondition.UNAVAILABLE -> {
+                pauses.getValue(kind).increment()
+                pause()
+            }
+
+            DependencyCondition.SATURATED -> {
+                saturationPauses.getValue(kind).increment()
+                val paused = saturatedConsumers.getValue(kind)
+                paused.incrementAndGet()
+                try {
+                    pause()
+                } finally {
+                    paused.decrementAndGet()
+                }
+            }
+        }
+    }
+
+    internal fun outageHeld(
+        kind: CommandKind,
+    ): AutoCloseable {
+        val paused = pausedConsumers.getValue(kind)
+        paused.incrementAndGet()
+        val released = AtomicBoolean()
+        return AutoCloseable {
+            if (released.compareAndSet(false, true)) {
+                paused.decrementAndGet()
+            }
+        }
+    }
+
+    internal fun consumptionResumed(
+        kind: CommandKind,
+        outage: Duration,
+    ) = outages.getValue(kind).record(outage)
 }

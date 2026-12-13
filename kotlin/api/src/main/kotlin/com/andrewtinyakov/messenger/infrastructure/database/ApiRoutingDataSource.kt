@@ -9,15 +9,15 @@ class ApiRoutingDataSource(
     grpc: DataSource,
     replica: DataSource?,
 ) : AbstractRoutingDataSource() {
-    private val route = ThreadLocal<String>()
+    private val route = ThreadLocal<DatabaseRoute>()
 
     init {
         setDefaultTargetDataSource(primary)
         setTargetDataSources(
             buildMap<Any, Any> {
-                put(GRPC, grpc)
+                put(DatabaseRoute.GRPC, grpc)
                 if (replica != null) {
-                    put(REPLICA, replica)
+                    put(DatabaseRoute.REPLICA, replica)
                 }
             },
         )
@@ -28,14 +28,14 @@ class ApiRoutingDataSource(
 
     fun <T> onReplica(
         block: () -> T,
-    ): T = on(REPLICA, block)
+    ): T = on(DatabaseRoute.REPLICA, block)
 
     fun <T> onGrpc(
         block: () -> T,
-    ): T = on(GRPC, block)
+    ): T = on(DatabaseRoute.GRPC, block)
 
     private fun <T> on(
-        target: String,
+        target: DatabaseRoute,
         block: () -> T,
     ): T {
         check(route.get() == null) {
@@ -50,10 +50,5 @@ class ApiRoutingDataSource(
         } finally {
             route.remove()
         }
-    }
-
-    private companion object {
-        const val GRPC = "grpc"
-        const val REPLICA = "replica"
     }
 }

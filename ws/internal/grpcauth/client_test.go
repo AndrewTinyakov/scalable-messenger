@@ -25,6 +25,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 
 	authorization "messenger/ws/internal/generated/grpc"
@@ -41,6 +42,8 @@ type authorizationServer struct {
 	batches   []int
 
 	channelResponse []string
+	rosterRequest   *authorization.BatchOnlineCountMembersRequest
+	rosterResponse  *authorization.BatchOnlineCountMembersResponse
 }
 
 func (s *authorizationServer) validate(ctx context.Context, sessionID string) error {
@@ -120,6 +123,69 @@ func (s *authorizationServer) PresenceVisibility(ctx context.Context, request *a
 		response.Subjects = append(response.Subjects, &authorization.SubjectVisibility{UserId: id, Level: authorization.PresenceLevel_PRESENCE_LEVEL_FULL})
 	}
 	return response, nil
+}
+
+func (s *authorizationServer) BatchOnlineCountMembers(ctx context.Context, request *authorization.BatchOnlineCountMembersRequest) (*authorization.BatchOnlineCountMembersResponse, error) {
+	if s.rosterResponse == nil {
+		return nil, status.Error(codes.Unimplemented, "batch online count unavailable")
+	}
+	if !proto.Equal(request, s.rosterRequest) {
+		return nil, status.Error(codes.InvalidArgument, "unexpected roster request")
+	}
+	if err := s.validate(ctx, request.GetSessionIds()[0]); err != nil {
+		return nil, err
+	}
+	return s.rosterResponse, nil
+}
+
+func TestBatchOnlineCountMembersBindsRosterToAuthorizedSessions(t *testing.T) {
+	request := &authorization.BatchOnlineCountMembersRequest{}
+	response := &authorization.BatchOnlineCountMembersResponse{}
+	for _, fixture := range []struct {
+		name    string
+		message proto.Message
+	}{{"request.textproto", request}, {"response.textproto", response}} {
+		data, err := os.ReadFile(filepath.Join("../../../contracts/fixtures/grpc/batch-online-count-members", fixture.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := prototext.Unmarshal(data, fixture.message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	member := request.GetSessionIds()[1]
+	roster := response.GetRoster()
+	for _, test := range []struct {
+		name     string
+		response *authorization.BatchOnlineCountMembersResponse
+		wantErr  bool
+	}{
+		{"authorized subset", response, false},
+		{"unexpected session", &authorization.BatchOnlineCountMembersResponse{AuthorizedSessionIds: []string{strings.Repeat("c", 64)}, Roster: roster}, true},
+		{"duplicate session", &authorization.BatchOnlineCountMembersResponse{AuthorizedSessionIds: []string{member, member}, Roster: roster}, true},
+		{"legacy API", nil, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service := &authorizationServer{t: t, sessionID: request.GetSessionIds()[0], rosterRequest: request, rosterResponse: test.response}
+			address, config := startAuthorizationServer(t, newCA(t), service)
+			client, err := grpcauth.New(address, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			results, err := client.BatchOnlineCountMembers(ctx, request.GetSessionIds(), request.GetChatId(), int(request.GetLimit()))
+			if test.wantErr {
+				if err == nil || len(results) != 0 || (test.response == nil && !errors.Is(err, grpcauth.ErrOnlineCountBatchUnsupported)) {
+					t.Fatalf("results=%v error=%v", results, err)
+				}
+			} else if err != nil || len(results) != 1 || results[member].Total != int(roster.GetMemberCount()) ||
+				!reflect.DeepEqual(results[member].Members, roster.GetMemberIds()) {
+				t.Fatalf("results=%v error=%v", results, err)
+			}
+		})
+	}
 }
 
 func TestPresenceVisibilitySplitsLargeWatchSets(t *testing.T) {

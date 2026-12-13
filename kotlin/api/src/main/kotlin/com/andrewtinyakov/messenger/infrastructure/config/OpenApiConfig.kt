@@ -73,6 +73,7 @@ class OpenApiConfig {
                     }
                     operation.responses.addApiResponse("400", problem("Invalid request"))
                     operation.responses.addApiResponse("500", problem("Internal server error"))
+                    operation.responses.addApiResponse("503", problem("A required service is temporarily unavailable"))
                 }
         }
     }

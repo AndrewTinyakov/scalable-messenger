@@ -17,6 +17,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.Chat
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.id.newId
 import com.andrewtinyakov.messenger.ws.grpc.ChatAuthorizationGrpcService
+import com.zaxxer.hikari.HikariDataSource
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts
@@ -30,11 +31,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint
+import org.springframework.test.context.TestPropertySource
 import java.io.File
+import java.sql.Connection
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import javax.sql.DataSource
 
+@TestPropertySource(properties = ["spring.datasource.hikari.maximum-pool-size=2"])
 class GrpcTransportTests : MessengerIntegrationTest() {
     @Autowired
     private lateinit var chatAuthorizationGrpcService: ChatAuthorizationGrpcService
@@ -44,6 +50,12 @@ class GrpcTransportTests : MessengerIntegrationTest() {
 
     @Autowired
     private lateinit var metrics: MeterRegistry
+
+    @Autowired
+    private lateinit var dataSource: DataSource
+
+    @Autowired
+    private lateinit var healthEndpoint: HealthEndpoint
 
     @Autowired
     private lateinit var authenticationService: AuthenticationService
@@ -98,6 +110,41 @@ class GrpcTransportTests : MessengerIntegrationTest() {
             assertEquals(credentials.session.sessionId.value, response.sessionId)
             assertEquals(credentials.session.expiresAt.epochSecond, response.expiresAtUnixSeconds)
         }
+    }
+
+    @Test
+    fun `gateway validates a session while HTTP holds every primary connection`() {
+        val credentials = authenticationService.register(
+            "pool_${UUID.randomUUID().toString().replace("-", "").take(20)}",
+            "test-password",
+            "pool-device",
+        )
+        val httpPool = dataSource.unwrap(HikariDataSource::class.java)
+        val held = mutableListOf<Connection>()
+        try {
+            repeat(httpPool.maximumPoolSize) {
+                held += dataSource.connection
+            }
+            assertEquals(httpPool.maximumPoolSize, httpPool.hikariPoolMXBean.activeConnections)
+            withClient { client ->
+                val response = client.validateSession(
+                    ValidateSessionRequest.newBuilder().setSessionId(credentials.session.sessionId.value).build(),
+                )
+                assertEquals(credentials.session.userId.value, response.userId)
+                assertEquals("pool-device", response.deviceId)
+                assertTrue(metrics.timer("hikaricp.connections.usage", "pool", "api-grpc").count() > 0)
+            }
+        } finally {
+            held.forEach(Connection::close)
+        }
+    }
+
+    @Test
+    fun `HTTP health checks leave the gateway pool available`() {
+        val usage = { metrics.find("hikaricp.connections.usage").tag("pool", "api-grpc").timer()?.count() ?: 0L }
+        val before = usage()
+        healthEndpoint.health()
+        assertEquals(before, usage())
     }
 
     @Test

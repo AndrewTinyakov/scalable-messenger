@@ -234,7 +234,7 @@ describe('per-conversation send lanes', () => {
 
   it('reloads stored lanes and sends each chat head once after verification', async () => {
     const fixture = laneFixture([
-      pending(id(1), 'queued'),
+      pending(id(1), 'retryable'),
       pending(id(2)),
       pending(id(3), 'retryable', otherChatId),
       pending(id(4), 'sending', otherChatId),
@@ -279,7 +279,7 @@ describe('per-conversation send lanes', () => {
 
   it('sends stored requests without a lane in their stored order before any newer request', async () => {
     const fixture = laneFixture([
-      { ...legacy(id(100), 'queued', draftChatId), recipientId },
+      { ...legacy(id(100), 'retryable', draftChatId), recipientId },
       { ...legacy(id(99), 'sending', resolvedChatId), createdAt: '2026-09-28T09:00:00Z' },
       legacy(id(102), 'sending', otherChatId),
     ])

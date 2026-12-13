@@ -7,6 +7,8 @@ import com.andrewtinyakov.messenger.chat.service.ChatMembershipService
 import com.andrewtinyakov.messenger.chat.service.ChatService
 import com.andrewtinyakov.messenger.deletion.model.DeletionScope
 import com.andrewtinyakov.messenger.deletion.service.DeletionService
+import com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest
+import com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse
 import com.andrewtinyakov.messenger.generated.grpc.LastSeen
 import com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersRequest
 import com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersResponse
@@ -23,6 +25,7 @@ import com.andrewtinyakov.messenger.infrastructure.database.generated.enums.Chat
 import com.andrewtinyakov.messenger.message.model.RequestId
 import com.andrewtinyakov.messenger.shared.MessengerIntegrationTest
 import com.andrewtinyakov.messenger.shared.id.newId
+import com.google.protobuf.TextFormat
 import io.grpc.Status
 import io.grpc.stub.StreamObserver
 import org.jooq.ExecuteContext
@@ -32,11 +35,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.support.TransactionTemplate
+import java.nio.file.Path
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.readText
 
 class PresenceTests
     @Autowired
@@ -284,6 +289,99 @@ class PresenceTests
         }
 
         @Test
+        fun `batch roster checks each viewer and reads the roster once`() {
+            val owner = credentials()
+            val member = credentials()
+            val removed = credentials()
+            val expired = credentials()
+            val revoked = credentials()
+            val invited = listOf(member, removed, expired, revoked)
+            val chat = chats.createGroup(
+                owner.session.userId,
+                "Batch count",
+                invited.map {
+                    it.session.userId
+                },
+            )
+            memberships.removeMember(ChatId(chat.id), owner.session.userId, removed.session.userId)
+            db.update(SESSIONS).set(SESSIONS.EXPIRES_AT, OffsetDateTime.now().minusHours(1))
+                .where(SESSIONS.TOKEN_HASH.eq(expired.session.sessionId.value)).execute()
+            authentication.logout(revoked.token)
+            val denied = listOf(removed, expired, revoked)
+                .map {
+                    it.session.sessionId.value
+                } + "0".repeat(64)
+            val allowed = listOf(owner, member)
+                .map {
+                    it.session.sessionId.value
+                }
+
+            val response = withSingleQuery {
+                batchOnlineCount(chat.id, allowed + denied)
+            }
+            assertEquals(allowed.toSet(), response.authorizedSessionIdsList.toSet())
+            assertEquals(4, response.roster.memberCount)
+            assertEquals(
+                listOf(owner, member, expired, revoked)
+                    .map {
+                        it.session.userId.value
+                    }.sorted(),
+                response.roster.memberIdsList,
+            )
+
+            val allDenied = withSingleQuery {
+                batchOnlineCount(chat.id, denied)
+            }
+            assertEquals(BatchOnlineCountMembersResponse.getDefaultInstance(), allDenied)
+            deletion.deleteChat(ChatId(chat.id), owner.session.userId, RequestId(chat.id), DeletionScope.EVERYONE)
+            assertEquals(
+                BatchOnlineCountMembersResponse.getDefaultInstance(),
+                withSingleQuery {
+                    batchOnlineCount(chat.id, allowed)
+                },
+            )
+        }
+
+        @Test
+        fun `batch roster matches the shared fixture for a member and an outsider`() {
+            val fixture = Path.of("../../contracts/fixtures/grpc/batch-online-count-members")
+            val request = TextFormat.parse(fixture.resolve("request.textproto").readText(), BatchOnlineCountMembersRequest::class.java)
+            val expected = TextFormat.parse(fixture.resolve("response.textproto").readText(), BatchOnlineCountMembersResponse::class.java)
+            val (outsiderSession, memberSession) = request.sessionIdsList
+            val outsiderId = newId()
+            val memberId = expected.roster.memberIdsList.single()
+
+            tx.executeWithoutResult {
+                db.insertInto(USERS, USERS.ID, USERS.USERNAME, USERS.PASSWORD_HASH)
+                    .values(outsiderId, "roster-fixture-outsider", "x")
+                    .values(memberId, "roster-fixture-member", "x").execute()
+                val expiry = OffsetDateTime.now().plusHours(1)
+                db.insertInto(SESSIONS, SESSIONS.TOKEN_HASH, SESSIONS.USER_ID, SESSIONS.DEVICE_ID, SESSIONS.EXPIRES_AT)
+                    .values(outsiderSession, outsiderId, "roster-fixture-device", expiry)
+                    .values(memberSession, memberId, "roster-fixture-device", expiry).execute()
+                db.insertInto(CHATS, CHATS.ID, CHATS.KIND, CHATS.NAME, CHATS.OWNER_ID, CHATS.MEMBER_COUNT)
+                    .values(request.chatId, ChatKind.GROUP, "Roster fixture", memberId, 1).execute()
+                db.insertInto(CHAT_MEMBERS, CHAT_MEMBERS.CHAT_ID, CHAT_MEMBERS.USER_ID)
+                    .values(request.chatId, memberId).execute()
+            }
+
+            try {
+                val observer = RecordingObserver<BatchOnlineCountMembersResponse>()
+                val response = withSingleQuery {
+                    authorization.batchOnlineCountMembers(request, observer)
+                    observer.require()
+                }
+                assertEquals(expected, response)
+            } finally {
+                tx.executeWithoutResult {
+                    db.deleteFrom(CHATS).where(CHATS.ID.eq(request.chatId)).execute()
+                    db.deleteFrom(SESSIONS).where(SESSIONS.TOKEN_HASH.`in`(request.sessionIdsList)).execute()
+                    db.deleteFrom(USERS).where(USERS.ID.`in`(outsiderId, memberId)).execute()
+                }
+            }
+        }
+
+        @Test
         fun `a shared direct chat grants visibility and is ineligible for the group roster`() {
             val viewer = credentials()
             val peer = credentials()
@@ -369,6 +467,17 @@ class PresenceTests
             OnlineCountMembersRequest.newBuilder().setSessionId(session).setChatId(chat).setLimit(limit).build(),
             observer,
         )
+
+        private fun batchOnlineCount(
+            chat: String,
+            sessions: List<String>,
+        ): BatchOnlineCountMembersResponse = RecordingObserver<BatchOnlineCountMembersResponse>()
+            .also {
+                authorization.batchOnlineCountMembers(
+                    BatchOnlineCountMembersRequest.newBuilder().setChatId(chat).setLimit(10).addAllSessionIds(sessions).build(),
+                    it,
+                )
+            }.require()
 
         private fun record(
             vararg entries: Pair<String, Instant>,

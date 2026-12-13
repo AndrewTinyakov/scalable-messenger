@@ -46,6 +46,8 @@ for (const metric of [
   'jvm_memory_used_bytes{job="command-processor"}',
   'rabbitmq_detailed_queue_messages_ready',
   'redis_up',
+  'redis_instance_info{maxmemory_policy="noeviction"}',
+  'redis_commands_latencies_usec_bucket',
   'pg_up',
   'messenger_postgres_wal_syncs_total',
   'messenger_postgres_wal_sync_seconds_total',
@@ -124,7 +126,7 @@ for (const { metric: labels } of digests) {
 }
 assert.equal((await query('pg_stat_statements_query_id{job="postgres"}')).length, 0, 'Statement collector must not export query text mappings');
 
-const dashboardNames = ['messenger-overview', 'messenger-websocket', 'messenger-backend', 'messenger-database', 'messenger-features'];
+const dashboardNames = ['messenger-overview', 'messenger-websocket', 'messenger-backend', 'messenger-database', 'messenger-features', 'messenger-redis'];
 for (const name of dashboardNames) {
   const path = join(import.meta.dirname, '..', '..', 'deploy', 'grafana', 'dashboards', `${name}.json`);
   const dashboard = JSON.parse(await readFile(path, 'utf8'));

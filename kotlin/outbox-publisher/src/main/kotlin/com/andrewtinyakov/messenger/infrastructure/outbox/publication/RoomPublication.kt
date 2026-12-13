@@ -5,5 +5,9 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxStage
 
 internal data class RoomPublication(
     val published: List<EventId>,
+    val discarded: List<EventId>,
     val outcome: OutboxStageOutcome,
-)
+) {
+    val resolved: List<EventId>
+        get() = published + discarded
+}

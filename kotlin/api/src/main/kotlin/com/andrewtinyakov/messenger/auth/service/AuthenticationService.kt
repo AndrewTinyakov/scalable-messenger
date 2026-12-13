@@ -30,6 +30,8 @@ import java.util.UUID
 class AuthenticationService(
     private val userRepository: UserRepository,
     private val sessionRepository: SessionRepository,
+    private val sessionValidation: SessionValidationService,
+    private val sessionTermination: SessionTerminationService,
     private val passwordEncoder: PasswordEncoder,
     private val loginThrottleService: LoginThrottleService,
     private val sessionOutbox: SessionOutbox,
@@ -114,7 +116,7 @@ class AuthenticationService(
         token: SessionToken?,
     ): AuthenticatedSession? =
         token?.let {
-            sessionRepository.findSession(sessionId = it.sessionId(), now = OffsetDateTime.now(clock))
+            sessionValidation.findActive(it.sessionId())
         }
 
     fun logout(
@@ -129,6 +131,7 @@ class AuthenticationService(
             val session = sessionRepository.deleteSession(sessionId = sessionId) ?: return@executeWithoutResult
             if (session.expiresAt > clock.instant()) {
                 requireExpectedIdentity(expectedIdentity = expectedIdentity, session = session)
+                sessionTermination.afterDeletion(listOf(sessionId))
             }
             sessionOutbox.enqueueRevoked(userId = session.userId, sessionIds = listOf(sessionId))
         }

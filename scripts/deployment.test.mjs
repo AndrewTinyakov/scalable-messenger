@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { parse } from 'yaml'
 
 const root = resolve(import.meta.dirname, '..')
 function temporary(action) {
@@ -101,6 +102,59 @@ test('the edge accepts bracketed IPv6 origins with or without a port and rejects
     assert.notEqual(configureEdge(directory, { ...edge, MESSENGER_CLIENT_ORIGIN: origin }).status, 0, origin)
   }
 }))
+
+test('PgBouncer keeps HTTP, gRPC and worker pool sizes independent', () => temporary((directory) => {
+  writeFileSync(`${directory}/pgbouncer`, '#!/bin/sh\n[ "$1" = "$PGBOUNCER_CONFIG_DIR/pgbouncer.ini" ]\n', { mode: 0o700 })
+  const result = spawnSync('sh', [resolve(root, 'deploy/pgbouncer/entrypoint.sh')], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${directory}:${process.env.PATH}`,
+      PGBOUNCER_CONFIG_DIR: directory,
+      POSTGRES_API_PASSWORD: 'api',
+      POSTGRES_COMMAND_PASSWORD: 'command',
+      POSTGRES_PUBLISHER_PASSWORD: 'publisher',
+      PGBOUNCER_API_POOL_SIZE: '8',
+      PGBOUNCER_GRPC_POOL_SIZE: '12',
+      PGBOUNCER_POOL_SIZE: '20',
+    },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const config = readFileSync(`${directory}/pgbouncer.ini`, 'utf8')
+  assert.match(config, /^messenger = .*\bpool_size=8\b/m)
+  assert.match(config, /^messenger_grpc = .*\bpool_size=12\b.*\bmax_db_connections=12\b/m)
+  assert.match(config, /^messenger_command = pool_size=20$/m)
+  assert.match(config, /^messenger_publisher = pool_size=20$/m)
+  assert.doesNotMatch(config, /^messenger_api\s*=/m)
+}))
+
+function postgresSettings(service) {
+  const command = parse(readFileSync(resolve(root, 'compose.yaml'), 'utf8'), { merge: true }).services[service].command
+  const settings = new Map()
+  command.forEach((argument, index) => {
+    if (command[index - 1] !== '-c') return
+    const [name, ...value] = argument.split('=')
+    settings.set(name, value.join('='))
+  })
+  return settings
+}
+
+test('PostgreSQL keeps durable commits and exposes WAL contention tunables with defaults', () => {
+  const primary = postgresSettings('postgres')
+  assert.equal(primary.get('fsync'), 'on')
+  assert.equal(primary.get('synchronous_commit'), 'on')
+  assert.equal(primary.get('shared_buffers'), '${POSTGRES_SHARED_BUFFERS:-1GB}')
+  assert.equal(primary.get('effective_cache_size'), '${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}')
+  assert.equal(primary.get('wal_buffers'), '${POSTGRES_WAL_BUFFERS:-64MB}')
+  assert.equal(primary.has('commit_delay'), false)
+  assert.equal(primary.has('commit_siblings'), false)
+  assert.equal(primary.get('max_wal_size'), '${POSTGRES_MAX_WAL_SIZE:-4GB}')
+  for (const replica of ['postgres-replica-1', 'postgres-replica-2']) {
+    const settings = postgresSettings(replica)
+    for (const name of ['shared_buffers', 'effective_cache_size', 'max_wal_size']) {
+      assert.equal(settings.get(name), primary.get(name), `${replica} ${name}`)
+    }
+  }
+})
 
 test('development secrets persist across runs, preserve existing values and use restricted files', () => temporary((directory) => {
   const original = `WS_TICKET_SECRET=${'a'.repeat(64)}\nMESSENGER_API_PORT=18881\n`

@@ -33,4 +33,13 @@ internal class SendChatContext(
     ): Message? = request.forwardSource?.let {
         forwardSources[request.senderId to it]
     }
+
+    companion object {
+        val REPEATS_ONLY = SendChatContext(
+            chat = null,
+            members = emptySet(),
+            replyTargets = emptyMap(),
+            forwardSources = emptyMap(),
+        )
+    }
 }

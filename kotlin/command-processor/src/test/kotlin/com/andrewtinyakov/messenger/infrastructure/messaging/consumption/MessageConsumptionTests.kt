@@ -12,9 +12,12 @@ import org.mockito.Mockito
 import org.slf4j.Logger
 import org.springframework.amqp.core.Message
 import org.springframework.amqp.core.MessageProperties
+import org.springframework.dao.CannotAcquireLockException
 import org.springframework.dao.TransientDataAccessResourceException
+import org.springframework.transaction.CannotCreateTransactionException
 import tools.jackson.databind.ObjectMapper
 import java.io.IOException
+import java.sql.SQLTransientConnectionException
 
 class MessageConsumptionTests {
     private val metrics = SimpleMeterRegistry()
@@ -77,12 +80,56 @@ class MessageConsumptionTests {
     @Test
     fun `temporary failure returns the message to the queue`() {
         consumeMessage(message = message, channel = channel, logger = logger, metrics = commandMetrics, kind = CommandKind.SEND) {
-            throw TransientDataAccessResourceException("Database temporarily unavailable")
+            throw CannotAcquireLockException("Lock wait")
         }
 
         assertMetrics(outcome = CommandConsumptionOutcome.RETRY, processingOutcome = CommandProcessingOutcome.FAILED)
         Mockito.verify(channel).basicReject(tag, true)
         Mockito.verifyNoMoreInteractions(channel)
+    }
+
+    @Test
+    fun `dependency outage leaves the message unsettled for the consumer pause`() {
+        val outage = TransientDataAccessResourceException("Database temporarily unavailable")
+
+        val thrown = assertThrows(CommandDependencyFailure::class.java) {
+            consumeMessage(message = message, channel = channel, logger = logger, metrics = commandMetrics, kind = CommandKind.SEND) {
+                throw outage
+            }
+        }
+
+        assertSame(outage, thrown.cause)
+        assertEquals(DependencyCondition.UNAVAILABLE, thrown.condition)
+        assertEquals(
+            1.0,
+            metrics.get("messenger.command.consumed")
+                .tags("kind", "send", "outcome", CommandConsumptionOutcome.DEPENDENCY_UNAVAILABLE.metricValue).counter().count(),
+        )
+        assertEquals(1L, metrics.get("messenger.command.processing").tags("kind", "send", "outcome", "failed").timer().count())
+        Mockito.verifyNoInteractions(channel)
+    }
+
+    @Test
+    fun `pool saturation leaves the message unsettled as a saturated dependency`() {
+        val saturation = CannotCreateTransactionException(
+            "Could not open JDBC Connection",
+            SQLTransientConnectionException("pool - Connection is not available, request timed out after 300ms"),
+        )
+
+        val thrown = assertThrows(CommandDependencyFailure::class.java) {
+            consumeMessage(message = message, channel = channel, logger = logger, metrics = commandMetrics, kind = CommandKind.SEND) {
+                throw saturation
+            }
+        }
+
+        assertSame(saturation, thrown.cause)
+        assertEquals(DependencyCondition.SATURATED, thrown.condition)
+        assertEquals(
+            1.0,
+            metrics.get("messenger.command.consumed")
+                .tags("kind", "send", "outcome", CommandConsumptionOutcome.DEPENDENCY_SATURATED.metricValue).counter().count(),
+        )
+        Mockito.verifyNoInteractions(channel)
     }
 
     @Test
@@ -130,7 +177,7 @@ class MessageConsumptionTests {
 
         val thrown = assertThrows(IOException::class.java) {
             consumeMessage(message = message, channel = channel, logger = logger, metrics = commandMetrics, kind = CommandKind.SEND) {
-                throw TransientDataAccessResourceException("Database temporarily unavailable")
+                throw CannotAcquireLockException("Lock wait")
             }
         }
 

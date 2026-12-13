@@ -229,6 +229,37 @@ public final class ChatAuthorizationGrpc {
     return getOnlineCountMembersMethod;
   }
 
+  private static volatile io.grpc.MethodDescriptor<com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest,
+      com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse> getBatchOnlineCountMembersMethod;
+
+  @io.grpc.stub.annotations.RpcMethod(
+      fullMethodName = SERVICE_NAME + '/' + "BatchOnlineCountMembers",
+      requestType = com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest.class,
+      responseType = com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse.class,
+      methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
+  public static io.grpc.MethodDescriptor<com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest,
+      com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse> getBatchOnlineCountMembersMethod() {
+    io.grpc.MethodDescriptor<com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest, com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse> getBatchOnlineCountMembersMethod;
+    if ((getBatchOnlineCountMembersMethod = ChatAuthorizationGrpc.getBatchOnlineCountMembersMethod) == null) {
+      synchronized (ChatAuthorizationGrpc.class) {
+        if ((getBatchOnlineCountMembersMethod = ChatAuthorizationGrpc.getBatchOnlineCountMembersMethod) == null) {
+          ChatAuthorizationGrpc.getBatchOnlineCountMembersMethod = getBatchOnlineCountMembersMethod =
+              io.grpc.MethodDescriptor.<com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest, com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse>newBuilder()
+              .setType(io.grpc.MethodDescriptor.MethodType.UNARY)
+              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "BatchOnlineCountMembers"))
+              .setSampledToLocalTracing(true)
+              .setRequestMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
+                  com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest.getDefaultInstance()))
+              .setResponseMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
+                  com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse.getDefaultInstance()))
+              .setSchemaDescriptor(new ChatAuthorizationMethodDescriptorSupplier("BatchOnlineCountMembers"))
+              .build();
+        }
+      }
+    }
+    return getBatchOnlineCountMembersMethod;
+  }
+
   private static volatile io.grpc.MethodDescriptor<com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenRequest,
       com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenResponse> getRecordLastSeenMethod;
 
@@ -374,6 +405,13 @@ public final class ChatAuthorizationGrpc {
 
     /**
      */
+    default void batchOnlineCountMembers(com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest request,
+        io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse> responseObserver) {
+      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getBatchOnlineCountMembersMethod(), responseObserver);
+    }
+
+    /**
+     */
     default void recordLastSeen(com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenRequest request,
         io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenResponse> responseObserver) {
       io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getRecordLastSeenMethod(), responseObserver);
@@ -465,6 +503,14 @@ public final class ChatAuthorizationGrpc {
 
     /**
      */
+    public void batchOnlineCountMembers(com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest request,
+        io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse> responseObserver) {
+      io.grpc.stub.ClientCalls.asyncUnaryCall(
+          getChannel().newCall(getBatchOnlineCountMembersMethod(), getCallOptions()), request, responseObserver);
+    }
+
+    /**
+     */
     public void recordLastSeen(com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenRequest request,
         io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenResponse> responseObserver) {
       io.grpc.stub.ClientCalls.asyncUnaryCall(
@@ -539,6 +585,13 @@ public final class ChatAuthorizationGrpc {
 
     /**
      */
+    public com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse batchOnlineCountMembers(com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest request) throws io.grpc.StatusException {
+      return io.grpc.stub.ClientCalls.blockingV2UnaryCall(
+          getChannel(), getBatchOnlineCountMembersMethod(), getCallOptions(), request);
+    }
+
+    /**
+     */
     public com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenResponse recordLastSeen(com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenRequest request) throws io.grpc.StatusException {
       return io.grpc.stub.ClientCalls.blockingV2UnaryCall(
           getChannel(), getRecordLastSeenMethod(), getCallOptions(), request);
@@ -608,6 +661,13 @@ public final class ChatAuthorizationGrpc {
     public com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersResponse onlineCountMembers(com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersRequest request) {
       return io.grpc.stub.ClientCalls.blockingUnaryCall(
           getChannel(), getOnlineCountMembersMethod(), getCallOptions(), request);
+    }
+
+    /**
+     */
+    public com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse batchOnlineCountMembers(com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest request) {
+      return io.grpc.stub.ClientCalls.blockingUnaryCall(
+          getChannel(), getBatchOnlineCountMembersMethod(), getCallOptions(), request);
     }
 
     /**
@@ -692,6 +752,14 @@ public final class ChatAuthorizationGrpc {
 
     /**
      */
+    public com.google.common.util.concurrent.ListenableFuture<com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse> batchOnlineCountMembers(
+        com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest request) {
+      return io.grpc.stub.ClientCalls.futureUnaryCall(
+          getChannel().newCall(getBatchOnlineCountMembersMethod(), getCallOptions()), request);
+    }
+
+    /**
+     */
     public com.google.common.util.concurrent.ListenableFuture<com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenResponse> recordLastSeen(
         com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenRequest request) {
       return io.grpc.stub.ClientCalls.futureUnaryCall(
@@ -706,7 +774,8 @@ public final class ChatAuthorizationGrpc {
   private static final int METHODID_AUTHORIZE_GROUPS = 4;
   private static final int METHODID_PRESENCE_VISIBILITY = 5;
   private static final int METHODID_ONLINE_COUNT_MEMBERS = 6;
-  private static final int METHODID_RECORD_LAST_SEEN = 7;
+  private static final int METHODID_BATCH_ONLINE_COUNT_MEMBERS = 7;
+  private static final int METHODID_RECORD_LAST_SEEN = 8;
 
   private static final class MethodHandlers<Req, Resp> implements
       io.grpc.stub.ServerCalls.UnaryMethod<Req, Resp>,
@@ -752,6 +821,10 @@ public final class ChatAuthorizationGrpc {
         case METHODID_ONLINE_COUNT_MEMBERS:
           serviceImpl.onlineCountMembers((com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersRequest) request,
               (io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersResponse>) responseObserver);
+          break;
+        case METHODID_BATCH_ONLINE_COUNT_MEMBERS:
+          serviceImpl.batchOnlineCountMembers((com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest) request,
+              (io.grpc.stub.StreamObserver<com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse>) responseObserver);
           break;
         case METHODID_RECORD_LAST_SEEN:
           serviceImpl.recordLastSeen((com.andrewtinyakov.messenger.generated.grpc.RecordLastSeenRequest) request,
@@ -825,6 +898,13 @@ public final class ChatAuthorizationGrpc {
               com.andrewtinyakov.messenger.generated.grpc.OnlineCountMembersResponse>(
                 service, METHODID_ONLINE_COUNT_MEMBERS)))
         .addMethod(
+          getBatchOnlineCountMembersMethod(),
+          io.grpc.stub.ServerCalls.asyncUnaryCall(
+            new MethodHandlers<
+              com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersRequest,
+              com.andrewtinyakov.messenger.generated.grpc.BatchOnlineCountMembersResponse>(
+                service, METHODID_BATCH_ONLINE_COUNT_MEMBERS)))
+        .addMethod(
           getRecordLastSeenMethod(),
           io.grpc.stub.ServerCalls.asyncUnaryCall(
             new MethodHandlers<
@@ -886,6 +966,7 @@ public final class ChatAuthorizationGrpc {
               .addMethod(getAuthorizeGroupsMethod())
               .addMethod(getPresenceVisibilityMethod())
               .addMethod(getOnlineCountMembersMethod())
+              .addMethod(getBatchOnlineCountMembersMethod())
               .addMethod(getRecordLastSeenMethod())
               .build();
         }

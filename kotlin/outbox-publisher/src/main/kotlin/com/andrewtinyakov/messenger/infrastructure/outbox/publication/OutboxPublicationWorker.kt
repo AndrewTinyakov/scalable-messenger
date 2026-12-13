@@ -21,6 +21,8 @@ class OutboxPublicationWorker(
     @Volatile
     private var state: OutboxWorkerState = OutboxWorkerState.Stopped
 
+    private var publications: RoomPublications? = null
+
     private val running: Boolean
         get() = (state as? OutboxWorkerState.Running)?.thread === Thread.currentThread()
 
@@ -51,7 +53,7 @@ class OutboxPublicationWorker(
 
     @PreDestroy
     fun stop() {
-        val thread = synchronized(this) {
+        val (thread, active) = synchronized(this) {
             when (val current = state) {
                 OutboxWorkerState.Stopped -> return
 
@@ -60,8 +62,9 @@ class OutboxPublicationWorker(
                 }
 
                 is OutboxWorkerState.Stopping -> current.thread
-            }
+            } to publications
         }
+        active?.stop()
         wakeup.signal()
         thread.join(properties.workerJoinTimeout)
         if (thread.isAlive) {
@@ -72,62 +75,92 @@ class OutboxPublicationWorker(
 
     private fun run() {
         val listener = OutboxWakeupListener(listenConnections, wakeup, properties)
+        val publications = RoomPublications(properties, wakeup::signal)
+        synchronized(this) {
+            this.publications = publications
+            if (!running) {
+                publications.stop()
+            }
+        }
         listener.start()
         try {
-            claim()
+            claim(publications)
         } finally {
             listener.stop()
+            publications.close(properties.workerJoinTimeout)
+            synchronized(this) {
+                this.publications = null
+            }
         }
     }
 
-    private fun claim() {
-        var trigger = OutboxClaimTrigger.STARTED
-        var idleWait = Duration.ZERO
+    private fun claim(
+        publications: RoomPublications,
+    ) {
+        var next = NextClaim.STARTED
         while (running) {
-            runCatching {
-                var published: Int
-                do {
-                    wakeup.clear()
-                    published = outboxPublicationService.publishBatch(trigger, idleWait)
-                    trigger = OutboxClaimTrigger.CONTINUED
-                    idleWait = Duration.ZERO
-                } while (running && published > 0)
+            next = runCatching {
+                val drained = publishWhileFilled(next, publications)
                 if (running) {
-                    val started = System.nanoTime()
-                    trigger = if (wakeup.await(properties.pollInterval)) {
-                        OutboxClaimTrigger.NOTIFIED
-                    } else {
-                        OutboxClaimTrigger.POLL
-                    }
-                    idleWait = Duration.ofNanos(System.nanoTime() - started)
+                    awaitWakeup()
+                } else {
+                    drained
                 }
             }
-                .onFailure { error ->
-                    if (error is InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        return
-                    }
-                    if (error !is Exception) {
-                        throw error
-                    }
-                    if (!running) {
-                        return
-                    }
-                    logger.error("Outbox claim failed", error)
-                    runCatching {
-                        val started = System.nanoTime()
-                        Thread.sleep(properties.pollInterval)
-                        idleWait = Duration.ofNanos(System.nanoTime() - started)
-                        trigger = OutboxClaimTrigger.RETRY
-                    }
-                        .onFailure { retryError ->
-                            if (retryError !is InterruptedException) {
-                                throw retryError
-                            }
-                            Thread.currentThread().interrupt()
-                            return
-                        }
+                .getOrElse { error ->
+                    retryAfterFailure(error) ?: return
                 }
         }
+    }
+
+    private fun publishWhileFilled(
+        first: NextClaim,
+        publications: RoomPublications,
+    ): NextClaim {
+        var next = first
+        do {
+            wakeup.clear()
+            val filled = outboxPublicationService.publishBatch(next.trigger, next.idleWait, publications).filled
+            next = NextClaim.CONTINUED
+        } while (running && filled)
+        return next
+    }
+
+    private fun awaitWakeup(): NextClaim {
+        val started = System.nanoTime()
+        val trigger = if (wakeup.await(properties.pollInterval)) {
+            OutboxClaimTrigger.NOTIFIED
+        } else {
+            OutboxClaimTrigger.POLL
+        }
+        return NextClaim(trigger, Duration.ofNanos(System.nanoTime() - started))
+    }
+
+    private fun retryAfterFailure(
+        error: Throwable,
+    ): NextClaim? {
+        if (error is InterruptedException) {
+            Thread.currentThread().interrupt()
+            return null
+        }
+        if (error !is Exception) {
+            throw error
+        }
+        if (!running) {
+            return null
+        }
+        logger.error("Outbox claim failed", error)
+        val started = System.nanoTime()
+        return runCatching {
+            Thread.sleep(properties.pollInterval)
+            NextClaim(OutboxClaimTrigger.RETRY, Duration.ofNanos(System.nanoTime() - started))
+        }
+            .getOrElse { retryError ->
+                if (retryError !is InterruptedException) {
+                    throw retryError
+                }
+                Thread.currentThread().interrupt()
+                null
+            }
     }
 }

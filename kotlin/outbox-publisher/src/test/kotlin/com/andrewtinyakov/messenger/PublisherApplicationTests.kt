@@ -4,6 +4,7 @@ import com.andrewtinyakov.messenger.infrastructure.outbox.OutboxClaimRepository
 import com.andrewtinyakov.messenger.infrastructure.outbox.backlog.OutboxBacklog
 import com.andrewtinyakov.messenger.infrastructure.outbox.monitoring.OutboxClaimTrigger
 import com.andrewtinyakov.messenger.infrastructure.outbox.publication.OutboxPublicationService
+import com.andrewtinyakov.messenger.infrastructure.outbox.publication.publishAndWait
 import com.andrewtinyakov.messenger.message.repository.MessageRepository
 import io.micrometer.core.instrument.MeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,7 +35,7 @@ class PublisherApplicationTests {
     @Test
     fun `publisher starts with its real hydration persistence adapter`() {
         assertNotNull(messages)
-        assertEquals(0, publication.publishBatch(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
+        assertEquals(0, publication.publishAndWait(OutboxClaimTrigger.NOTIFIED, Duration.ZERO))
     }
 
     @Test

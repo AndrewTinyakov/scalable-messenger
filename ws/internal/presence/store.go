@@ -28,6 +28,7 @@ type Feed interface {
 type Authorizer interface {
 	PresenceVisibility(context.Context, string, []string) (map[string]grpcauth.Visibility, error)
 	OnlineCountMembers(context.Context, string, string, int) (int, []string, error)
+	BatchOnlineCountMembers(context.Context, []string, string, int) (map[string]grpcauth.OnlineCountRoster, error)
 }
 
 type LastSeenRecorder interface {

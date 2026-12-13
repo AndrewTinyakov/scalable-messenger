@@ -22,6 +22,7 @@ class SessionManagementService(
     private val sessionRepository: SessionRepository,
     private val userRepository: UserRepository,
     private val sessionOutbox: SessionOutbox,
+    private val sessionTermination: SessionTerminationService,
     private val clock: Clock,
     private val tx: TransactionTemplate,
 ) {
@@ -36,6 +37,7 @@ class SessionManagementService(
     ) = tx.executeWithoutResult {
         lockAccountForCaller(caller)
         sessionRepository.deleteUserSession(userId = caller.userId, sessionId = sessionId) ?: notFound()
+        sessionTermination.afterDeletion(listOf(sessionId))
         sessionOutbox.enqueueRevoked(userId = caller.userId, sessionIds = listOf(sessionId))
     }
 
@@ -45,6 +47,7 @@ class SessionManagementService(
         tx.execute {
             lockAccountForCaller(caller)
             val revoked = sessionRepository.deleteOtherUserSessions(userId = caller.userId, keptSessionId = caller.sessionId)
+            sessionTermination.afterDeletion(revoked)
             sessionOutbox.enqueueRevoked(userId = caller.userId, sessionIds = revoked)
             revoked.size
         }

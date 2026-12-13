@@ -68,7 +68,7 @@ class JooqPresenceRepository(
     }
 
     override fun onlineCountMembers(
-        sessionId: SessionId,
+        sessionIds: List<SessionId>,
         chatId: ChatId,
         limit: Int,
         now: OffsetDateTime,
@@ -79,13 +79,20 @@ class JooqPresenceRepository(
             .orderBy(member.USER_ID)
             .limit(limit + 1)
         val memberArray = DSL.array(boundedMembers)
-        val roster = DSL.name("roster").fields("member_ids").asMaterialized(
-            DSL.select(memberArray).from(SESSIONS)
+        val authorized = DSL.name("authorized_sessions").fields("session_id").asMaterialized(
+            DSL.select(SESSIONS.TOKEN_HASH).from(SESSIONS)
                 .join(CHAT_MEMBERS).on(CHAT_MEMBERS.USER_ID.eq(SESSIONS.USER_ID), CHAT_MEMBERS.CHAT_ID.eq(chatId.value))
-                .join(CHATS).on(CHATS.ID.eq(CHAT_MEMBERS.CHAT_ID), CHATS.KIND.eq(ChatKind.GROUP), CHATS.DELETED_AT.isNull)
-                .where(liveSession(sessionId, now)),
+                .where(SESSIONS.TOKEN_HASH.`in`(sessionIds.map(SessionId::value)), SESSIONS.EXPIRES_AT.gt(now)),
+        )
+        val authorizedSession = authorized.field(0, SESSIONS.TOKEN_HASH.dataType)!!
+        val sessionArray = DSL.array(DSL.select(authorizedSession).from(authorized))
+        val roster = DSL.name("roster").fields("member_ids", "session_ids").asMaterialized(
+            DSL.select(memberArray, sessionArray).from(CHATS)
+                .where(CHATS.ID.eq(chatId.value), CHATS.KIND.eq(ChatKind.GROUP), CHATS.DELETED_AT.isNull)
+                .andExists(DSL.selectOne().from(authorized)),
         )
         val memberIds = roster.field(0, memberArray.dataType)!!
+        val authorizedSessions = roster.field(1, sessionArray.dataType)!!
         val boundedCount = DSL.cardinality(memberIds)
         val overflow = boundedCount.gt(limit)
         val exactCount = DSL.field(
@@ -93,7 +100,8 @@ class JooqPresenceRepository(
         )
         val count = DSL.`when`(overflow, exactCount).otherwise(boundedCount)
         val ids = DSL.`when`(overflow.not(), memberIds)
-        return db.with(roster).select(count, ids).from(roster).fetchOne()?.toModel(count, ids)
+        return db.with(authorized, roster).select(count, ids, authorizedSessions).from(roster)
+            .fetchOne()?.toModel(count, ids, authorizedSessions)
     }
 
     override fun recordLastSeen(
@@ -156,5 +164,6 @@ class JooqPresenceRepository(
     private fun Record.toModel(
         count: Field<Int>,
         ids: Field<Array<String>>,
-    ): OnlineCountMembers = OnlineCountMembers(get(count)!!, get(ids)?.map(::UserId).orEmpty())
+        sessions: Field<Array<String>>,
+    ): OnlineCountMembers = OnlineCountMembers(get(count)!!, get(ids)?.map(::UserId).orEmpty(), get(sessions)!!.map(::SessionId))
 }

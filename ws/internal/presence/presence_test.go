@@ -203,6 +203,18 @@ func (a *fakeAuth) OnlineCountMembers(_ context.Context, _, chatID string, limit
 	return len(members), members, nil
 }
 
+func (a *fakeAuth) BatchOnlineCountMembers(ctx context.Context, sessions []string, chatID string, limit int) (map[string]grpcauth.OnlineCountRoster, error) {
+	total, members, err := a.OnlineCountMembers(ctx, "", chatID, limit)
+	if err != nil {
+		return nil, err
+	}
+	results := make(map[string]grpcauth.OnlineCountRoster, len(sessions))
+	for _, session := range sessions {
+		results[session] = grpcauth.OnlineCountRoster{Total: total, Members: members}
+	}
+	return results, nil
+}
+
 type fakeWatcher struct {
 	events chan protocol.Event
 	hidden atomic.Bool
@@ -242,7 +254,7 @@ func testConfig() Config {
 	return config
 }
 
-func startHub(t *testing.T, store Store, auth *fakeAuth, config Config) *Hub {
+func startHub(t *testing.T, store Store, auth Authorizer, config Config) *Hub {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	hub := NewHub(ctx, store, auth, config, slog.New(slog.NewTextHandler(io.Discard, nil)), monitoring.New(prometheus.NewRegistry()).PresenceMetrics)
@@ -669,6 +681,7 @@ func TestHubSkipsObsoleteCountRefresh(t *testing.T) {
 					t.Fatal(err)
 				}
 				refresh()
+				time.Sleep(rosterBatchWindow)
 				synctest.Wait()
 				auth.mu.Lock()
 				calls := auth.rosterCalls
@@ -678,6 +691,7 @@ func TestHubSkipsObsoleteCountRefresh(t *testing.T) {
 				}
 				if currentRefresh != nil {
 					currentRefresh()
+					time.Sleep(rosterBatchWindow)
 					synctest.Wait()
 					auth.mu.Lock()
 					calls = auth.rosterCalls

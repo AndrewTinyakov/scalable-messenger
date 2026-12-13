@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"messenger/ws/internal/backoff"
 	"messenger/ws/internal/grpcauth"
 	"messenger/ws/internal/monitoring"
 	"messenger/ws/internal/redisroom"
@@ -58,6 +59,7 @@ const (
 )
 
 type Hub struct {
+	random   backoff.Source
 	store    Store
 	auth     Authorizer
 	config   Config
@@ -72,13 +74,19 @@ type Hub struct {
 	pending  map[*watch]struct{}
 	hot      map[*subject]struct{}
 	slots    chan struct{}
+
+	authEpoch        uint64
+	visibilityChecks *authorizationPool[map[string]grpcauth.Visibility]
+	rosterChecks     *authorizationPool[rosterAuthorization]
 }
 
 func NewHub(ctx context.Context, store Store, auth Authorizer, config Config, logger *slog.Logger, metrics *monitoring.PresenceMetrics) *Hub {
 	return &Hub{
-		store: store, auth: auth, config: config, logger: logger, metrics: metrics, ctx: ctx,
+		random: backoff.Uniform, store: store, auth: auth, config: config, logger: logger, metrics: metrics, ctx: ctx,
 		subjects: make(map[string]*subject), buckets: make(map[int]*bucket), watches: make(map[Watcher]*watch),
 		pending: make(map[*watch]struct{}), hot: make(map[*subject]struct{}), slots: make(chan struct{}, max(1, config.Background)),
+		visibilityChecks: newAuthorizationPool[map[string]grpcauth.Visibility](ctx, config.Timeout, 0, 1, metrics, monitoring.PresenceVisibilityCheck),
+		rosterChecks:     newAuthorizationPool[rosterAuthorization](ctx, config.Timeout, rosterBatchWindow, grpcauth.OnlineCountBatchSize, metrics, monitoring.PresenceOnlineRoster),
 	}
 }
 
@@ -102,6 +110,8 @@ func (h *Hub) Run() {
 	for {
 		select {
 		case <-ctx.Done():
+			h.visibilityChecks.close()
+			h.rosterChecks.close()
 			h.wg.Wait()
 			return
 		case now := <-flush.C:
@@ -140,6 +150,7 @@ func (h *Hub) Watch(ctx context.Context, w Watcher, add, remove []string, reset 
 		h.attachLocked(id).pendingAdds[wt]++
 	}
 	generation := wt.grantGeneration
+	epoch := h.authEpoch
 	h.mu.Unlock()
 	defer h.flushWatch(wt)
 	if len(requested) == 0 {
@@ -149,7 +160,7 @@ func (h *Hub) Watch(ctx context.Context, w Watcher, add, remove []string, reset 
 		h.abandonAdds(wt, requested)
 		return monitoring.AtCommandStage(monitoring.PresenceFeed, err)
 	}
-	visibility, err := h.auth.PresenceVisibility(ctx, w.PresenceSession(), requested)
+	visibility, err := h.presenceVisibility(ctx, w.PresenceSession(), requested, epoch, false)
 	if err != nil {
 		h.abandonAdds(wt, requested)
 		return monitoring.AtCommandStage(monitoring.PresenceAuthorization, err)
@@ -208,6 +219,7 @@ func (h *Hub) Revalidate(w Watcher) {
 		return
 	}
 	now := time.Now()
+	h.authEpoch++
 	wt.grantGeneration++
 	for _, g := range wt.grants {
 		g.expires = now
@@ -346,6 +358,7 @@ type renewal struct {
 	wt         *watch
 	held       map[string]*grant
 	generation uint64
+	epoch      uint64
 }
 
 func (h *Hub) startRenewalLocked(wt *watch, held map[string]*grant) (renewal, bool) {
@@ -357,7 +370,7 @@ func (h *Hub) startRenewalLocked(wt *watch, held map[string]*grant) (renewal, bo
 		return renewal{}, false
 	}
 	wt.renewing = true
-	return renewal{wt, held, wt.grantGeneration}, true
+	return renewal{wt, held, wt.grantGeneration, h.authEpoch}, true
 }
 
 func (h *Hub) renew(r renewal) {
@@ -366,7 +379,7 @@ func (h *Hub) renew(r renewal) {
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
-		visibility, err := h.authorizeInBackground(wt, ids)
+		visibility, err := h.authorizeInBackground(wt, ids, r.epoch)
 		if err != nil {
 			h.logger.Warn("renew presence grants", "error", err)
 		} else {
@@ -389,14 +402,14 @@ func (h *Hub) renew(r renewal) {
 	}()
 }
 
-func (h *Hub) authorizeInBackground(wt *watch, ids []string) (map[string]grpcauth.Visibility, error) {
+func (h *Hub) authorizeInBackground(wt *watch, ids []string, epoch uint64) (map[string]grpcauth.Visibility, error) {
 	if err := h.acquireBackground(h.ctx); err != nil {
 		return nil, err
 	}
 	defer h.releaseBackground()
 	ctx, cancel := context.WithTimeout(h.ctx, h.config.Timeout)
 	defer cancel()
-	return h.auth.PresenceVisibility(ctx, wt.watcher.PresenceSession(), ids)
+	return h.presenceVisibility(ctx, wt.watcher.PresenceSession(), ids, epoch, true)
 }
 
 func (h *Hub) sweep(now time.Time) {

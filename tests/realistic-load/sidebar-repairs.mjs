@@ -191,7 +191,7 @@ export class SidebarRepairs {
       this.failures = 0;
     } catch (error) {
       if (this.closed || revision < this.resetRevision) return;
-      if (error instanceof Fault && /^(network|http(429|500|502|503|504)|httpCapacity)$/.test(error.code)) {
+      if (error instanceof Fault && /^(network|http(429|500|502|503|504))$/.test(error.code)) {
         if (!fallback && !this.inFlight.size && !this.pending.size && !this.overflow) return;
         this.failures++;
         this.metrics.count('sidebar.summaryRetry');

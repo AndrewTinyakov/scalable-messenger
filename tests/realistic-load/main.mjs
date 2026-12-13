@@ -55,8 +55,9 @@ function summarize(plan, report) {
   for (const stage of report.metrics.stages ?? []) {
     const p99 = name => stage.latencies[name]?.p99UpperMs.toFixed(0) ?? '-';
     const failures = Object.values(stage.failures).reduce((a, b) => a + b, 0);
+    const saturated = Object.values(stage.generatorSaturation ?? {}).reduce((a, b) => a + b, 0);
     const errors = Object.entries(stage.httpStatuses).filter(([code]) => code >= 500 || code === '429').reduce((a, [, n]) => a + n, 0);
-    process.stdout.write(`  ${stage.users} users from ${stage.atMs / 1000}s: p99 own ack ${p99('send.ownAck')} ms, delivery ${p99('send.recipientLive')} ms, chat open ${p99('chatOpen.firstPageReady')} ms, lag ${p99('schedulingLag')} ms, ${failures} failures, ${errors} HTTP 429/5xx\n`);
+    process.stdout.write(`  ${stage.users} users from ${stage.atMs / 1000}s: p99 own ack ${p99('send.ownAck')} ms, delivery ${p99('send.recipientLive')} ms, chat open ${p99('chatOpen.firstPageReady')} ms, lag ${p99('schedulingLag')} ms, ${failures} failures, ${saturated} generator-saturated, ${errors} HTTP 429/5xx\n`);
   }
 }
 

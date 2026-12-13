@@ -167,6 +167,19 @@ jobs:
           docker compose run --rm --no-deps -T monitoring-access nginx -t
           docker compose run --rm --no-deps -T --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yaml
           docker compose run --rm --no-deps -T --entrypoint promtool prometheus test rules /etc/prometheus/alerts.test.yaml
+      - name: Validate the benchmark WAL mount
+        env:
+          MESSENGER_SUBNET: 10.248.0.0/24
+          MESSENGER_REDIS_IP_PREFIX: 10.248.0
+        run: |
+          BENCHMARK_WAL_DIR="$(mktemp -d)"
+          export BENCHMARK_WAL_DIR
+          chmod 0711 "$BENCHMARK_WAL_DIR"
+          benchmark_compose=(docker compose -p benchmark--scalable-messenger--wal-check -f compose.yaml -f tests/realistic-load/compose.wal.yaml)
+          trap '"${benchmark_compose[@]}" down --volumes' EXIT
+          "${benchmark_compose[@]}" up -d --wait postgres
+          actual_wal=$("${benchmark_compose[@]}" exec -T postgres sh -ec "readlink -f \"\$PGDATA/pg_wal\"")
+          test "$actual_wal" = /benchmark-wal/wal
       - name: Remove deployment validation resources
         if: always()
         run: docker compose down --volumes
